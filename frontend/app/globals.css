@@ -5,6 +5,7 @@
    Based on DESIGN.md
    ============================================================ */
 
+
 /* --- Tailwind Theme Inline --- */
 @theme inline {
   /* Surface Architecture */
@@ -40,6 +41,82 @@
   --font-sans: var(--font-inter);
   --font-mono: var(--font-jetbrains);
 }
+
+/* Calm surfaces: solid charcoal panels, subtle borders, no ambient color wash. */
+.noc-card,
+.noc-card-glow,
+.noc-card-critical {
+  background: #191c1f;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: #30353a;
+  box-shadow: none;
+}
+
+.noc-card:hover {
+  border-color: #454c52;
+}
+
+.ambient-glow {
+  display: none;
+}
+
+.metric-card,
+.chart-card {
+  background: #191c1f;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: #30353a;
+}
+
+.metric-card::before,
+.chart-card::after {
+  display: none;
+}
+
+.metric-grid {
+  display: none;
+}
+
+.metric-card:hover,
+.metric-card:focus-within,
+.chart-card:hover,
+.chart-card:focus-within {
+  border-color: #454c52;
+  box-shadow: none;
+  transform: none;
+}
+
+.chart-plot::before {
+  background-image:
+    linear-gradient(to right, rgba(163, 170, 179, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(163, 170, 179, 0.035) 1px, transparent 1px);
+}
+
+
+/* Neutral charcoal/slate surfaces; telemetry colors remain reserved for state. */
+@theme inline {
+  --color-surface-base: #111315;
+  --color-surface-dim: #0c0e10;
+  --color-surface-1: #191c1f;
+  --color-surface-2: #222629;
+  --color-surface-interactive: #2c3135;
+  --color-surface-container: #191c1f;
+  --color-surface-container-low: #15181a;
+  --color-noc-cyan: #63c7c2;
+  --color-noc-cyan-dim: #4fa9a5;
+  --color-text-primary: #e5e7eb;
+  --color-text-secondary: #a3aab3;
+  --color-text-muted: #8b949e;
+}
+
+:root {
+  --background: #111315;
+  --foreground: #e5e7eb;
+  --focus-ring: #63c7c2;
+}
+
+
 
 /* --- Base --- */
 :root {
@@ -1604,4 +1681,62 @@ body {
   .wall-panel {
     min-height: 15rem;
   }
+}
+
+
+/* Neutral charcoal/slate theme overrides. */
+@theme inline {
+  --color-surface-base: #111315;
+  --color-surface-dim: #0c0e10;
+  --color-surface-1: #191c1f;
+  --color-surface-2: #222629;
+  --color-surface-interactive: #2c3135;
+  --color-surface-container: #191c1f;
+  --color-surface-container-low: #15181a;
+  --color-noc-cyan: #63c7c2;
+  --color-noc-cyan-dim: #4fa9a5;
+  --color-text-primary: #e5e7eb;
+  --color-text-secondary: #a3aab3;
+  --color-text-muted: #8b949e;
+}
+
+:root {
+  --background: #111315;
+  --foreground: #e5e7eb;
+  --focus-ring: #63c7c2;
+}
+
+.noc-card,
+.noc-card-glow,
+.noc-card-critical,
+.metric-card,
+.chart-card {
+  background: #191c1f;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: #30353a;
+  box-shadow: none;
+}
+
+.noc-card:hover,
+.metric-card:hover,
+.metric-card:focus-within,
+.chart-card:hover,
+.chart-card:focus-within {
+  border-color: #454c52;
+  box-shadow: none;
+  transform: none;
+}
+
+.ambient-glow,
+.metric-grid,
+.metric-card::before,
+.chart-card::after {
+  display: none;
+}
+
+.chart-plot::before {
+  background-image:
+    linear-gradient(to right, rgba(163, 170, 179, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(163, 170, 179, 0.035) 1px, transparent 1px);
 }
