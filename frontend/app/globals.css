@@ -179,6 +179,25 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Subtle network atmosphere: layered cool gradients and a faint node grid.
+   Kept behind the content so telemetry panels remain the visual focus. */
+body {
+  background-color: #111315;
+  background-image:
+    radial-gradient(ellipse at 14% 8%, rgba(39, 112, 132, 0.15), transparent 36rem),
+    radial-gradient(ellipse at 88% 34%, rgba(35, 84, 126, 0.12), transparent 42rem),
+    linear-gradient(rgba(105, 171, 188, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(105, 171, 188, 0.025) 1px, transparent 1px);
+  background-size: auto, auto, 48px 48px, 48px 48px;
+  background-attachment: fixed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body {
+    background-attachment: scroll;
+  }
+}
+
 /* Tabular figures for every technical readout so digits don't jitter
    as telemetry refreshes (a11y/typography: number-tabular). */
 .font-mono,
