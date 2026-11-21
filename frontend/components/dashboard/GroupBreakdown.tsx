@@ -46,6 +46,10 @@ export function GroupBreakdown({ data, selected, onSelect }: Props) {
                 </h2>
                 <p className="text-[0.6875rem] text-text-muted">{t.groupBreakdownSubtitle}</p>
             </div>
+            {/* fix1: angka grup berasal dari counter PON (polling), bukan dari
+                tabel ONU — tanpa catatan ini 584/607 terlihat bertentangan
+                dengan KPI 603 online / 710 total. */}
+            <p className="mb-4 text-[0.6875rem] text-text-muted">{t.groupCountNote}</p>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {data.map((g) => {

@@ -446,6 +446,17 @@ export default function OLTInventoryPage() {
                                                         ({olt.offline_onu} off)
                                                     </span>
                                                 )}
+                                                {/* fix1: 0/0 ONU tapi trafik uplink > 0 = counter ONU
+                                                    dari PON belum ter-polling; trafiknya dari
+                                                    interface uplink OLT, bukan dari jumlah ONU. */}
+                                                {olt.total_onu === 0 && (olt.traffic_in_mbps + olt.traffic_out_mbps) > 0 && (
+                                                    <span
+                                                        className="mt-1 block font-mono text-[0.65rem] text-noc-amber"
+                                                        title="Trafik ini dari interface uplink OLT (SNMP). Counter ONU OLT ini belum ada karena baris PON-nya belum ter-polling."
+                                                    >
+                                                        ⚠ data ONU belum ter-polling
+                                                    </span>
+                                                )}
                                             </td>
                                             <td>
                                                 {olt.low_rx_onu > 0 ? (

@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { cn, timeAgo, getBeaconClass, formatTraffic } from '@/lib/utils';
+import { cn, timeAgo, formatUptime, getBeaconClass, formatTraffic } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
 import type { OLTSummary } from '@/lib/mock-data';
 
@@ -103,6 +103,19 @@ export function OLTFleetTable({ data }: Props) {
                       ({olt.offline_onu} off)
                     </span>
                   )}
+                  {/* fix1 — Ngawen dkk: 0/0 ONU tapi trafik uplink > 0. Trafik
+                      berasal dari interface uplink OLT (SNMP), BUKAN dari
+                      jumlah ONU; counter ONU-nya dari baris PON yang belum
+                      ter-polling. Jangan samarkan sebagai 0 ONU yang normal
+                      — tandai supaya NOC tahu datanya belum lengkap. */}
+                  {olt.total_onu === 0 && (olt.traffic_in_mbps + olt.traffic_out_mbps) > 0 && (
+                    <span
+                      className="mt-1 block font-mono text-[0.65rem] text-noc-amber"
+                      title="Trafik ini dari interface uplink OLT (SNMP). Counter ONU OLT ini belum ada karena baris PON-nya belum ter-polling — bukan berarti OLT tidak melayani pelanggan."
+                    >
+                      ⚠ data ONU belum ter-polling
+                    </span>
+                  )}
                 </td>
                 {/* Traffic Column */}
                 <td>
@@ -133,7 +146,14 @@ export function OLTFleetTable({ data }: Props) {
                     );
                   })()}
                 </td>
-                <td className="text-text-muted font-mono text-xs">{timeAgo(olt.last_poll)}</td>
+                {/* fix1: kolom ini sebelumnya menampilkan timeAgo(last_poll)
+                    di bawah header "Uptime" — label yang salah. Uptime asli
+                    tersedia di API (olt.uptime, detik); polling terakhir
+                    tetap ditampilkan kecil di bawahnya. */}
+                <td className="font-mono text-xs text-text-secondary">
+                  <span className="text-text-primary">{formatUptime(olt.uptime)}</span>
+                  <span className="mt-0.5 block text-[0.65rem] text-text-muted">poll {timeAgo(olt.last_poll)}</span>
+                </td>
                 <td className="text-right">
                   <Link
                     href={`/olt/${olt.id}`}

@@ -8,10 +8,22 @@ import type { OLTSummary } from '@/lib/mock-data';
 
 /** Traffic per OLT — horizontal lollipop-style bars, Down cyan / Up pale.
  *  Green is NOT used for traffic (green = normal status only). */
+/** Short display name for the Y axis — the full OLT name never fits in
+ *  150-170px and Recharts was mangling it mid-word ("OLT DIST JLPEMU",
+ *  "OLT DISTSRATEN-..."). Full name stays in the tooltip + title (fix1). */
+function shortOltName(name: string): string {
+  let s = name.replace(/^OLT[ -]?DIST[ -]?/i, '').replace(/^OLT[ -]?/i, '').trim();
+  if (s.length <= 20) return s;
+  const cut = s.lastIndexOf(' ', 20);
+  const head = (cut > 8 ? s.slice(0, cut) : s.slice(0, 19)).trim();
+  return `${head}…`;
+}
+
 export function TrafficPerOLTChart({ data }: { data: OLTSummary[] }) {
   const rows = [...data]
     .map((o) => ({
-      name: o.name,
+      name: shortOltName(o.name),
+      fullName: o.name,
       down: parseFloat((o.traffic_in_mbps / 1000).toFixed(2)),
       up: parseFloat((o.traffic_out_mbps / 1000).toFixed(2)),
       total: o.traffic_in_mbps + o.traffic_out_mbps,
@@ -30,21 +42,22 @@ export function TrafficPerOLTChart({ data }: { data: OLTSummary[] }) {
           <span className="chart-chip" style={{ color: '#A3D0D8' }}>↑ Up</span>
         </div>
       </div>
-      <div className="chart-plot mt-3 h-56">
+      <div className="chart-plot mt-3 h-64">
         <div className="relative z-10 h-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 12, bottom: 0, left: 0 }}>
-              <CartesianGrid strokeDasharray="2 6" stroke="rgba(148,163,184,0.08)" horizontal={false} />
-              <XAxis type="number" tick={{ fill: '#8b949e', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" />
-              <YAxis type="category" dataKey="name" width={150} tick={{ fill: '#a3aab3', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} />
+              <CartesianGrid strokeDasharray="2 6" stroke="rgba(148,163,184,0.16)" horizontal={false} />
+              <XAxis type="number" tick={{ fill: '#a3aab3', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" />
+              <YAxis type="category" dataKey="name" width={175} tick={{ fill: '#c3ccd4', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} />
               <Tooltip
                 contentStyle={{ background: 'rgba(2,2,2,0.94)', border: '1px solid rgba(87,172,191,0.35)', borderRadius: '0.5rem', backdropFilter: 'blur(10px)' }}
                 labelStyle={{ color: '#57ACBF', fontFamily: 'var(--font-jetbrains)', fontSize: '0.6875rem' }}
                 itemStyle={{ color: '#d4e4fa', fontFamily: 'var(--font-jetbrains)', fontSize: '0.75rem' }}
+                labelFormatter={(label, payload) => (payload?.[0]?.payload?.fullName as string) || label}
                 formatter={(v, name) => [`${Number(v).toFixed(2)} Gbps`, name === 'down' ? 'Down' : 'Up'] as [string, string]}
               />
-              <Bar dataKey="down" fill="#57ACBF" fillOpacity={0.9} barSize={8} radius={[0, 4, 4, 0]} />
-              <Bar dataKey="up" fill="#A3D0D8" fillOpacity={0.85} barSize={8} radius={[0, 4, 4, 0]} />
+              <Bar dataKey="down" fill="#57ACBF" fillOpacity={0.95} barSize={10} radius={[0, 4, 4, 0]} />
+              <Bar dataKey="up" fill="#A3D0D8" fillOpacity={0.9} barSize={10} radius={[0, 4, 4, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </div>

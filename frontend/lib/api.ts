@@ -114,6 +114,20 @@ export async function apiLogin(username: string, password: string): Promise<{ ac
   });
 }
 
+export type PollingLog = {
+  id: string; olt_id: string; olt_name: string; ip_address: string;
+  protocol: 'ssh' | 'snmp'; status: 'success' | 'partial' | 'failed';
+  error_msg: string | null; duration: number | null; onu_count: number | null; created_at: string;
+};
+
+export async function fetchPollingAudit(filters: { protocol?: string; status?: string; limit?: number } = {}): Promise<PollingLog[]> {
+  const params = new URLSearchParams();
+  if (filters.protocol) params.set('protocol', filters.protocol);
+  if (filters.status) params.set('status', filters.status);
+  params.set('limit', String(filters.limit ?? 200));
+  return apiFetch(`/audit/polling?${params.toString()}`);
+}
+
 // --- Dashboard ---
 export async function fetchKPI(group?: string): Promise<KPI> {
   if (USE_MOCK) return getMockKPI(group);
@@ -173,7 +187,7 @@ export async function fetchONUHistory(oltId: string, ponId: string, onuId: strin
 }
 
 // --- Alarms ---
-export async function fetchAlarms(filters?: { status?: string; severity?: string; group?: string }): Promise<Alarm[]> {
+export async function fetchAlarms(filters?: { status?: string; severity?: string; group?: string; active_only?: boolean; limit?: number }): Promise<Alarm[]> {
   if (USE_MOCK) {
     let alarms = [...getMockAlarms(filters?.group)];
     if (filters?.status && filters.status !== 'all') {
@@ -182,11 +196,19 @@ export async function fetchAlarms(filters?: { status?: string; severity?: string
     if (filters?.severity && filters.severity !== 'all') {
       alarms = alarms.filter(a => a.severity === filters.severity);
     }
+    if (filters?.active_only) alarms = alarms.filter(a => a.status !== 'closed');
+    if (filters?.limit) alarms = alarms.slice(0, filters.limit);
     return alarms;
   }
   const extra: Record<string, string> = {};
   if (filters?.status) extra.status = filters.status;
   if (filters?.severity) extra.severity = filters.severity;
+  // Backend default limit is 100 — without active_only+limit the dashboard
+  // only ever saw the newest 100 rows, so its "active" counts never matched
+  // the KPI COUNT(*) (fix1). Active alarms are few (<=500 cap), so fetch
+  // the full active set for counting; the feed still shows the newest 8.
+  if (filters?.active_only) extra.active_only = 'true';
+  if (filters?.limit) extra.limit = String(filters.limit);
   return apiFetch(`/alarms${scopeQuery(filters?.group, extra)}`);
 }
 

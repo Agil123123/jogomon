@@ -65,13 +65,17 @@ export default function DashboardPage() {
       try {
         // Ringkasan per grup selalu fleet-wide — kartu grup harus tetap
         // menampilkan wilayah lain meski dasbor sedang di-scope ke satu grup.
+        // fetchAlarms tanpa active_only+limit hanya mengembalikan 100 baris
+        // terbaru (default backend) — hitungan "aktif" dari situ tidak pernah
+        // cocok dengan KPI COUNT(*) backend (fix1). Ambil set aktif penuh
+        // (<=500) untuk hitungan + feed; KPI tetap jadi sumber angka agregat.
         const [k, os, rx, w, o, a, th, gs] = await Promise.all([
           fetchKPI(group),
           fetchOpticalSummary(group),
           fetchRxDistribution(group),
           fetchWorstONUs(10, group),
           fetchOLTList(group),
-          fetchAlarms({ group }),
+          fetchAlarms({ group, active_only: true, limit: 500 }),
           fetchTrafficHistory(group),
           fetchGroupSummaries(),
         ]);
@@ -125,9 +129,15 @@ export default function DashboardPage() {
 
   // Sparkline series: hourly fleet totals (live traffic history).
   const spark = trafficHistory.map((d) => d.total_gbps);
+  // `alarms` di sini adalah set AKTIF penuh (active_only, limit 500), jadi
+  // hitungan ini sejalan dengan KPI backend (status != closed). Sebelumnya
+  // ini dihitung dari 100 baris terbaru saja (fix1).
   const activeAlarms = alarms.filter((a) => a.status !== 'closed');
-  const sev1Count = activeAlarms.filter((a) => a.severity === 'critical').length;
+  const sev1Count = kpi ? kpi.critical_alarms : activeAlarms.filter((a) => a.severity === 'critical').length;
   const unackedCount = activeAlarms.filter((a) => !a.acknowledged_at).length;
+  const measuredOnu = opticalSummary
+    ? opticalSummary.normal + opticalSummary.warning + opticalSummary.critical + opticalSummary.very_critical
+    : 0;
   const worstOnu = worstONUs[0];
 
   return (
@@ -173,9 +183,9 @@ export default function DashboardPage() {
               }
             />
             <KPICard
-              title={t.kpiTotalOnu}
+              title={`ONU ${t.online}`}
               value={kpi.online_onu}
-              subtitle={`${kpi.offline_onu} ${t.offline} · ${kpi.optical_health_percent}% ${t.kpiOpticalSubtitle}`}
+              subtitle={`${kpi.offline_onu} ${t.offline} · ${kpi.total_onu} total · ${kpi.optical_health_percent}% ${t.kpiOpticalSubtitle}`}
               status={kpi.offline_onu > 10 ? 'critical' : kpi.offline_onu > 0 ? 'warning' : 'online'}
               spark={spark}
               icon={
@@ -249,8 +259,9 @@ export default function DashboardPage() {
               <AlertsShield
                 onlineOnu={kpi.online_onu}
                 totalOnu={kpi.total_onu}
+                measuredOnu={measuredOnu}
                 sev1Count={sev1Count}
-                activeAlarms={activeAlarms.length}
+                activeAlarms={kpi.active_alarms}
                 unackedCount={unackedCount}
               />
             )}

@@ -67,8 +67,11 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-surface-base">
-      {/* Earth-from-space glow layer (CSS only, decorative). */}
+    <div className="flex h-screen overflow-hidden bg-transparent relative">
+      {/* Root is transparent on purpose: the fixed .earth-bg layer (and the
+          body gradients) live behind it. An opaque bg here is what made the
+          Earth invisible on the live page (fix1). */}
+      {/* Earth-from-space layer (local SVG disc + glow, decorative). */}
       <div aria-hidden="true" className="earth-bg" />
       {/* Keyboard users jump straight past nav into telemetry (a11y: skip-links) */}
       <a href="#main-content" className="skip-link">

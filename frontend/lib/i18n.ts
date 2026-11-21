@@ -91,6 +91,7 @@ export interface Translations {
   groupScopeBadge: string;
   groupBreakdownTitle: string;
   groupBreakdownSubtitle: string;
+  groupCountNote: string;
   groupDeviceCount: string;
   oltInventoryTitle: string;
   oltShownOfTotal: string;
@@ -383,6 +384,7 @@ const idTranslations: Translations = {
   groupScopeBadge: 'Grup',
   groupBreakdownTitle: 'Ringkasan per Grup Site',
   groupBreakdownSubtitle: 'Klik grup untuk memfokuskan dasbor',
+  groupCountNote: 'Angka grup = counter PON terakhir di-polling; total ONU terdaftar lihat kartu KPI.',
   groupDeviceCount: 'OLT',
   oltInventoryTitle: 'Daftar Perangkat OLT',
   oltShownOfTotal: 'ditampilkan dari',
@@ -674,6 +676,7 @@ const enTranslations: Translations = {
   groupScopeBadge: 'Group',
   groupBreakdownTitle: 'Site Group Breakdown',
   groupBreakdownSubtitle: 'Select a group to focus the dashboard',
+  groupCountNote: 'Group figures are the last-polled PON counters; see the KPI card for total registered ONUs.',
   groupDeviceCount: 'OLT',
   oltInventoryTitle: 'OLT Device List',
   oltShownOfTotal: 'shown of',

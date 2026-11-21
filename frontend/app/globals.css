@@ -1900,15 +1900,22 @@ body {
   background-attachment: fixed;
 }
 
-/* Fixed Earth glow layer rendered by MainLayout (behind content). */
+/* Fixed Earth layer rendered by MainLayout (behind content).
+   ROOT CAUSE (fix1): the old layer was only two faint glows (0.16/0.12
+   opacity, mostly off-screen) on top of the opaque #020202 root div, so
+   the live page read as plain solid black. Now it is a real Earth disc
+   (local SVG asset, no hotlink) at top-right, plus the glow wash. The
+   root div in MainLayout is transparent so this layer is not painted over. */
 .earth-bg {
   position: fixed;
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background:
-    radial-gradient(ellipse 55% 38% at 82% -8%, rgba(163, 208, 216, 0.16), transparent 65%),
-    radial-gradient(ellipse 40% 30% at 12% 105%, rgba(87, 172, 191, 0.12), transparent 65%);
+  background-image: url('/earth-night.svg');
+  background-position: right -8% top -14%;
+  background-size: min(78vw, 1050px) auto;
+  background-repeat: no-repeat;
+  opacity: 0.92;
 }
 
 /* Glass cards — translucent, blurred, thin cyan border, soft glow.

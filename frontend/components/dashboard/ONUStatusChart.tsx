@@ -138,7 +138,10 @@ export function ONUStatusChart({ data }: Props) {
             <span className="font-mono text-[1.75rem] leading-8 font-bold tracking-tight text-text-primary metric-glow">
               {total}
             </span>
-            <span className="label-caps text-[0.55rem] text-text-muted">{t.totalSubscribers}</span>
+            {/* fix1: total di sini hanya ONU yang Rx-nya terukur (591 di
+                live check), bukan total terdaftar (710) — label lama
+                "Total ONU" membuat angka ini terlihat bertentangan. */}
+            <span className="label-caps text-[0.55rem] text-text-muted">{t.rxMeasuredOnu}</span>
           </div>
         </div>
 

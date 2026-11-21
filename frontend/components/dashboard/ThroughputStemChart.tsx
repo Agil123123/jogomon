@@ -16,6 +16,8 @@ export function ThroughputStemChart({ data }: { data: TrafficHistoryPoint[] }) {
   const avg = totals.length ? totals.reduce((a, b) => a + b, 0) / totals.length : 0;
   const current = totals.length ? totals[totals.length - 1] : 0;
   const chartData = data.map((d) => ({ ...d, avg: parseFloat(avg.toFixed(2)) }));
+  // fix1: domain dipangkas ke 1.15x peak (dulu [0,'auto'] menyisakan ruang
+  // kosong besar di atas), label sumbu-X dibuat jarang + muat penuh.
 
   return (
     <div className="chart-card p-4">
@@ -30,27 +32,27 @@ export function ThroughputStemChart({ data }: { data: TrafficHistoryPoint[] }) {
           <span className="chart-chip" style={{ color: '#F59E0B' }}>Peak {peak.toFixed(2)} Gbps</span>
         </div>
       </div>
-      <div className="chart-plot mt-3 h-52">
+      <div className="chart-plot mt-3 h-60">
         <div className="relative z-10 h-full">
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: -12 }}>
+            <ComposedChart data={chartData} margin={{ top: 8, right: 8, bottom: 20, left: -8 }}>
               <defs>
                 <linearGradient id="stemGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="#57ACBF" stopOpacity={0.95} />
                   <stop offset="100%" stopColor="#57ACBF" stopOpacity={0.15} />
                 </linearGradient>
               </defs>
-              <CartesianGrid strokeDasharray="2 6" stroke="rgba(148,163,184,0.08)" vertical={false} />
-              <XAxis dataKey="time" tick={{ fill: '#8b949e', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }} axisLine={{ stroke: 'rgba(87,172,191,0.18)' }} tickLine={false} interval={3} />
-              <YAxis tick={{ fill: '#8b949e', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" domain={[0, 'auto']} />
+              <CartesianGrid strokeDasharray="2 6" stroke="rgba(148,163,184,0.16)" vertical={false} />
+              <XAxis dataKey="time" tick={{ fill: '#a3aab3', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={{ stroke: 'rgba(87,172,191,0.35)' }} tickLine={false} interval={11} tickMargin={8} height={32} />
+              <YAxis tick={{ fill: '#a3aab3', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" domain={[0, Math.max(peak * 1.15, 0.1)]} />
               <Tooltip
                 contentStyle={{ background: 'rgba(2,2,2,0.94)', border: '1px solid rgba(87,172,191,0.35)', borderRadius: '0.5rem', backdropFilter: 'blur(10px)' }}
                 labelStyle={{ color: '#57ACBF', fontFamily: 'var(--font-jetbrains)', fontSize: '0.6875rem' }}
                 itemStyle={{ color: '#d4e4fa', fontFamily: 'var(--font-jetbrains)', fontSize: '0.75rem' }}
                 formatter={(v) => [`${Number(v).toFixed(2)} Gbps`, 'Total'] as [string, string]}
               />
-              <Bar dataKey="total_gbps" fill="url(#stemGrad)" barSize={5} radius={[3, 3, 0, 0]} />
-              <Line type="monotone" dataKey="avg" stroke="#A3D0D8" strokeWidth={1.5} strokeDasharray="5 4" dot={false} name="Rata-rata" />
+              <Bar dataKey="total_gbps" fill="url(#stemGrad)" barSize={9} radius={[3, 3, 0, 0]} />
+              <Line type="monotone" dataKey="avg" stroke="#A3D0D8" strokeWidth={2.5} strokeDasharray="5 4" dot={false} name="Rata-rata" />
             </ComposedChart>
           </ResponsiveContainer>
         </div>
