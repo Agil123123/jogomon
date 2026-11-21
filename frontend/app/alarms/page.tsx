@@ -17,9 +17,11 @@ export default function AlarmsPage() {
   const { t } = useTranslation();
   const router = useRouter();
   const [alarms, setAlarms] = useState<Alarm[]>([]);
+  const [allAlarms, setAllAlarms] = useState<Alarm[]>([]);
   const [loading, setLoading] = useState(true);
   const [severityFilter, setSeverityFilter] = useState<string>('all');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('active');
+  const [oltFilter, setOltFilter] = useState<string>('all');
   const [telegramToast, setTelegramToast] = useState<string | null>(null);
   const [resendingId, setResendingId] = useState<string | null>(null);
 
@@ -31,28 +33,47 @@ export default function AlarmsPage() {
         severity: severityFilter !== 'all' ? severityFilter : undefined,
         status: statusFilter !== 'all' ? statusFilter : undefined,
       });
-      setAlarms(data);
+      setAlarms(oltFilter === 'all' ? data : data.filter((a) => a.olt_name === oltFilter));
     } catch (error) {
       console.error('Failed to load alarms:', error);
     } finally {
       setLoading(false);
     }
-  }, [severityFilter, statusFilter]);
+  }, [severityFilter, statusFilter, oltFilter]);
+
+  // Ringkasan dihitung dari daftar tanpa filter, supaya angkanya tidak
+  // ikut berubah saat operator memfilter tabel.
+  const loadAllAlarms = useCallback(async () => {
+    try {
+      setAllAlarms(await fetchAlarms({}));
+    } catch { /* ringkasan boleh kosong; tabel tetap jalan */ }
+  }, []);
 
   useEffect(() => {
     if (!hasHydrated) return;
     if (!isAuthenticated) { router.push('/login'); return; }
     loadAlarms();
-  }, [isAuthenticated, hasHydrated, router, loadAlarms]);
+    loadAllAlarms();
+  }, [isAuthenticated, hasHydrated, router, loadAlarms, loadAllAlarms]);
+
+  const summary = {
+    active: allAlarms.filter((a) => a.status !== 'closed').length,
+    critical: allAlarms.filter((a) => a.status !== 'closed' && a.severity === 'critical').length,
+    unacked: allAlarms.filter((a) => a.status === 'active').length,
+    closed: allAlarms.filter((a) => a.status === 'closed').length,
+  };
+  const oltOptions = Array.from(new Set(allAlarms.map((a) => a.olt_name))).sort((a, b) => a.localeCompare(b));
 
   const handleAck = async (id: string) => {
     await acknowledgeAlarm(id);
     loadAlarms();
+    loadAllAlarms();
   };
 
   const handleClose = async (id: string) => {
     await closeAlarm(id);
     loadAlarms();
+    loadAllAlarms();
   };
 
   const handleSendTelegram = async (id: string) => {
@@ -87,6 +108,21 @@ export default function AlarmsPage() {
         <div>
           <h1 className="text-xl font-bold text-text-primary tracking-tight">{t.alarmsTitle}</h1>
           <p className="text-sm text-text-muted mt-0.5">{t.alarmsSubtitle}</p>
+        </div>
+
+        {/* Summary cards — AKTIF dulu, jadi yang butuh aksi langsung kelihatan. */}
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {([
+            { label: 'Alarm Aktif', value: summary.active, color: '#F59E0B' },
+            { label: 'SEV-1 Kritis', value: summary.critical, color: '#F43F5E' },
+            { label: 'Belum di-ACK', value: summary.unacked, color: '#F43F5E' },
+            { label: 'Selesai', value: summary.closed, color: '#4EDEA3' },
+          ] as const).map((c) => (
+            <div key={c.label} className="noc-card p-4">
+              <div className="label-caps text-text-muted">{c.label}</div>
+              <div className="mt-1 font-mono text-2xl font-bold tabular-nums" style={{ color: c.color }}>{c.value}</div>
+            </div>
+          ))}
         </div>
 
         {/* Filters */}
@@ -124,6 +160,20 @@ export default function AlarmsPage() {
                 </button>
               ))}
             </div>
+          </div>
+          <div>
+            <span className="label-caps block mb-2">OLT</span>
+            <select
+              value={oltFilter}
+              onChange={(e) => setOltFilter(e.target.value)}
+              className="noc-select !w-auto min-w-44"
+              aria-label="Filter berdasarkan OLT"
+            >
+              <option value="all">Semua OLT</option>
+              {oltOptions.map((o) => (
+                <option key={o} value={o}>{o}</option>
+              ))}
+            </select>
           </div>
         </div>
 
@@ -202,7 +252,7 @@ export default function AlarmsPage() {
                       </td>
                       <td className="text-noc-cyan font-mono">{alarm.olt_name}</td>
                       <td className="text-text-secondary font-mono">{alarm.pon_label || '—'}</td>
-                      <td className="text-text-secondary font-mono text-[0.7rem]">{alarm.onu_serial || '—'}</td>
+                      <td className="max-w-[220px] break-words whitespace-normal text-text-secondary font-mono text-[0.7rem]">{alarm.onu_name || alarm.onu_serial || '—'}{alarm.onu_name && alarm.onu_serial ? <div className="break-all text-[0.58rem] text-text-muted">{alarm.onu_serial}</div> : null}</td>
                       <td>
                         {alarm.rx_power !== null ? (
                           <span className={cn(

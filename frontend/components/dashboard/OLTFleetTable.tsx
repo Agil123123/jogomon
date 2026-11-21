@@ -1,8 +1,8 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { cn, timeAgo, getBeaconClass, formatPercent, formatTemp, formatTraffic } from '@/lib/utils';
+import { cn, timeAgo, getBeaconClass, formatTraffic } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
 import type { OLTSummary } from '@/lib/mock-data';
 
@@ -12,6 +12,44 @@ interface Props {
 
 export function OLTFleetTable({ data }: Props) {
   const { t } = useTranslation();
+  const [sortBy, setSortBy] = useState<'name' | 'ip_address' | null>(null);
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+
+  function toggleSort(column: 'name' | 'ip_address') {
+    if (sortBy === column) {
+      setSortDirection((direction) => direction === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortBy(column);
+      setSortDirection('asc');
+    }
+  }
+
+  const sortedData = useMemo(() => {
+    if (!sortBy) return data;
+    return [...data].sort((a, b) => {
+      const left = a[sortBy].toLocaleLowerCase();
+      const right = b[sortBy].toLocaleLowerCase();
+      const result = sortBy === 'ip_address'
+        ? left.split('.').map(Number).reduce((n, part, index) => n + part * 256 ** (3 - index), 0)
+          - right.split('.').map(Number).reduce((n, part, index) => n + part * 256 ** (3 - index), 0)
+        : left.localeCompare(right, undefined, { numeric: true });
+      return sortDirection === 'asc' ? result : -result;
+    });
+  }, [data, sortBy, sortDirection]);
+
+  const sortButton = (label: string, column: 'name' | 'ip_address') => (
+    <button
+      type="button"
+      onClick={() => toggleSort(column)}
+      className="inline-flex items-center gap-1 text-left hover:text-noc-cyan"
+      title={`Urutkan berdasarkan ${label}`}
+    >
+      {label}
+      <span className="text-[0.6rem] text-noc-cyan">
+        {sortBy === column ? (sortDirection === 'asc' ? '▲' : '▼') : '↕'}
+      </span>
+    </button>
+  );
 
   return (
     <div className="noc-card overflow-hidden">
@@ -27,18 +65,17 @@ export function OLTFleetTable({ data }: Props) {
           <thead>
             <tr>
               <th>{t.colStatus}</th>
-              <th>{t.colOltName}</th>
-              <th>{t.colIp}</th>
+              <th>{sortButton(t.colOltName, 'name')}</th>
+              <th>{sortButton(t.colIp, 'ip_address')}</th>
               <th>{t.colOnuTotal}</th>
               <th>{t.colTraffic}</th>
-              <th>{t.colCpuRam}</th>
-              <th>{t.colTemp}</th>
+              <th>Kesehatan</th>
               <th>{t.colUptime}</th>
               <th className="text-right">{t.colAction}</th>
             </tr>
           </thead>
           <tbody>
-            {data.map((olt) => (
+            {sortedData.map((olt) => (
               <tr key={olt.id} className="hover:bg-white/[0.02] transition-colors">
                 <td>
                   <div className="flex items-center gap-2">
@@ -51,7 +88,7 @@ export function OLTFleetTable({ data }: Props) {
                 <td>
                   <Link
                     href={`/olt/${olt.id}`}
-                    className="text-noc-cyan hover:underline font-semibold"
+                    className="text-lg font-bold text-noc-cyan hover:underline"
                   >
                     {olt.name}
                   </Link>
@@ -59,7 +96,7 @@ export function OLTFleetTable({ data }: Props) {
                 </td>
                 <td className="text-text-secondary font-mono text-xs">{olt.ip_address}</td>
                 <td>
-                  <span className="text-noc-emerald font-semibold">{olt.online_onu}</span>
+                  <span className="text-lg font-bold text-noc-emerald">{olt.online_onu}</span>
                   <span className="text-text-muted"> / {olt.total_onu}</span>
                   {olt.offline_onu > 0 && (
                     <span className="ml-2 font-mono text-[0.65rem] text-noc-rose">
@@ -79,10 +116,23 @@ export function OLTFleetTable({ data }: Props) {
                     <span className="font-mono text-xs text-text-muted">—</span>
                   )}
                 </td>
-                <td className="text-text-secondary font-mono text-xs">
-                  {olt.cpu_usage !== null ? `${formatPercent(olt.cpu_usage)} / ${formatPercent(olt.memory_usage)}` : '—'}
+                {/* Kesehatan ONU: dot + bar + % (menggantikan kolom CPU &
+                    Suhu yang selalu "—" di perangkat ini). */}
+                <td>
+                  {(() => {
+                    const pct = olt.total_onu > 0 ? Math.round((olt.online_onu / olt.total_onu) * 100) : 0;
+                    const color = pct >= 95 ? '#4EDEA3' : pct >= 85 ? '#F59E0B' : '#F43F5E';
+                    return (
+                      <div className="flex min-w-24 items-center gap-2">
+                        <span className="h-2 w-2 flex-shrink-0 rounded-full" style={{ background: color }} aria-hidden="true" />
+                        <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.08]">
+                          <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: color }} />
+                        </span>
+                        <span className="font-mono text-xs font-semibold text-text-primary tabular-nums">{pct}%</span>
+                      </div>
+                    );
+                  })()}
                 </td>
-                <td className="text-text-secondary font-mono text-xs">{formatTemp(olt.temperature)}</td>
                 <td className="text-text-muted font-mono text-xs">{timeAgo(olt.last_poll)}</td>
                 <td className="text-right">
                   <Link

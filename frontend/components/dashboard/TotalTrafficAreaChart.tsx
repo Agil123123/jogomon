@@ -58,10 +58,10 @@ export function TotalTrafficAreaChart({ data, currentInGbps = 8.86, currentOutGb
           </div>
 
           {/* Live Outbound */}
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-noc-emerald/10 border border-noc-emerald/20 font-mono text-xs">
-            <span className="w-2 h-2 rounded-full bg-noc-emerald" />
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-[#A3D0D8]/10 border border-[#A3D0D8]/20 font-mono text-xs">
+            <span className="w-2 h-2 rounded-full bg-[#A3D0D8]" />
             <span className="text-text-muted">{t.trafficUpload}:</span>
-            <span className="font-bold text-noc-emerald">{currentOutGbps.toFixed(2)} Gbps</span>
+            <span className="font-bold text-[#A3D0D8]">{currentOutGbps.toFixed(2)} Gbps</span>
           </div>
 
           {/* Peak Total */}
@@ -100,14 +100,14 @@ export function TotalTrafficAreaChart({ data, currentInGbps = 8.86, currentOutGb
             <defs>
               {/* Cyan gradient for Download / Inbound */}
               <linearGradient id="colorTrafficIn" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#00f2fe" stopOpacity={0.4} />
-                <stop offset="95%" stopColor="#00f2fe" stopOpacity={0.0} />
+                <stop offset="5%" stopColor="#57ACBF" stopOpacity={0.4} />
+                <stop offset="95%" stopColor="#57ACBF" stopOpacity={0.0} />
               </linearGradient>
 
               {/* Emerald gradient for Upload / Outbound */}
               <linearGradient id="colorTrafficOut" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#4EDEA3" stopOpacity={0.35} />
-                <stop offset="95%" stopColor="#4EDEA3" stopOpacity={0.0} />
+                <stop offset="5%" stopColor="#A3D0D8" stopOpacity={0.35} />
+                <stop offset="95%" stopColor="#A3D0D8" stopOpacity={0.0} />
               </linearGradient>
             </defs>
 
@@ -149,9 +149,9 @@ export function TotalTrafficAreaChart({ data, currentInGbps = 8.86, currentOutGb
                       </span>
                       <span className="font-bold">{d.traffic_in_gbps.toFixed(2)} Gbps</span>
                     </div>
-                    <div className="flex items-center justify-between text-noc-emerald">
+                    <div className="flex items-center justify-between text-[#A3D0D8]">
                       <span className="flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-noc-emerald" />
+                        <span className="w-2 h-2 rounded-full bg-[#A3D0D8]" />
                         <span>{t.trafficUpload}:</span>
                       </span>
                       <span className="font-bold">{d.traffic_out_gbps.toFixed(2)} Gbps</span>
@@ -169,7 +169,7 @@ export function TotalTrafficAreaChart({ data, currentInGbps = 8.86, currentOutGb
             <Area
               type="monotone"
               dataKey="traffic_in_gbps"
-              stroke="#00f2fe"
+              stroke="#57ACBF"
               strokeWidth={2.5}
               fillOpacity={1}
               fill="url(#colorTrafficIn)"
@@ -180,7 +180,7 @@ export function TotalTrafficAreaChart({ data, currentInGbps = 8.86, currentOutGb
             <Area
               type="monotone"
               dataKey="traffic_out_gbps"
-              stroke="#4EDEA3"
+              stroke="#A3D0D8"
               strokeWidth={2}
               fillOpacity={1}
               fill="url(#colorTrafficOut)"
@@ -198,7 +198,7 @@ export function TotalTrafficAreaChart({ data, currentInGbps = 8.86, currentOutGb
             <span>{t.trafficDownload} ({t.labelDown})</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="w-3 h-1 rounded bg-noc-emerald" />
+            <span className="w-3 h-1 rounded bg-[#A3D0D8]" />
             <span>{t.trafficUpload} ({t.labelUp})</span>
           </div>
         </div>

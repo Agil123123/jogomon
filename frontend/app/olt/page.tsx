@@ -13,8 +13,6 @@ import {
     cn,
     timeAgo,
     getBeaconClass,
-    formatPercent,
-    formatTemp,
     formatTraffic,
     formatUptime,
 } from '@/lib/utils';
@@ -404,8 +402,7 @@ export default function OLTInventoryPage() {
                                         <th scope="col">{t.colOnuTotal}</th>
                                         <th scope="col">{t.colPonLowRx}</th>
                                         <th scope="col">{t.colTraffic}</th>
-                                        <th scope="col">{t.colCpuRam}</th>
-                                        <th scope="col">{t.colTemp}</th>
+                                        <th scope="col">Kesehatan</th>
                                         <th scope="col">{t.colUptime}</th>
                                         <th scope="col">{t.colAlarms}</th>
                                         <th scope="col">{t.colLastPoll}</th>
@@ -432,7 +429,7 @@ export default function OLTInventoryPage() {
                                                 </div>
                                             </td>
                                             <td>
-                                                <Link href={`/olt/${olt.id}`} className="font-semibold text-noc-cyan hover:underline">
+                                                <Link href={`/olt/${olt.id}`} className="text-base font-bold text-noc-cyan hover:underline">
                                                     {olt.name}
                                                 </Link>
                                             </td>
@@ -442,7 +439,7 @@ export default function OLTInventoryPage() {
                                             <td className="font-mono text-xs text-text-secondary">{olt.ip_address}</td>
                                             <td className="font-mono text-xs text-text-secondary">{olt.pon_count}</td>
                                             <td>
-                                                <span className="font-semibold text-noc-emerald">{olt.online_onu}</span>
+                                                <span className="text-base font-bold text-noc-emerald">{olt.online_onu}</span>
                                                 <span className="text-text-muted"> / {olt.total_onu}</span>
                                                 {olt.offline_onu > 0 && (
                                                     <span className="ml-2 font-mono text-[0.65rem] text-noc-rose">
@@ -468,12 +465,22 @@ export default function OLTInventoryPage() {
                                                     <span className="font-mono text-xs text-text-muted">—</span>
                                                 )}
                                             </td>
-                                            <td className="font-mono text-xs text-text-secondary">
-                                                {olt.cpu_usage !== null
-                                                    ? `${formatPercent(olt.cpu_usage)} / ${formatPercent(olt.memory_usage)}`
-                                                    : '—'}
+                                            {/* Kesehatan ONU (ganti CPU & Suhu yang selalu "—"). */}
+                                            <td>
+                                                {(() => {
+                                                    const pct = olt.total_onu > 0 ? Math.round((olt.online_onu / olt.total_onu) * 100) : 0;
+                                                    const color = pct >= 95 ? '#4EDEA3' : pct >= 85 ? '#F59E0B' : '#F43F5E';
+                                                    return (
+                                                        <div className="flex min-w-24 items-center gap-2">
+                                                            <span className="h-2 w-2 flex-shrink-0 rounded-full" style={{ background: color }} aria-hidden="true" />
+                                                            <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.08]">
+                                                                <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: color }} />
+                                                            </span>
+                                                            <span className="font-mono text-xs font-semibold text-text-primary tabular-nums">{pct}%</span>
+                                                        </div>
+                                                    );
+                                                })()}
                                             </td>
-                                            <td className="font-mono text-xs text-text-secondary">{formatTemp(olt.temperature)}</td>
                                             <td className="font-mono text-xs text-text-secondary">{formatUptime(olt.uptime)}</td>
                                             <td>
                                                 {olt.active_alarms > 0 ? (

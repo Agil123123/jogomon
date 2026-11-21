@@ -1,0 +1,60 @@
+'use client';
+
+import React from 'react';
+import {
+  ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+} from 'recharts';
+import { useTranslation } from '@/lib/i18n';
+import type { TrafficHistoryPoint } from '@/lib/mock-data';
+
+/** Dense stem/lollipop throughput chart (SOC style): thin bars per hour
+ *  plus a dashed average line. Data is the live traffic history. */
+export function ThroughputStemChart({ data }: { data: TrafficHistoryPoint[] }) {
+  const { t } = useTranslation();
+  const totals = data.map((d) => d.total_gbps);
+  const peak = totals.length ? Math.max(...totals) : 0;
+  const avg = totals.length ? totals.reduce((a, b) => a + b, 0) / totals.length : 0;
+  const current = totals.length ? totals[totals.length - 1] : 0;
+  const chartData = data.map((d) => ({ ...d, avg: parseFloat(avg.toFixed(2)) }));
+
+  return (
+    <div className="chart-card p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="section-title">Throughput Total</h3>
+          <p className="section-subtitle">Stem / lollipop per jam — {t.chartLast24h}</p>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <span className="chart-chip" style={{ color: '#57ACBF' }}>Now {current.toFixed(2)} Gbps</span>
+          <span className="chart-chip" style={{ color: '#A3D0D8' }}>Avg {avg.toFixed(2)} Gbps</span>
+          <span className="chart-chip" style={{ color: '#F59E0B' }}>Peak {peak.toFixed(2)} Gbps</span>
+        </div>
+      </div>
+      <div className="chart-plot mt-3 h-52">
+        <div className="relative z-10 h-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: -12 }}>
+              <defs>
+                <linearGradient id="stemGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#57ACBF" stopOpacity={0.95} />
+                  <stop offset="100%" stopColor="#57ACBF" stopOpacity={0.15} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="2 6" stroke="rgba(148,163,184,0.08)" vertical={false} />
+              <XAxis dataKey="time" tick={{ fill: '#8b949e', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }} axisLine={{ stroke: 'rgba(87,172,191,0.18)' }} tickLine={false} interval={3} />
+              <YAxis tick={{ fill: '#8b949e', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" domain={[0, 'auto']} />
+              <Tooltip
+                contentStyle={{ background: 'rgba(2,2,2,0.94)', border: '1px solid rgba(87,172,191,0.35)', borderRadius: '0.5rem', backdropFilter: 'blur(10px)' }}
+                labelStyle={{ color: '#57ACBF', fontFamily: 'var(--font-jetbrains)', fontSize: '0.6875rem' }}
+                itemStyle={{ color: '#d4e4fa', fontFamily: 'var(--font-jetbrains)', fontSize: '0.75rem' }}
+                formatter={(v) => [`${Number(v).toFixed(2)} Gbps`, 'Total'] as [string, string]}
+              />
+              <Bar dataKey="total_gbps" fill="url(#stemGrad)" barSize={5} radius={[3, 3, 0, 0]} />
+              <Line type="monotone" dataKey="avg" stroke="#A3D0D8" strokeWidth={1.5} strokeDasharray="5 4" dot={false} name="Rata-rata" />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,54 @@
+'use client';
+
+import React from 'react';
+import {
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+} from 'recharts';
+import type { OLTSummary } from '@/lib/mock-data';
+
+/** Traffic per OLT — horizontal lollipop-style bars, Down cyan / Up pale.
+ *  Green is NOT used for traffic (green = normal status only). */
+export function TrafficPerOLTChart({ data }: { data: OLTSummary[] }) {
+  const rows = [...data]
+    .map((o) => ({
+      name: o.name,
+      down: parseFloat((o.traffic_in_mbps / 1000).toFixed(2)),
+      up: parseFloat((o.traffic_out_mbps / 1000).toFixed(2)),
+      total: o.traffic_in_mbps + o.traffic_out_mbps,
+    }))
+    .sort((a, b) => b.total - a.total);
+
+  return (
+    <div className="chart-card p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="section-title">Trafik per OLT</h3>
+          <p className="section-subtitle">Down / Up per perangkat (Gbps)</p>
+        </div>
+        <div className="flex gap-1.5">
+          <span className="chart-chip" style={{ color: '#57ACBF' }}>↓ Down</span>
+          <span className="chart-chip" style={{ color: '#A3D0D8' }}>↑ Up</span>
+        </div>
+      </div>
+      <div className="chart-plot mt-3 h-56">
+        <div className="relative z-10 h-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 12, bottom: 0, left: 0 }}>
+              <CartesianGrid strokeDasharray="2 6" stroke="rgba(148,163,184,0.08)" horizontal={false} />
+              <XAxis type="number" tick={{ fill: '#8b949e', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" />
+              <YAxis type="category" dataKey="name" width={150} tick={{ fill: '#a3aab3', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} />
+              <Tooltip
+                contentStyle={{ background: 'rgba(2,2,2,0.94)', border: '1px solid rgba(87,172,191,0.35)', borderRadius: '0.5rem', backdropFilter: 'blur(10px)' }}
+                labelStyle={{ color: '#57ACBF', fontFamily: 'var(--font-jetbrains)', fontSize: '0.6875rem' }}
+                itemStyle={{ color: '#d4e4fa', fontFamily: 'var(--font-jetbrains)', fontSize: '0.75rem' }}
+                formatter={(v, name) => [`${Number(v).toFixed(2)} Gbps`, name === 'down' ? 'Down' : 'Up'] as [string, string]}
+              />
+              <Bar dataKey="down" fill="#57ACBF" fillOpacity={0.9} barSize={8} radius={[0, 4, 4, 0]} />
+              <Bar dataKey="up" fill="#A3D0D8" fillOpacity={0.85} barSize={8} radius={[0, 4, 4, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </div>
+  );
+}

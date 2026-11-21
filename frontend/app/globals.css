@@ -9,7 +9,7 @@
 /* --- Tailwind Theme Inline --- */
 @theme inline {
   /* Surface Architecture */
-  --color-surface-base: #111315;
+  --color-surface-base: #020202;
   --color-surface-dim: #0c0e10;
   --color-surface-1: #191c1f;
   --color-surface-2: #222629;
@@ -18,8 +18,8 @@
   --color-surface-container-low: #15181a;
 
   /* Semantic Telemetry Signals */
-  --color-noc-cyan: #63c7c2;
-  --color-noc-cyan-dim: #4fa9a5;
+  --color-noc-cyan: #57ACBF;
+  --color-noc-cyan-dim: #3E6C8B;
   --color-noc-emerald: #4EDEA3;
   --color-noc-emerald-bright: #10B981;
   --color-noc-amber: #F59E0B;
@@ -96,31 +96,31 @@
 
 /* Neutral charcoal/slate surfaces; telemetry colors remain reserved for state. */
 @theme inline {
-  --color-surface-base: #111315;
+  --color-surface-base: #020202;
   --color-surface-dim: #0c0e10;
   --color-surface-1: #191c1f;
   --color-surface-2: #222629;
   --color-surface-interactive: #2c3135;
   --color-surface-container: #191c1f;
   --color-surface-container-low: #15181a;
-  --color-noc-cyan: #63c7c2;
-  --color-noc-cyan-dim: #4fa9a5;
+  --color-noc-cyan: #57ACBF;
+  --color-noc-cyan-dim: #3E6C8B;
   --color-text-primary: #e5e7eb;
   --color-text-secondary: #a3aab3;
   --color-text-muted: #8b949e;
 }
 
 :root {
-  --background: #111315;
+  --background: #020202;
   --foreground: #e5e7eb;
-  --focus-ring: #63c7c2;
+  --focus-ring: #57ACBF;
 }
 
 
 
 /* --- Base --- */
 :root {
-  --background: #111315;
+  --background: #020202;
   --foreground: #e5e7eb;
 }
 
@@ -130,7 +130,7 @@ html {
 
 /* Focus ring token — WCAG 2.2 focus-appearance (>=2px, 3:1 state contrast) */
 :root {
-  --focus-ring: #63c7c2;
+  --focus-ring: #57ACBF;
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
 }
@@ -161,7 +161,7 @@ html {
   font-size: 0.8125rem;
   font-weight: 600;
   color: #0B0F17;
-  background: #00F2FE;
+  background: #57ACBF;
   border-radius: 0.25rem;
   transition: transform 0.2s ease;
 }
@@ -182,7 +182,7 @@ body {
 /* Subtle network atmosphere: layered cool gradients and a faint node grid.
    Kept behind the content so telemetry panels remain the visual focus. */
 body {
-  background-color: #111315;
+  background-color: #020202;
   background-image:
     radial-gradient(ellipse at 14% 8%, rgba(39, 112, 132, 0.15), transparent 36rem),
     radial-gradient(ellipse at 88% 34%, rgba(35, 84, 126, 0.12), transparent 42rem),
@@ -307,7 +307,7 @@ body {
   height: 2rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  background: #00F2FE;
+  background: #57ACBF;
   color: #0B0F17;
   border: none;
   border-radius: 0.25rem;
@@ -340,7 +340,7 @@ body {
   font-size: 0.8125rem;
   font-weight: 500;
   background: transparent;
-  color: #00F2FE;
+  color: #57ACBF;
   border: 1px solid rgba(0, 242, 254, 0.4);
   border-radius: 0.25rem;
   cursor: pointer;
@@ -542,7 +542,7 @@ body {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: #00F2FE;
+  color: #57ACBF;
   background: rgba(0, 242, 254, 0.1);
   border-radius: 9999px;
 }
@@ -637,7 +637,7 @@ body {
 }
 
 .ambient-glow-cyan {
-  background: radial-gradient(circle, #00F2FE 0%, transparent 70%);
+  background: radial-gradient(circle, #57ACBF 0%, transparent 70%);
 }
 
 .ambient-glow-emerald {
@@ -707,13 +707,13 @@ body {
    row on hover (performance: layout-shift-avoid) */
 .noc-table tbody tr:hover {
   background: rgba(0, 242, 254, 0.05);
-  box-shadow: inset 2px 0 0 0 #00F2FE;
+  box-shadow: inset 2px 0 0 0 #57ACBF;
 }
 
 /* Keyboard parity — row focus must be as visible as row hover */
 .noc-table tbody tr:focus-within {
   background: rgba(0, 242, 254, 0.05);
-  box-shadow: inset 2px 0 0 0 #00F2FE;
+  box-shadow: inset 2px 0 0 0 #57ACBF;
 }
 
 .noc-table tbody td {
@@ -744,8 +744,8 @@ body {
 }
 
 .noc-input:focus {
-  border-color: #00F2FE;
-  box-shadow: 0 0 0 1px #00F2FE;
+  border-color: #57ACBF;
+  box-shadow: 0 0 0 1px #57ACBF;
 }
 
 .noc-input:disabled {
@@ -768,8 +768,8 @@ body {
 }
 
 .noc-select:focus {
-  border-color: #00F2FE;
-  box-shadow: 0 0 0 1px #00F2FE;
+  border-color: #57ACBF;
+  box-shadow: 0 0 0 1px #57ACBF;
 }
 
 .noc-select:disabled {
@@ -934,7 +934,7 @@ body {
    decorative carries meaning that isn't also in text (a11y: color-not-only).
    ============================================================ */
 .metric-card {
-  --metric-accent: #00F2FE;
+  --metric-accent: #57ACBF;
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -1093,7 +1093,7 @@ body {
    centre, gauge readouts). Shadow, never colour — the glyph keeps the full
    12.9:1 of --color-text-primary (a11y: text-contrast). */
 .metric-glow {
-  text-shadow: 0 0 20px color-mix(in srgb, var(--chart-accent, #00F2FE) 30%, transparent);
+  text-shadow: 0 0 20px color-mix(in srgb, var(--chart-accent, #57ACBF) 30%, transparent);
 }
 
 /* ============================================================
@@ -1104,7 +1104,7 @@ body {
    No hover lift either — translating a 400px panel reads as noise.
    ============================================================ */
 .chart-card {
-  --chart-accent: #00F2FE;
+  --chart-accent: #57ACBF;
   position: relative;
   isolation: isolate;
   overflow: hidden;
@@ -1314,13 +1314,13 @@ body {
 .filter-chip:hover {
   background: rgba(0, 242, 254, 0.08);
   border-color: rgba(0, 242, 254, 0.2);
-  color: #00F2FE;
+  color: #57ACBF;
 }
 
 .filter-chip-active {
   background: rgba(0, 242, 254, 0.12);
   border-color: rgba(0, 242, 254, 0.4);
-  color: #00F2FE;
+  color: #57ACBF;
 }
 
 /* ============================================================
@@ -1352,8 +1352,8 @@ body {
 }
 
 .noc-tab-active {
-  color: #00F2FE;
-  border-bottom-color: #00F2FE;
+  color: #57ACBF;
+  border-bottom-color: #57ACBF;
 }
 
 @media (pointer: coarse) {
@@ -1705,24 +1705,24 @@ body {
 
 /* Neutral charcoal/slate theme overrides. */
 @theme inline {
-  --color-surface-base: #111315;
+  --color-surface-base: #020202;
   --color-surface-dim: #0c0e10;
   --color-surface-1: #191c1f;
   --color-surface-2: #222629;
   --color-surface-interactive: #2c3135;
   --color-surface-container: #191c1f;
   --color-surface-container-low: #15181a;
-  --color-noc-cyan: #63c7c2;
-  --color-noc-cyan-dim: #4fa9a5;
+  --color-noc-cyan: #57ACBF;
+  --color-noc-cyan-dim: #3E6C8B;
   --color-text-primary: #e5e7eb;
   --color-text-secondary: #a3aab3;
   --color-text-muted: #8b949e;
 }
 
 :root {
-  --background: #111315;
+  --background: #020202;
   --foreground: #e5e7eb;
-  --focus-ring: #63c7c2;
+  --focus-ring: #57ACBF;
 }
 
 .noc-card,
@@ -1848,3 +1848,184 @@ body {
 .metric-status-warning { color: #F59E0B; }
 .metric-status-critical { color: #F43F5E; }
 .metric-status-offline { color: #a3aab3; }
+
+/* ============================================================
+   CYBERDEFEND GLASSMORPHIC THEME — 2026-11-22
+   Approved redesign (preview artifact "JOGO-MON Glassmorphic
+   Preview"). This block is LAST in the file on purpose: it wins
+   over the earlier neutral-charcoal overrides above.
+   Palette: #020202 / #344A57 / #3E6C8B / #57ACBF / #A3D0D8.
+   Status-colour rule (one rule everywhere):
+     red = critical, amber = warning, cyan = info, green = normal only.
+   Secondary text floor stays #8b949e — never dimmer (a11y).
+   ============================================================ */
+@theme inline {
+  --color-surface-base: #020202;
+  --color-surface-dim: #020202;
+  --color-surface-1: rgba(52, 74, 87, 0.22);
+  --color-surface-2: rgba(62, 108, 139, 0.18);
+  --color-surface-interactive: rgba(62, 108, 139, 0.28);
+  --color-surface-container: rgba(52, 74, 87, 0.22);
+  --color-surface-container-low: rgba(52, 74, 87, 0.14);
+  --color-noc-cyan: #57ACBF;
+  --color-noc-cyan-dim: #3E6C8B;
+  --color-noc-emerald: #4EDEA3;
+  --color-noc-emerald-bright: #10B981;
+  --color-noc-amber: #F59E0B;
+  --color-noc-rose: #F43F5E;
+  --color-noc-red-deep: #dc2626;
+  --color-text-primary: #eef4f6;
+  --color-text-secondary: #a3aab3;
+  --color-text-muted: #8b949e;
+}
+
+:root {
+  --background: #020202;
+  --foreground: #eef4f6;
+  --focus-ring: #57ACBF;
+}
+
+/* Earth-from-space backdrop: deep-black base, a cyan horizon glow
+   top-right (the "Earth limb"), a faint steel-blue wash bottom-left,
+   and a fine blueprint grid. Pure CSS — no external image. */
+body {
+  background-color: #020202;
+  background-image:
+    radial-gradient(ellipse 90% 55% at 78% -12%, rgba(87, 172, 191, 0.22), transparent 60%),
+    radial-gradient(ellipse 60% 45% at 8% 108%, rgba(62, 108, 139, 0.20), transparent 60%),
+    radial-gradient(ellipse 45% 35% at 50% 50%, rgba(52, 74, 87, 0.10), transparent 70%),
+    linear-gradient(rgba(87, 172, 191, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(87, 172, 191, 0.04) 1px, transparent 1px);
+  background-size: auto, auto, auto, 48px 48px, 48px 48px;
+  background-attachment: fixed;
+}
+
+/* Fixed Earth glow layer rendered by MainLayout (behind content). */
+.earth-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 55% 38% at 82% -8%, rgba(163, 208, 216, 0.16), transparent 65%),
+    radial-gradient(ellipse 40% 30% at 12% 105%, rgba(87, 172, 191, 0.12), transparent 65%);
+}
+
+/* Glass cards — translucent, blurred, thin cyan border, soft glow.
+   Radius ~26px on the main cards, per the approved preview. */
+.noc-card,
+.noc-card-glow,
+.noc-card-critical,
+.metric-card,
+.chart-card,
+.panel {
+  background: linear-gradient(160deg,
+      rgba(52, 74, 87, 0.30) 0%,
+      rgba(62, 108, 139, 0.16) 55%,
+      rgba(52, 74, 87, 0.20) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(87, 172, 191, 0.28);
+  border-radius: 26px;
+  box-shadow:
+    0 18px 40px -22px rgba(0, 0, 0, 0.8),
+    0 0 0 1px rgba(163, 208, 216, 0.04),
+    inset 0 1px 0 rgba(163, 208, 216, 0.10);
+}
+
+.noc-card-glow {
+  border-color: rgba(87, 172, 191, 0.45);
+  box-shadow:
+    0 0 24px -6px rgba(87, 172, 191, 0.35),
+    inset 0 0 12px 0 rgba(87, 172, 191, 0.06);
+}
+
+.noc-card-critical {
+  border-color: rgba(244, 63, 94, 0.45);
+  box-shadow:
+    0 0 24px -6px rgba(244, 63, 94, 0.35),
+    inset 0 0 12px 0 rgba(244, 63, 94, 0.08);
+}
+
+.noc-card:hover,
+.metric-card:hover,
+.metric-card:focus-within,
+.chart-card:hover,
+.chart-card:focus-within {
+  border-color: rgba(87, 172, 191, 0.55);
+  box-shadow:
+    0 18px 40px -22px rgba(0, 0, 0, 0.8),
+    0 0 20px -4px rgba(87, 172, 191, 0.30);
+  transform: translateY(-2px);
+}
+
+/* Restore the glass decorations the charcoal theme had switched off. */
+.ambient-glow { display: block; opacity: 0.10; }
+.metric-grid { display: block; }
+.metric-card::before { display: block; }
+.chart-card::after { display: block; }
+
+/* Panel titles: uppercase, wide tracking, small — numbers do the shouting. */
+.section-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #d4e4fa;
+}
+
+.card-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #d4e4fa;
+}
+
+.label-caps { color: #a3aab3; }
+
+/* Bigger, bolder KPI numerals. */
+.metric-display {
+  font-size: clamp(1.75rem, 2.2vw, 2.25rem);
+  font-weight: 700;
+  text-shadow: 0 0 24px rgba(87, 172, 191, 0.28);
+}
+
+/* Tables on glass: translucent sticky header, no horizontal overflow
+   by default — wide tables keep their own scroll region. */
+.noc-table thead th {
+  background: rgba(2, 2, 2, 0.72);
+  backdrop-filter: blur(8px);
+  color: #a3aab3;
+}
+
+.noc-table tbody td { color: #d4e4fa; }
+
+/* KPI sparkline. */
+.kpi-spark { display: block; width: 100%; height: 28px; }
+
+/* POP map markers. */
+.pop-marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 9999px;
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: #020202;
+  border: 2px solid rgba(2, 2, 2, 0.6);
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+.pop-marker:hover { transform: translate(-50%, -50%) scale(1.15); }
+.pop-marker-online { background: #4EDEA3; box-shadow: 0 0 14px rgba(78, 222, 163, 0.55); }
+.pop-marker-warning { background: #F59E0B; box-shadow: 0 0 14px rgba(245, 158, 11, 0.55); }
+.pop-marker-critical { background: #F43F5E; box-shadow: 0 0 14px rgba(244, 63, 94, 0.55); animation: beacon-rapid 0.9s ease-in-out infinite alternate; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pop-marker-critical { animation: none; }
+}

@@ -216,7 +216,7 @@ function AddOLTForm({ isAdmin }: { isAdmin: boolean }) {
             </div>
             <div>
               <label className="label-caps block mb-1.5">Community String</label>
-              <input className="noc-input font-mono" placeholder="public" value={form.snmp_community} onChange={(e) => update('snmp_community', e.target.value)} />
+              <input className="noc-input font-mono" type="password" placeholder="••••••••" autoComplete="off" value={form.snmp_community} onChange={(e) => update('snmp_community', e.target.value)} />
             </div>
             <div>
               <label className="label-caps block mb-1.5">Port SNMP</label>

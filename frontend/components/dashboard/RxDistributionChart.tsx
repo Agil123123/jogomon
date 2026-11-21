@@ -18,9 +18,9 @@ const COLORS: Record<string, string> = {
 /** Glass tooltip, shared with the donut panel next to it. */
 const TOOLTIP_STYLE: React.CSSProperties = {
   background: 'rgba(9,22,38,0.94)',
-  border: '1px solid rgba(0,242,254,0.28)',
+  border: '1px solid rgba(87,172,191,0.28)',
   borderRadius: '0.375rem',
-  boxShadow: '0 18px 40px -22px rgba(0,242,254,0.55)',
+  boxShadow: '0 18px 40px -22px rgba(87,172,191,0.55)',
   backdropFilter: 'blur(10px)',
   padding: '0.5rem 0.625rem',
 };
@@ -88,7 +88,7 @@ export function RxDistributionChart({ data }: Props) {
               <XAxis
                 dataKey="range"
                 tick={{ fill: '#7D8FA9', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }}
-                axisLine={{ stroke: 'rgba(0,242,254,0.18)' }}
+                axisLine={{ stroke: 'rgba(87,172,191,0.18)' }}
                 tickLine={false}
                 angle={-20}
                 textAnchor="end"
@@ -102,7 +102,7 @@ export function RxDistributionChart({ data }: Props) {
               <Tooltip
                 contentStyle={TOOLTIP_STYLE}
                 labelStyle={{
-                  color: '#00F2FE',
+                  color: '#57ACBF',
                   fontFamily: 'var(--font-jetbrains)',
                   fontSize: '0.6875rem',
                   letterSpacing: '0.06em',
@@ -117,7 +117,7 @@ export function RxDistributionChart({ data }: Props) {
                 }}
                 formatter={(value) => [value as number, t.rxBucketOnu] as [number, string]}
                 labelFormatter={(label) => `${label} dBm`}
-                cursor={{ fill: 'rgba(0,242,254,0.06)' }}
+                cursor={{ fill: 'rgba(87,172,191,0.06)' }}
               />
 
               {/* Safe-limit divider — the amber run to its right is the action zone */}

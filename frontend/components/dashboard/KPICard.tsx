@@ -12,27 +12,65 @@ interface KPICardProps {
   delta?: { value: string; positive: boolean } | null;
   status?: KPIStatus;
   icon?: React.ReactNode;
-
+  /** Optional trend series (e.g. hourly fleet totals) rendered as a sparkline. */
+  spark?: number[];
+  sparkColor?: string;
 }
 
-export function KPICard({ title, value, subtitle, delta, status }: KPICardProps) {
+const SPARK_COLOR: Record<KPIStatus, string> = {
+  online: '#4EDEA3',
+  warning: '#F59E0B',
+  critical: '#F43F5E',
+  offline: '#8b949e',
+};
+
+function Sparkline({ data, color }: { data: number[]; color: string }) {
+  if (data.length < 2) return null;
+  const min = Math.min(...data);
+  const max = Math.max(...data);
+  const span = max - min || 1;
+  const w = 120;
+  const h = 28;
+  const points = data
+    .map((v, i) => `${((i / (data.length - 1)) * w).toFixed(1)},${(h - 3 - ((v - min) / span) * (h - 6)).toFixed(1)}`)
+    .join(' ');
+  return (
+    <svg className="kpi-spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
+      <polyline points={points} fill="none" stroke={color} strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" />
+      <circle cx={w} cy={parseFloat(points.split(' ').pop()!.split(',')[1])} r="2.5" fill={color} />
+    </svg>
+  );
+}
+
+export function KPICard({ title, value, subtitle, delta, status, icon, spark, sparkColor }: KPICardProps) {
+  const accent = sparkColor || (status ? SPARK_COLOR[status] : '#57ACBF');
   return (
     <div className="metric-card flex flex-col p-4">
-      <div className="flex flex-1 flex-col gap-3">
+      <div className="metric-grid" aria-hidden="true" />
+      <div className="metric-hud" aria-hidden="true" />
+      <div className="relative z-10 flex flex-1 flex-col gap-3">
         <div className="flex items-center justify-between gap-3">
           <span className="metric-label min-w-0 truncate">{title}</span>
-          {status && (
+          {icon ? (
+            <span className="metric-card-icon" aria-hidden="true">{icon}</span>
+          ) : status ? (
             <span className={cn('metric-status', `metric-status-${status}`)}>
               <span aria-hidden="true" className="metric-status-dot" />
               {status}
             </span>
-          )}
+          ) : null}
         </div>
 
         <div className="metric-display break-token">{value}</div>
 
-        {(delta || subtitle) && (
+        {(delta || subtitle || status) && (
           <div className="mt-auto flex flex-wrap items-center gap-x-2 gap-y-1">
+            {status && (
+              <span className={cn('metric-status', `metric-status-${status}`)}>
+                <span aria-hidden="true" className="metric-status-dot" />
+                {status}
+              </span>
+            )}
             {delta && (
               <span className={cn(
                 'font-mono text-xs font-medium tabular-nums',
@@ -43,6 +81,12 @@ export function KPICard({ title, value, subtitle, delta, status }: KPICardProps)
               </span>
             )}
             {subtitle && <span className="metric-sub truncate">{subtitle}</span>}
+          </div>
+        )}
+
+        {spark && spark.length > 1 && (
+          <div className="mt-1">
+            <Sparkline data={spark} color={accent} />
           </div>
         )}
       </div>
