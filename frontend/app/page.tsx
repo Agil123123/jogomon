@@ -168,7 +168,7 @@ export default function DashboardPage() {
         {/* Ringkasan per grup site */}
         <GroupBreakdown data={groupSummaries} selected={group} onSelect={setGroup} />
 
-        {/* KPI Cards: 4 utama + sparkline. ONU Offline & Kesehatan Optik
+        {/* KPI Cards: 4 utama. Sparkline hanya di kartu Trafik; kartu OLT / ONU / Alarm tanpa sparkline. ONU Offline & Kesehatan Optik
             jadi sub-text di kartu ONU Online, bukan kartu sendiri. */}
         {kpi && (
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -177,7 +177,6 @@ export default function DashboardPage() {
               value={`${kpi.online_olt}/${kpi.total_olt}`}
               subtitle={`${kpi.offline_olt} ${t.offline}`}
               status={kpi.offline_olt > 0 ? 'warning' : 'online'}
-              spark={spark}
               icon={
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="2" width="20" height="8" rx="2" /><rect x="2" y="14" width="20" height="8" rx="2" /><circle cx="6" cy="6" r="1" /><circle cx="6" cy="18" r="1" /></svg>
               }
@@ -187,7 +186,6 @@ export default function DashboardPage() {
               value={kpi.online_onu}
               subtitle={`${kpi.offline_onu} ${t.offline} · ${kpi.total_onu} total · ${kpi.optical_health_percent}% ${t.kpiOpticalSubtitle}`}
               status={kpi.offline_onu > 10 ? 'critical' : kpi.offline_onu > 0 ? 'warning' : 'online'}
-              spark={spark}
               icon={
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12.55a11 11 0 0114.08 0" /><path d="M1.42 9a16 16 0 0121.16 0" /><path d="M8.53 16.11a6 6 0 016.95 0" /><circle cx="12" cy="20" r="1" /></svg>
               }
@@ -211,8 +209,6 @@ export default function DashboardPage() {
               value={kpi.active_alarms}
               subtitle={`${kpi.critical_alarms} ${t.critical}`}
               status={kpi.critical_alarms > 0 ? 'critical' : kpi.active_alarms > 0 ? 'warning' : 'online'}
-              spark={spark}
-              sparkColor="#F43F5E"
               icon={
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
               }

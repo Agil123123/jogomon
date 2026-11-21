@@ -84,11 +84,12 @@ export function KPICard({ title, value, subtitle, delta, status, icon, spark, sp
           </div>
         )}
 
-        {spark && spark.length > 1 && (
-          <div className="mt-1">
-            <Sparkline data={spark} color={accent} />
-          </div>
-        )}
+        {/* Fixed-height spark slot (28px = .kpi-spark): keeps all four KPI
+            cards the same height and the subtitles aligned, whether or not
+            this card has a sparkline. */}
+        <div className="mt-1 h-7">
+          {spark && spark.length > 1 && <Sparkline data={spark} color={accent} />}
+        </div>
       </div>
     </div>
   );
