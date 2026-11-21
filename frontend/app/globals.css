@@ -1400,12 +1400,14 @@ body {
   gap: 0.1rem;
   overflow: hidden;
   padding: 0.6rem 0.85rem;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(87, 172, 191, 0.32);
   border-left: 3px solid var(--wall-accent);
-  border-radius: 0.5rem;
+  border-radius: 0.9rem;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--wall-accent) 9%, transparent) 0%, transparent 72%),
-    rgba(13, 28, 45, 0.82);
+    rgba(13, 28, 45, 0.88);
 }
 
 .wall-online {
@@ -1440,7 +1442,7 @@ body {
 
 .wall-label {
   font-family: var(--font-mono);
-  font-size: clamp(0.58rem, 0.7vw, 0.8rem);
+  font-size: clamp(0.68rem, 0.8vw, 0.9rem);
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -1452,7 +1454,7 @@ body {
 
 .wall-sub {
   font-family: var(--font-mono);
-  font-size: clamp(0.58rem, 0.68vw, 0.78rem);
+  font-size: clamp(0.66rem, 0.75vw, 0.88rem);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -1469,9 +1471,11 @@ body {
   flex-direction: column;
   overflow: hidden;
   padding: 0.7rem 0.85rem;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 0.5rem;
-  background: rgba(13, 28, 45, 0.82);
+  border: 1px solid rgba(87, 172, 191, 0.32);
+  border-radius: 0.9rem;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  background: rgba(13, 28, 45, 0.88);
 }
 
 .wall-panel-head {
@@ -1504,7 +1508,7 @@ body {
   border-left: 2px solid transparent;
   background: rgba(255, 255, 255, 0.02);
   font-family: var(--font-mono);
-  font-size: clamp(0.62rem, 0.78vw, 0.9rem);
+  font-size: clamp(0.7rem, 0.85vw, 1rem);
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
 }
@@ -1626,9 +1630,11 @@ body {
   gap: 0.75rem;
   overflow: hidden;
   padding: 0.35rem 0.6rem;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 0.5rem;
-  background: rgba(13, 28, 45, 0.82);
+  border: 1px solid rgba(87, 172, 191, 0.32);
+  border-radius: 0.9rem;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  background: rgba(13, 28, 45, 0.88);
 }
 
 .wall-ticker-track {
@@ -1664,12 +1670,14 @@ body {
   gap: 0.4rem;
   min-height: 2rem;
   padding: 0 0.6rem;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(87, 172, 191, 0.25);
   border-radius: 0.375rem;
-  background: rgba(255, 255, 255, 0.03);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  background: rgba(13, 28, 45, 0.85);
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;

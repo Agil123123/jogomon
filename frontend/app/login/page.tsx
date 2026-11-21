@@ -45,7 +45,9 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center relative overflow-hidden bg-surface-base">
+    <div className="min-h-screen flex items-center justify-center relative overflow-hidden bg-transparent">
+      {/* Earth-from-space layer — same as dashboard (MainLayout). Login is a standalone page, so it renders its own copy. */}
+      <div aria-hidden="true" className="earth-bg" />
       {/* Ambient glow background */}
       <div className="ambient-glow ambient-glow-cyan" style={{ width: 800, height: 800, top: '-20%', right: '-10%' }} />
       <div className="ambient-glow ambient-glow-emerald" style={{ width: 600, height: 600, bottom: '-10%', left: '-5%' }} />
@@ -148,7 +150,7 @@ export default function LoginPage() {
         </form>
 
         {/* Demo credentials info */}
-        <div className="mt-5 p-2.5 rounded bg-white/[0.02] border border-white/[0.04] text-center">
+        <div className="mt-5 p-2.5 rounded bg-white/[0.05] border border-white/[0.08] text-center">
           <p className="font-mono text-[0.65rem] text-text-muted">
             {t.demoHint}
           </p>

@@ -203,7 +203,8 @@ export default function WallboardPage() {
 
     if (loading) {
         return (
-            <main className="grid min-h-dvh place-items-center bg-surface-base">
+            <main className="grid min-h-dvh place-items-center bg-transparent relative">
+            <div aria-hidden="true" className="earth-bg" />
                 <div className="flex flex-col items-center gap-3">
                     <div className="h-8 w-8 animate-spin rounded-full border-2 border-noc-cyan/30 border-t-noc-cyan" />
                     <span className="label-caps text-text-muted">{t.loadingTelemetry}</span>
@@ -217,7 +218,9 @@ export default function WallboardPage() {
         : 0;
 
     return (
-        <main className="wallboard bg-surface-base" aria-label={t.wallboardTitle}>
+        <main className="wallboard bg-transparent relative" aria-label={t.wallboardTitle}>
+            {/* Earth-from-space layer — same as dashboard (MainLayout). /view is standalone, so it renders its own copy. */}
+            <div aria-hidden="true" className="earth-bg" />
             {/* Header: identitas layar + chrome minimal. Chrome sengaja kecil dan
           mono supaya tidak ikut terbaca dari jauh. */}
             <header className="flex items-center justify-between gap-4">
@@ -297,24 +300,24 @@ export default function WallboardPage() {
                             <AreaChart data={traffic} margin={{ top: 4, right: 4, bottom: 0, left: -18 }}>
                                 <defs>
                                     <linearGradient id="wallIn" x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="0%" stopColor="#00F2FE" stopOpacity={0.45} />
-                                        <stop offset="100%" stopColor="#00F2FE" stopOpacity={0.02} />
+                                        <stop offset="0%" stopColor="#57ACBF" stopOpacity={0.45} />
+                                        <stop offset="100%" stopColor="#57ACBF" stopOpacity={0.02} />
                                     </linearGradient>
                                     <linearGradient id="wallOut" x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="0%" stopColor="#4EDEA3" stopOpacity={0.35} />
-                                        <stop offset="100%" stopColor="#4EDEA3" stopOpacity={0.02} />
+                                        <stop offset="0%" stopColor="#A3D0D8" stopOpacity={0.35} />
+                                        <stop offset="100%" stopColor="#A3D0D8" stopOpacity={0.02} />
                                     </linearGradient>
                                 </defs>
-                                <CartesianGrid stroke="rgba(148,163,184,0.08)" vertical={false} />
+                                <CartesianGrid stroke="rgba(163,208,216,0.16)" vertical={false} />
                                 <XAxis
                                     dataKey="time"
-                                    tick={{ fill: '#7D8FA9', fontSize: 10, fontFamily: 'var(--font-mono)' }}
+                                    tick={{ fill: '#a3aab3', fontSize: 11, fontFamily: 'var(--font-mono)' }}
                                     stroke="rgba(148,163,184,0.15)"
                                     interval="preserveStartEnd"
                                     minTickGap={48}
                                 />
                                 <YAxis
-                                    tick={{ fill: '#7D8FA9', fontSize: 10, fontFamily: 'var(--font-mono)' }}
+                                    tick={{ fill: '#a3aab3', fontSize: 11, fontFamily: 'var(--font-mono)' }}
                                     stroke="rgba(148,163,184,0.15)"
                                     width={44}
                                     unit="G"
@@ -322,16 +325,16 @@ export default function WallboardPage() {
                                 <Area
                                     type="monotone"
                                     dataKey="traffic_in_gbps"
-                                    stroke="#00F2FE"
-                                    strokeWidth={2}
+                                    stroke="#57ACBF"
+                                    strokeWidth={2.5}
                                     fill="url(#wallIn)"
                                     isAnimationActive={false}
                                 />
                                 <Area
                                     type="monotone"
                                     dataKey="traffic_out_gbps"
-                                    stroke="#4EDEA3"
-                                    strokeWidth={2}
+                                    stroke="#A3D0D8"
+                                    strokeWidth={2.5}
                                     fill="url(#wallOut)"
                                     isAnimationActive={false}
                                 />
@@ -457,7 +460,7 @@ export default function WallboardPage() {
                                     <span className="min-w-0 flex-1 truncate text-text-primary">
                                         {a.olt_name}
                                         {a.pon_label ? ` · ${a.pon_label}` : ''}
-                                        {a.onu_serial ? ` · ${a.onu_serial}` : ''}
+                                        {a.onu_name ? ` · ${a.onu_name}` : (a.onu_serial ? ` · ${a.onu_serial}` : '')}
                                     </span>
                                     <span className="hidden w-24 flex-shrink-0 text-right uppercase lg:inline">
                                         {a.type.replace(/_/g, ' ')}
@@ -497,7 +500,7 @@ export default function WallboardPage() {
                                 <span key={`${copy}-${o.id}`} className="flex items-baseline gap-2 font-mono text-[clamp(0.62rem,0.8vw,0.9rem)]">
                                     <span className="text-text-secondary">{o.olt_name}</span>
                                     <span className="text-text-muted">{o.pon_label}</span>
-                                    <span className="text-text-primary">{o.serial_number}</span>
+                                    <span className="break-words whitespace-normal text-text-primary">{o.name || o.serial_number}</span>
                                     <span style={{ color: getRxColor(o.rx_power >= -27 ? 'warning' : o.rx_power >= -30 ? 'critical' : 'very_critical') }}>
                                         {formatDbm(o.rx_power)}
                                     </span>
