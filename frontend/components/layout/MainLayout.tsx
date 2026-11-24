@@ -72,7 +72,6 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
           body gradients) live behind it. An opaque bg here is what made the
           Earth invisible on the live page (fix1). */}
       {/* Earth-from-space layer (local SVG disc + glow, decorative). */}
-      <div aria-hidden="true" className="earth-bg" />
       {/* Keyboard users jump straight past nav into telemetry (a11y: skip-links) */}
       <a href="#main-content" className="skip-link">
         {t.skipToContent}
@@ -83,14 +82,14 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
       {sidebarOpen && (
         <div
           aria-hidden="true"
-          className="fixed inset-0 z-30 bg-black/60 backdrop-blur-sm lg:hidden"
+          className="fixed inset-0 z-30 bg-black/60 lg:hidden"
           onClick={closeSidebar}
         />
       )}
 
       <div className="fixed right-4 top-4 z-[100] flex w-[min(92vw,400px)] flex-col gap-3" aria-live="assertive">
         {toasts.map((toast) => (
-          <div key={toast.key} className="rounded-lg border border-noc-rose/50 bg-surface-panel/95 p-4 shadow-2xl shadow-black/40 backdrop-blur" role="alert">
+          <div key={toast.key} className="rounded-lg border border-noc-rose/50 bg-surface-panel p-4 shadow-2xl shadow-black/40" role="alert">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="font-mono text-xs font-bold uppercase tracking-wider text-noc-rose">ONU TERPUTUS</div>
@@ -106,7 +105,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
 
       <div className="fixed right-4 top-4 z-[100] flex w-[min(92vw,400px)] flex-col gap-3" aria-live="assertive">
         {toasts.map((toast) => (
-          <div key={toast.key} className="rounded-lg border border-noc-rose/50 bg-surface-panel/95 p-4 shadow-2xl shadow-black/40 backdrop-blur" role="alert">
+          <div key={toast.key} className="rounded-lg border border-noc-rose/50 bg-surface-panel p-4 shadow-2xl shadow-black/40" role="alert">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="font-mono text-xs font-bold uppercase tracking-wider text-noc-rose">ONU TERPUTUS</div>

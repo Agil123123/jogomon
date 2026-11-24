@@ -47,13 +47,10 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen flex items-center justify-center relative overflow-hidden bg-transparent">
       {/* Earth-from-space layer — same as dashboard (MainLayout). Login is a standalone page, so it renders its own copy. */}
-      <div aria-hidden="true" className="earth-bg" />
       {/* Ambient glow background */}
-      <div className="ambient-glow ambient-glow-cyan" style={{ width: 800, height: 800, top: '-20%', right: '-10%' }} />
-      <div className="ambient-glow ambient-glow-emerald" style={{ width: 600, height: 600, bottom: '-10%', left: '-5%' }} />
 
       {/* Language Switcher in top right */}
-      <div className="absolute top-4 right-4 z-20 flex items-center bg-surface-1/80 p-0.5 rounded-md border border-white/[0.08] backdrop-blur">
+      <div className="absolute top-4 right-4 z-20 flex items-center bg-surface-1 p-0.5 rounded-md border border-white/[0.08]">
         <button
           onClick={() => setLanguage('id')}
           className={cn(

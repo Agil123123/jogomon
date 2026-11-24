@@ -173,7 +173,7 @@ export function OLTUplinkTrafficCard({ uplinks, history, oltName }: Props) {
                     if (!active || !payload || !payload.length) return null;
                     const d = payload[0].payload as TrafficHistoryPoint;
                     return (
-                      <div className="rounded-lg border border-noc-cyan/30 bg-surface-1/95 p-2.5 shadow-xl backdrop-blur-md font-mono text-xs space-y-1 min-w-[150px]">
+                      <div className="rounded-lg border border-noc-cyan/30 bg-surface-1 p-2.5 shadow-xl font-mono text-xs space-y-1 min-w-[150px]">
                         <div className="text-text-muted border-b border-white/[0.08] pb-1 font-semibold flex items-center justify-between">
                           <span>{t.chartTime}: {label}</span>
                           <span className="text-[0.6rem] text-noc-cyan">UPLINK</span>

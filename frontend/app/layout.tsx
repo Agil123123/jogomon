@@ -27,9 +27,6 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full flex flex-col bg-surface-base text-text-primary">
         {/* Ambient glow orbs — purely decorative, hidden from the a11y tree */}
-        <div aria-hidden="true" className="ambient-glow ambient-glow-cyan" style={{ width: 600, height: 600, top: '-10%', right: '-5%' }} />
-        <div aria-hidden="true" className="ambient-glow ambient-glow-emerald" style={{ width: 500, height: 500, bottom: '10%', left: '-8%' }} />
-        <div aria-hidden="true" className="ambient-glow ambient-glow-rose" style={{ width: 400, height: 400, top: '40%', right: '30%' }} />
         {children}
       </body>
 

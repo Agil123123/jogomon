@@ -223,7 +223,6 @@ export default function WallboardPage() {
     if (loading) {
         return (
             <main className="grid min-h-dvh place-items-center bg-transparent relative">
-            <div aria-hidden="true" className="earth-bg" />
                 <div className="flex flex-col items-center gap-3">
                     <div className="h-8 w-8 animate-spin rounded-full border-2 border-noc-cyan/30 border-t-noc-cyan" />
                     <span className="label-caps text-text-muted">{t.loadingTelemetry}</span>
@@ -239,7 +238,6 @@ export default function WallboardPage() {
     return (
         <main className="wallboard bg-transparent relative" aria-label={t.wallboardTitle}>
             {/* Earth-from-space layer — same as dashboard (MainLayout). /view is standalone, so it renders its own copy. */}
-            <div aria-hidden="true" className="earth-bg" />
             {/* Header: identitas layar + chrome minimal. Chrome sengaja kecil dan
           mono supaya tidak ikut terbaca dari jauh. */}
             <header className="flex items-center justify-between gap-4">

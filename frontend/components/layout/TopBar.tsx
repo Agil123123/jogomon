@@ -43,7 +43,7 @@ export function TopBar({ onMenuClick, sidebarOpen = false }: TopBarProps) {
   };
 
   return (
-    <header className="relative z-10 flex h-12 items-center justify-between border-b border-white/[0.06] bg-surface-1/80 px-4 backdrop-blur-md">
+    <header className="relative z-10 flex h-12 items-center justify-between border-b border-white/[0.06] bg-surface-1 px-4">
       {/* Left: hamburger + live indicator */}
       <div className="flex items-center gap-3">
         <button

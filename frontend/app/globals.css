@@ -269,8 +269,6 @@ body {
   position: relative;
   isolation: isolate;
   background: rgba(13, 28, 45, 0.82);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
   border: 1px solid rgba(148, 163, 184, 0.08);
   border-radius: 0.5rem;
   transition: border-color 0.3s ease, box-shadow 0.3s ease;
@@ -284,8 +282,6 @@ body {
   position: relative;
   isolation: isolate;
   background: rgba(13, 28, 45, 0.82);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
   border: 1px solid rgba(0, 242, 254, 0.35);
   border-radius: 0.5rem;
   box-shadow: 0 0 12px -2px rgba(0, 242, 254, 0.25),
@@ -296,7 +292,6 @@ body {
   position: relative;
   isolation: isolate;
   background: rgba(13, 28, 45, 0.82);
-  backdrop-filter: blur(16px);
   border: 1px solid rgba(244, 63, 94, 0.35);
   border-radius: 0.5rem;
   box-shadow: 0 0 16px -2px rgba(244, 63, 94, 0.35),
@@ -637,7 +632,6 @@ body {
 .ambient-glow {
   position: fixed;
   border-radius: 9999px;
-  filter: blur(120px);
   opacity: 0.08;
   pointer-events: none;
   z-index: 0;
@@ -953,8 +947,6 @@ body {
       rgba(18, 33, 49, 0.92) 0%,
       rgba(12, 25, 40, 0.86) 55%,
       rgba(13, 28, 45, 0.82) 100%);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
   transition: border-color 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;
 }
 
@@ -1123,8 +1115,6 @@ body {
       rgba(18, 33, 49, 0.9) 0%,
       rgba(12, 25, 40, 0.86) 58%,
       rgba(13, 28, 45, 0.82) 100%);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
   transition: border-color 0.3s ease, box-shadow 0.3s ease;
 }
 
@@ -1434,8 +1424,6 @@ body:has(.wallboard) .ambient-glow {
   border: 1px solid rgba(87, 172, 191, 0.32);
   border-left: 3px solid var(--wall-accent);
   border-radius: 0.9rem;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--wall-accent) 9%, transparent) 0%, transparent 72%),
     rgba(13, 28, 45, 0.88);
@@ -1512,8 +1500,6 @@ body:has(.wallboard) .ambient-glow {
   padding: 0.6rem 0.85rem;
   border: 1px solid rgba(87, 172, 191, 0.32);
   border-radius: 0.9rem;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   background: rgba(13, 28, 45, 0.88);
 }
 
@@ -1671,8 +1657,6 @@ body:has(.wallboard) .ambient-glow {
   padding: 0.35rem 0.6rem;
   border: 1px solid rgba(87, 172, 191, 0.32);
   border-radius: 0.9rem;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   background: rgba(13, 28, 45, 0.88);
 }
 
@@ -1714,8 +1698,6 @@ body:has(.wallboard) .ambient-glow {
   padding: 0 0.6rem;
   border: 1px solid rgba(87, 172, 191, 0.25);
   border-radius: 0.375rem;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   background: rgba(13, 28, 45, 0.85);
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
@@ -1950,28 +1932,6 @@ body {
   background-attachment: fixed;
 }
 
-/* Fixed Earth layer rendered by MainLayout (behind content).
-   ROOT CAUSE (fix1): the old layer was only two faint glows (0.16/0.12
-   opacity, mostly off-screen) on top of the opaque #020202 root div, so
-   the live page read as plain solid black. Now it is a real Earth disc
-   (local SVG asset, no hotlink) at top-right, plus the glow wash. The
-   root div in MainLayout is transparent so this layer is not painted over. */
-/* Earth layer MUST stay behind every card, text and control: z-index:-1
-   paints it below all normal-flow/positioned content in the root stacking
-   context (its ancestors are transparent non-stacking-context wrappers),
-   yet above the canvas background (#020202), so the disc stays visible
-   at the edges. pointer-events:none so it can never swallow clicks. */
-.earth-bg {
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-image: url('/earth-night.svg');
-  background-position: right -8% top -14%;
-  background-size: min(78vw, 1050px) auto;
-  background-repeat: no-repeat;
-  opacity: 0.92;
-}
 
 /* Glass cards — mostly solid (~85% opaque) for NOC-wall readability,
    still blurred with a thin cyan border so the glass feel stays.
@@ -1987,8 +1947,6 @@ body {
       rgba(16, 33, 50, 0.88) 0%,
       rgba(24, 48, 68, 0.84) 55%,
       rgba(13, 28, 45, 0.88) 100%);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   border: 1px solid rgba(87, 172, 191, 0.32);
   border-radius: 26px;
   box-shadow:
@@ -2059,7 +2017,6 @@ body {
    "too transparent" fix), no horizontal overflow by default. */
 .noc-table thead th {
   background: rgba(2, 2, 2, 0.88);
-  backdrop-filter: blur(8px);
   color: #a3aab3;
 }
 
@@ -2093,3 +2050,122 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .pop-marker-critical { animation: none; }
 }
+
+/* ============================================================
+   FLAT SOLID THEME — 2026-11-24
+   User decision after the TV-fullscreen glitch survived the
+   blur-reduction round (77b17e6). Glassmorphism is removed
+   ENTIRELY: no backdrop-filter anywhere, no translucent panels,
+   no ambient-glow orbs, no Earth layer, no fixed-attachment
+   background wash. This block is LAST in the file on purpose:
+   it wins over the CYBERDEFEND glass block above.
+   Palette kept from the same family, now fully opaque:
+   page #0A1622, panels #102132, borders #22405A, cyan #57ACBF.
+   ============================================================ */
+@theme inline {
+  --color-surface-base: #0A1622;
+  --color-surface-dim: #0C1A28;
+  --color-surface-1: #102132;
+  --color-surface-2: #142A3D;
+  --color-surface-interactive: #1A3348;
+  --color-surface-container: #102132;
+  --color-surface-container-low: #0D1C2A;
+  --color-noc-cyan: #57ACBF;
+  --color-noc-cyan-dim: #3E6C8B;
+  --color-noc-emerald: #4EDEA3;
+  --color-noc-emerald-bright: #10B981;
+  --color-noc-amber: #F59E0B;
+  --color-noc-rose: #F43F5E;
+  --color-noc-red-deep: #dc2626;
+  --color-text-primary: #eef4f6;
+  --color-text-secondary: #a3aab3;
+  --color-text-muted: #8b949e;
+}
+
+:root {
+  --background: #0A1622;
+  --foreground: #eef4f6;
+  --focus-ring: #57ACBF;
+}
+
+/* Plain solid page background — no gradient wash, no fixed layer. */
+body {
+  background-color: #0A1622;
+  background-image: none;
+  background-attachment: scroll;
+}
+
+/* Earth layer + ambient orbs: gone everywhere, not just /view. */
+.earth-bg,
+.ambient-glow {
+  display: none !important;
+  animation: none !important;
+  filter: none !important;
+}
+
+/* All cards/panels: one solid navy, thin solid border, no blur, no shadow. */
+.noc-card,
+.noc-card-glow,
+.noc-card-critical,
+.metric-card,
+.chart-card,
+.panel {
+  background: #102132;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid #22405A;
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.noc-card-glow { border-color: #2E7D92; }
+.noc-card-critical { border-color: #F43F5E; }
+
+.noc-card:hover,
+.metric-card:hover,
+.metric-card:focus-within,
+.chart-card:hover,
+.chart-card:focus-within {
+  border-color: #3E7A8C;
+  box-shadow: none;
+  transform: none;
+}
+
+/* Status wash gradients + grid overlays on cards: off. */
+.metric-card::before,
+.chart-card::after,
+.metric-grid {
+  display: none;
+}
+
+/* Sticky table headers: solid, no blur. */
+.noc-table thead th {
+  background: #0A1622;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* KPI numerals: no glow text-shadow. */
+.metric-display { text-shadow: none; }
+
+/* Wallboard: same solid treatment, accent left-border kept. */
+.wall-tile,
+.wall-panel,
+.wall-ticker,
+.wall-control {
+  background: #102132;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid #22405A;
+}
+
+.wall-tile { border-left: 3px solid var(--wall-accent); }
+.wall-control:hover { background: #1A3348; border-color: #3E7A8C; }
+
+.wall-row { background: #13273A; }
+.wall-row-critical { background: #2A1A22; }
+.wall-row-warning { background: #2A2416; }
+.wall-bar { background: #1E3A4F; }
+
+/* Critical map marker: static red, no infinite animation. */
+.pop-marker-critical { animation: none; }

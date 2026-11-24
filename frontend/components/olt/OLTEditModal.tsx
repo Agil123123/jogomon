@@ -106,7 +106,7 @@ export function OLTEditModal({ olt, onClose, onUpdated, onDeleted }: Props) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       role="dialog"
       aria-modal="true"
       aria-label={t.editOltTitle}
@@ -209,7 +209,7 @@ export function OLTEditModal({ olt, onClose, onUpdated, onDeleted }: Props) {
               </div>
             )}
 
-            <div className="sticky bottom-0 -mx-6 -mb-5 mt-4 bg-[var(--color-surface-1)]/95 backdrop-blur border-t border-white/[0.06] px-6 py-4 flex items-center justify-between shrink-0">
+            <div className="sticky bottom-0 -mx-6 -mb-5 mt-4 bg-[var(--color-surface-1)] border-t border-white/[0.06] px-6 py-4 flex items-center justify-between shrink-0">
               <button type="button" onClick={() => setShowConfirm(true)} className="btn-destructive !h-10 !px-6">
                 {t.deleteOlt}
               </button>
@@ -245,7 +245,7 @@ export function OLTEditModal({ olt, onClose, onUpdated, onDeleted }: Props) {
               </div>
             )}
 
-            <div className="sticky bottom-0 -mx-6 -mb-5 mt-4 bg-[var(--color-surface-1)]/95 backdrop-blur border-t border-white/[0.06] px-6 py-4 flex items-center justify-end gap-3 shrink-0">
+            <div className="sticky bottom-0 -mx-6 -mb-5 mt-4 bg-[var(--color-surface-1)] border-t border-white/[0.06] px-6 py-4 flex items-center justify-end gap-3 shrink-0">
               <button type="button" onClick={() => { setShowConfirm(false); setConfirmName(''); }} className="btn-secondary !h-10 !px-6">
                 {t.cancel}
               </button>

@@ -81,7 +81,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
       className={cn(
         // visibility is in the transition list on purpose: it flips only at the
         // end when heading to hidden, so the slide-out still plays
-        'fixed inset-y-0 left-0 z-40 flex w-56 flex-col border-r border-white/[0.06] bg-surface-1 backdrop-blur-xl transition-[transform,visibility] duration-300 lg:static lg:visible lg:translate-x-0',
+        'fixed inset-y-0 left-0 z-40 flex w-56 flex-col border-r border-white/[0.06] bg-surface-1 transition-[transform,visibility] duration-300 lg:static lg:visible lg:translate-x-0',
         // visibility (not just translate) so an off-screen drawer stays out of
         // the tab order on mobile — hidden focusable content is a a11y trap.
         // Desktop is always visible via lg:visible above.
