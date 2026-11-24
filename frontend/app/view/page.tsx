@@ -318,7 +318,7 @@ export default function WallboardPage() {
                         <ResponsiveContainer width="100%" height="100%">
                             {/* Tanpa Tooltip: tidak ada kursor di wallboard. Nilai terkini
                   sudah ada di tile Total Trafik. */}
-                            <AreaChart data={traffic} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+                            <AreaChart data={traffic} margin={{ top: 4, right: 24, bottom: 0, left: 0 }}>
                                 <defs>
                                     <linearGradient id="wallIn" x1="0" y1="0" x2="0" y2="1">
                                         <stop offset="0%" stopColor="#57ACBF" stopOpacity={0.45} />
@@ -415,7 +415,7 @@ export default function WallboardPage() {
             {/* Band 2 — armada OLT + alarm aktif */}
             <div className="wall-band">
                 <Panel title={t.wallFleetTitle} meta={`${olts.length} OLT`}>
-                    <ul className="flex h-full flex-col gap-1">
+                    <ul className="flex h-full flex-col gap-0.5">
                         {fleet.slice(0, FLEET_ROWS).map((o) => (
                             <li
                                 key={o.id}
@@ -477,7 +477,7 @@ export default function WallboardPage() {
 
                 <Panel title={t.wallAlarmTitle} meta={`${openAlarms.length} ${t.active}`}>
                     {openAlarms.length > 0 ? (
-                        <ul className="flex h-full flex-col gap-1">
+                        <ul className="flex h-full flex-col gap-0.5">
                             {openAlarms.slice(0, ALARM_ROWS).map((a) => (
                                 <li
                                     key={a.id}
@@ -530,7 +530,8 @@ export default function WallboardPage() {
           itu yang bikin loop-nya mulus tanpa jeda. Salinan kedua aria-hidden
           supaya screen reader tidak membaca dobel. */}
             <div className="wall-ticker">
-                <span className="wall-label flex-shrink-0 text-noc-amber">{t.wallWorstRxLabel}</span>
+                <span className="wall-label wall-ticker-label text-noc-amber">{t.wallWorstRxLabel}</span>
+                <div className="wall-ticker-mask">
                 <div className="wall-ticker-track">
                     {[0, 1].map((copy) => (
                         <div
@@ -550,6 +551,7 @@ export default function WallboardPage() {
                             ))}
                         </div>
                     ))}
+                </div>
                 </div>
             </div>
         </main>
