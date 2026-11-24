@@ -79,6 +79,7 @@ export interface ONUDetail {
   last_seen: string;
   traffic_in_mbps: number | null;
   traffic_out_mbps: number | null;
+  disconnect_reason?: string | null;
 }
 
 export interface Alarm {
@@ -95,6 +96,7 @@ export interface Alarm {
   type: 'los' | 'high_attenuation' | 'olt_unreachable' | 'laser_out';
   message: string;
   rx_power: number | null;
+  disconnect_reason?: string | null;
   created_at: string;
   acknowledged_at: string | null;
   closed_at: string | null;

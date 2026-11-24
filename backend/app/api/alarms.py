@@ -39,7 +39,7 @@ AlarmId = Annotated[uuid.UUID, Path(description="UUID alarm")]
 def _base_query() -> Select:
     """Alarm + label device-nya. Outer join karena alarm level OLT tidak punya PON/ONU."""
     return (
-        select(Alarm, OLT.name, PON.slot, PON.port, ONU.serial_number, ONU.onu_id)
+        select(Alarm, OLT.name, PON.slot, PON.port, ONU.serial_number, ONU.onu_id, ONU.name)
         .select_from(Alarm)
         .outerjoin(OLT, Alarm.olt_id == OLT.id)
         .outerjoin(PON, Alarm.pon_id == PON.id)
@@ -48,7 +48,7 @@ def _base_query() -> Select:
 
 
 def _to_out(row: Row) -> AlarmOut:
-    alarm, olt_name, slot, port, serial, onu_index = row
+    alarm, olt_name, slot, port, serial, onu_index, onu_name = row
     return AlarmOut(
         id=alarm.id,
         olt_id=alarm.olt_id,
@@ -57,11 +57,13 @@ def _to_out(row: Row) -> AlarmOut:
         pon_label=f"{slot}/{port}" if slot is not None else None,
         onu_id=alarm.onu_id,
         onu_serial=serial or (str(onu_index) if onu_index is not None else None),
+        onu_name=onu_name,
         severity=alarm.severity.value,
         status=alarm.status.value,
         type=alarm.type.value,
         message=alarm.message,
         rx_power=alarm.rx_power,
+        disconnect_reason=alarm.disconnect_reason,
         created_at=alarm.created_at,
         acknowledged_at=alarm.acknowledged_at,
         closed_at=alarm.closed_at,

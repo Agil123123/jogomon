@@ -85,6 +85,17 @@ async def send_message(
         return False, str(exc)
 
 
+_REASON_LABELS = {
+    "dying_gasp": "Dying Gasp — ONU sempat kirim sinyal mati (listrik pelanggan padam)",
+    "laser_out": "Laser Out — sinyal hilang (kabel putus / redaman)",
+    "manual_reboot": "Manual Reboot",
+}
+
+
+def _reason_label(reason: str) -> str:
+    return _REASON_LABELS.get(reason, reason.replace("_", " ").title())
+
+
 def format_alarm(alarm: Alarm, olt_name: str, target: str | None) -> str:
     """Susun pesan alarm. Semua nilai dari device di-escape (parse_mode HTML)."""
     icon = _SEVERITY_ICON.get(alarm.severity, "⚪")
@@ -97,6 +108,8 @@ def format_alarm(alarm: Alarm, olt_name: str, target: str | None) -> str:
         lines.append(f"<b>Target:</b> {html.escape(target)}")
     if alarm.rx_power is not None:
         lines.append(f"<b>Rx:</b> <code>{alarm.rx_power:.2f} dBm</code>")
+    if alarm.disconnect_reason:
+        lines.append(f"<b>Putus:</b> {html.escape(_reason_label(alarm.disconnect_reason))}")
     lines.append(f"<b>Pesan:</b> {html.escape(alarm.message)}")
     lines.append(
         f"<i>{alarm.created_at.astimezone().strftime('%d/%m/%Y %H:%M:%S')}</i>"

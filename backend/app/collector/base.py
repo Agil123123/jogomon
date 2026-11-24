@@ -38,6 +38,9 @@ class ONUData:
     distance: float | None = None
     traffic_in_mbps: float | None = None
     traffic_out_mbps: float | None = None
+    # Alasan disconnect episode terakhir (dying_gasp / laser_out / ...),
+    # dari `show alarm-history` OLT (EPON). None kalau tidak diketahui.
+    deregister_reason: str | None = None
 
 
 @dataclass(slots=True)

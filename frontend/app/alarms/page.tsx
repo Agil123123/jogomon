@@ -6,7 +6,7 @@ import { useAuthStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
 import { useRouter } from 'next/navigation';
 import { fetchAlarms, acknowledgeAlarm, closeAlarm, resendAlarmToTelegram } from '@/lib/api';
-import { cn, timeAgo, getBadgeClass } from '@/lib/utils';
+import { cn, timeAgo, getBadgeClass, disconnectReasonLabel } from '@/lib/utils';
 import type { Alarm } from '@/lib/mock-data';
 
 const SEVERITY_FILTERS = ['all', 'critical', 'warning', 'info'] as const;
@@ -237,6 +237,14 @@ export default function AlarmsPage() {
                           )}>
                             {alarm.type.replace(/_/g, ' ')}
                           </span>
+                          {alarm.type === 'los' && alarm.disconnect_reason && (
+                            <span
+                              className="px-1.5 py-0.5 rounded text-[0.6rem] font-semibold font-mono bg-noc-cyan/10 text-noc-cyan border border-noc-cyan/30"
+                              title={alarm.disconnect_reason === 'dying_gasp' ? 'ONU sempat kirim sinyal mati (listrik pelanggan padam)' : alarm.disconnect_reason === 'laser_out' ? 'Sinyal hilang (kabel putus / redaman)' : undefined}
+                            >
+                              {disconnectReasonLabel(alarm.disconnect_reason)}
+                            </span>
+                          )}
                           {alarm.sent_to_telegram && (
                             <span
                               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[0.55rem] font-mono font-medium bg-[#229ED9]/15 text-[#229ED9] border border-[#229ED9]/30"

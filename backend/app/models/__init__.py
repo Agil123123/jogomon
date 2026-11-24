@@ -368,6 +368,9 @@ class Alarm(Base):
     type: Mapped[AlarmType] = mapped_column(_enum(AlarmType, "alarm_type"), nullable=False)
     message: Mapped[str] = mapped_column(Text, nullable=False)
     rx_power: Mapped[float | None] = mapped_column(Float)
+    # Alasan disconnect episode ini (dying_gasp / laser_out / ...),
+    # dari `show alarm-history` OLT. Kolom sudah ada di DB sejak awal.
+    disconnect_reason: Mapped[str | None] = mapped_column(String(120))
 
     # Dedup: satu insiden = satu baris. Poll berulang menaikkan occurrence_count
     # dan menggeser last_seen_at, bukan menambah baris baru.

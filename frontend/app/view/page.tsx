@@ -27,7 +27,7 @@ import {
 import type {
     Alarm, KPI, OLTSummary, OpticalSummary, TrafficHistoryPoint, WorstONU,
 } from '@/lib/mock-data';
-import { cn, formatDbm, formatTemp, formatTraffic, getRxColor } from '@/lib/utils';
+import { cn, formatDbm, formatTemp, formatTraffic, getRxColor, disconnectReasonLabel } from '@/lib/utils';
 
 const REFRESH_MS = 15_000;
 
@@ -504,8 +504,8 @@ export default function WallboardPage() {
                                         {a.pon_label ? ` · ${a.pon_label}` : ''}
                                         {a.onu_name ? ` · ${a.onu_name}` : (a.onu_serial ? ` · ${a.onu_serial}` : '')}
                                     </span>
-                                    <span className="hidden w-24 flex-shrink-0 text-right uppercase lg:inline">
-                                        {a.type.replace(/_/g, ' ')}
+                                    <span className="hidden w-24 flex-shrink-0 truncate text-right uppercase lg:inline">
+                                        {a.type === 'los' && a.disconnect_reason ? disconnectReasonLabel(a.disconnect_reason) : a.type.replace(/_/g, ' ')}
                                     </span>
                                     {a.rx_power !== null && (
                                         <span className="w-24 flex-shrink-0 text-right text-noc-rose">

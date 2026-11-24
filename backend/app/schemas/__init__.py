@@ -223,6 +223,8 @@ class ONUDetailOut(ORMModel):
     last_seen: datetime | None = None
     traffic_in_mbps: float | None = None
     traffic_out_mbps: float | None = None
+    # Alasan disconnect episode terakhir (dari alarm LOS yang masih open).
+    disconnect_reason: str | None = None
 
     @field_validator("onu_id", mode="before")
     @classmethod
@@ -311,6 +313,7 @@ class AlarmOut(BaseModel):
     type: AlarmTypeStr
     message: str
     rx_power: float | None = None
+    disconnect_reason: str | None = None
     created_at: datetime
     acknowledged_at: datetime | None = None
     closed_at: datetime | None = None

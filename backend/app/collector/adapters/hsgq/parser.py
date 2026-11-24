@@ -469,6 +469,14 @@ def parse_epon_onu_info(port: int, text: str) -> dict[int, ONUData]:
                 status = map_onu_status(status_cell)
             if name_cell and name_cell.upper() not in {"NO-DESCRIPTION", "NO-DESCRIPTI"}:
                 name = name_cell.strip() or None
+                # Fixed-width ONU-Name column can be shorter than configured label.
+                full_name = re.search(
+                    r"\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}\s+(.+?)\s+NO-DESCRIP",
+                    line,
+                    re.IGNORECASE,
+                )
+                if full_name:
+                    name = full_name.group(1).strip() or name
         if status is DeviceStatus.UNKNOWN:
             token = _status_token(line, ONU_STATE_MAP)
             if token:
@@ -583,6 +591,68 @@ def _rate_mbps(cell: str) -> float | None:
     return round(value / 1_000_000, 6)
 
 
+# --- Alarm history (alasan disconnect) -----------------------------------
+# Satu baris event, mis.:
+#   1024  [2026/11/24 15:35:17]  Warning: ONU 3/2 b4:64:15:b3:1d:ef Onu deregister, Reason:Laser out
+#   1023  [2026/11/24 15:35:15]  Warning: ONU 3/2 b4:64:15:b3:1d:ef ONU dying gasp
+_ALARM_HISTORY_RE = re.compile(
+    r"^\s*\d+\s+\[(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})\]\s+"
+    r"(?:Warning|Info): ONU (\d+)/(\d+) [0-9a-fA-F:]+ (.*)$"
+)
+
+
+def _normalize_dereg_reason(raw: str) -> str:
+    """Laser out -> laser_out, Manual Reboot -> manual_reboot, dst."""
+    norm = raw.strip().lower().replace(" ", "_").replace("-", "_")
+    return norm or "unknown"
+
+
+def parse_alarm_history(text: str) -> dict[tuple[int, int], str]:
+    """Peta (port, onu_id) -> alasan disconnect episode terakhir.
+
+    File history diurutkan terbaru-dulu, jadi dibaca kronologis (dibalik).
+    Satu episode = sejak "link up" terakhir: kalau ada event "dying gasp"
+    di episode itu, alasannya dying_gasp (ONU sempat kirim sinyal mati
+    sebelum putus); kalau tidak, dipakai Reason dari event deregister
+    ("Laser out" / "Manual Reboot" / ...). Hanya ONU yang punya event
+    deregister yang masuk peta; pemanggil hanya memakai yang offline.
+    """
+    events: list[tuple[str, int, int, str, str]] = []
+    for line in text.splitlines():
+        m = _ALARM_HISTORY_RE.match(line)
+        if not m:
+            continue
+        ts, port, onu, detail = m.group(1), int(m.group(2)), int(m.group(3)), m.group(4).strip()
+        low = detail.lower()
+        if low.startswith("onu dying gasp"):
+            kind = "gasp"
+        elif low.startswith("onu deregister"):
+            kind = "deregister"
+        elif low.startswith("onu link up"):
+            kind = "link_up"
+        else:
+            continue
+        events.append((ts, port, onu, kind, detail))
+
+    # Alasan diputuskan PADA SAAT event deregister, memakai flag gasp
+    # episode itu — link up setelahnya tidak boleh mengubahnya retroaktif.
+    gasp_since_linkup: set[tuple[int, int]] = set()
+    result: dict[tuple[int, int], str] = {}
+    for _ts, port, onu, kind, detail in reversed(events):
+        key = (port, onu)
+        if kind == "link_up":
+            gasp_since_linkup.discard(key)
+        elif kind == "gasp":
+            gasp_since_linkup.add(key)
+        elif kind == "deregister":
+            if key in gasp_since_linkup:
+                result[key] = "dying_gasp"
+            else:
+                m = re.search(r"Reason:(.+)$", detail, re.IGNORECASE)
+                result[key] = _normalize_dereg_reason(m.group(1).strip() if m else "")
+    return result
+
+
 __all__ = [
     "OpticalReading",
     "parse_cpu_memory",
@@ -597,4 +667,5 @@ __all__ = [
     "parse_epon_pon_info",
     "parse_epon_onu_info",
     "parse_epon_optical",
+    "parse_alarm_history",
 ]

@@ -89,6 +89,7 @@ async def raise_alarm(
     pon_id: uuid.UUID | None = None,
     onu_id: uuid.UUID | None = None,
     rx_power: float | None = None,
+    disconnect_reason: str | None = None,
 ) -> tuple[Alarm, bool]:
     """Upsert alarm. Balikin (alarm, is_new).
 
@@ -97,31 +98,39 @@ async def raise_alarm(
     """
     fp = make_fingerprint(alarm_type, olt_id=olt_id, pon_id=pon_id, onu_id=onu_id)
 
-    stmt = pg_insert(Alarm).values(
-        olt_id=olt_id,
-        pon_id=pon_id,
-        onu_id=onu_id,
-        severity=severity.value,
-        status=AlarmStatus.ACTIVE.value,
-        type=alarm_type.value,
-        message=message,
-        rx_power=rx_power,
-        fingerprint=fp,
-        occurrence_count=1,
-        last_seen_at=func.now(),
-    )
+    values: dict[str, object] = {
+        "olt_id": olt_id,
+        "pon_id": pon_id,
+        "onu_id": onu_id,
+        "severity": severity.value,
+        "status": AlarmStatus.ACTIVE.value,
+        "type": alarm_type.value,
+        "message": message,
+        "rx_power": rx_power,
+        "fingerprint": fp,
+        "occurrence_count": 1,
+        "last_seen_at": func.now(),
+    }
+    # Alasan yang sudah diketahui tidak boleh tertimpa None oleh poll
+    # berikutnya yang belum sempat baca alarm-history.
+    if disconnect_reason is not None:
+        values["disconnect_reason"] = disconnect_reason
+    stmt = pg_insert(Alarm).values(**values)
+    update_set: dict[str, object] = {
+        "occurrence_count": Alarm.occurrence_count + 1,
+        "last_seen_at": func.now(),
+        "message": stmt.excluded.message,
+        "rx_power": stmt.excluded.rx_power,
+        # Severity boleh naik/turun kalau kondisi optik berubah kelas.
+        "severity": stmt.excluded.severity,
+    }
+    if disconnect_reason is not None:
+        update_set["disconnect_reason"] = stmt.excluded.disconnect_reason
     stmt = stmt.on_conflict_do_update(
         index_elements=[Alarm.fingerprint],
         # Harus persis sama dengan predikat index supaya Postgres mau memakainya.
         index_where=text("status <> 'closed'"),
-        set_={
-            "occurrence_count": Alarm.occurrence_count + 1,
-            "last_seen_at": func.now(),
-            "message": stmt.excluded.message,
-            "rx_power": stmt.excluded.rx_power,
-            # Severity boleh naik/turun kalau kondisi optik berubah kelas.
-            "severity": stmt.excluded.severity,
-        },
+        set_=update_set,
     ).returning(Alarm.id, Alarm.occurrence_count)
 
     row = (await db.execute(stmt)).one()
@@ -144,7 +153,8 @@ async def close_alarm_by_fingerprint(db: AsyncSession, fp: str) -> Alarm | None:
     )
     row = (await db.execute(stmt)).first()
     if row is None:
-        await db.rollback()
+        # A no-op close must not roll back the caller's transaction: rollback
+        # expires ORM objects that the async evaluator still needs to inspect.
         return None
     await db.commit()
     alarm = (await db.execute(select(Alarm).where(Alarm.id == row.id))).scalar_one()
@@ -230,10 +240,12 @@ async def evaluate_onu(
     thresholds: Thresholds = DEFAULT_THRESHOLDS,
     *,
     suppress_los: bool = False,
+    deregister_reason: str | None = None,
 ) -> AlarmDelta:
     """LOS saat ONU offline, high-attenuation berjenjang saat Rx memburuk."""
     delta = AlarmDelta()
-    label = onu.serial_number or f"ONU {onu.onu_id}"
+    # Prefer OLT-configured ONU/customer name; MAC remains fallback identity.
+    label = onu.name or onu.serial_number or f"ONU {onu.onu_id}"
     where = f"{olt.name} PON {pon.label}"
 
     if onu.status is not DeviceStatus.ONLINE:
@@ -250,6 +262,7 @@ async def evaluate_onu(
             olt_id=olt.id,
             pon_id=pon.id,
             onu_id=onu.id,
+            disconnect_reason=deregister_reason,
         )
         (delta.raised if is_new else delta.updated).append(alarm)
         return delta
@@ -288,18 +301,22 @@ async def evaluate_olt_tree(
     db: AsyncSession,
     olt: OLT,
     thresholds: Thresholds = DEFAULT_THRESHOLDS,
+    deregister: dict[tuple[int, int, int], str] | None = None,
 ) -> AlarmDelta:
     """Evaluasi satu OLT beserta seluruh PON dan ONU-nya.
 
     Saat OLT unreachable, evaluasi turunan dilewati: data PON/ONU sudah basi,
     dan satu alarm OLT lebih akurat daripada membanjiri feed dengan LOS palsu.
     """
+    # Keep the identifier as a scalar before alarm commits can expire ORM state.
+    olt_id = olt.id
     delta = await evaluate_olt(db, olt)
-    if olt.status is not DeviceStatus.ONLINE:
+    olt_status = await db.scalar(select(OLT.status).where(OLT.id == olt_id))
+    if olt_status is not DeviceStatus.ONLINE:
         return delta
 
     pons = (
-        (await db.execute(select(PON).where(PON.olt_id == olt.id).order_by(PON.slot, PON.port)))
+        (await db.execute(select(PON).where(PON.olt_id == olt_id).order_by(PON.slot, PON.port)))
         .scalars()
         .all()
     )
@@ -313,9 +330,11 @@ async def evaluate_olt_tree(
             .all()
         )
         for onu in onus:
+            reason = (deregister or {}).get((pon.slot, pon.port, onu.onu_id))
             delta.merge(
                 await evaluate_onu(
-                    db, olt, pon, onu, thresholds, suppress_los=pon_down
+                    db, olt, pon, onu, thresholds,
+                    suppress_los=pon_down, deregister_reason=reason,
                 )
             )
 

@@ -90,6 +90,9 @@ COLLECT_COMMANDS: tuple[str, ...] = (
 CMD_EPON_ENTER: tuple[str, ...] = ("enable", "configure")
 
 CMD_EPON_PON_INFO = "show pon-info"
+# Riwayat event ONU (deregister + dying gasp + link up). Hanya ada di
+# mode configure; dipakai untuk alasan disconnect ONU offline.
+CMD_ALARM_HISTORY = "show alarm-history"
 CMD_EPON_VERSION = "show version"
 CMD_EPON_CPU = "show cpu-usage"
 CMD_EPON_MEMORY = "show memory"

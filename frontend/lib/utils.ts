@@ -130,3 +130,18 @@ export function getBadgeClass(value: string): string {
     default: return 'badge-offline';
   }
 }
+
+/**
+ * Label manusiawi untuk alasan disconnect ONU (dari `show alarm-history`).
+ * Dying Gasp = ONU sempat kirim sinyal mati (listrik pelanggan padam);
+ * Laser Out = sinyal hilang tanpa dying gasp (kabel putus / redaman).
+ */
+export function disconnectReasonLabel(reason: string | null | undefined): string | null {
+  if (!reason) return null;
+  const labels: Record<string, string> = {
+    dying_gasp: 'Dying Gasp',
+    laser_out: 'Laser Out',
+    manual_reboot: 'Manual Reboot',
+  };
+  return labels[reason] ?? reason.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}

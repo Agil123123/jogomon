@@ -20,6 +20,7 @@ from app.database import get_db
 from app.models import (
     Alarm,
     AlarmStatus,
+    AlarmType,
     ONU,
     OLT,
     ONUOpticalHistory,
@@ -285,6 +286,20 @@ async def list_pon_onus(
         .scalars()
         .all()
     )
+    # Alasan disconnect dari alarm LOS yang masih open (per ONU).
+    reasons: dict[uuid.UUID, str] = {}
+    if onus:
+        rows = (
+            await db.execute(
+                select(Alarm.onu_id, Alarm.disconnect_reason).where(
+                    Alarm.pon_id == pon_id,
+                    Alarm.type == AlarmType.LOS,
+                    Alarm.status != AlarmStatus.CLOSED,
+                    Alarm.disconnect_reason.is_not(None),
+                )
+            )
+        ).all()
+        reasons = {onu_id: reason for onu_id, reason in rows if onu_id is not None}
     return [
         ONUDetailOut(
             id=o.id,
@@ -301,6 +316,7 @@ async def list_pon_onus(
             last_seen=o.last_seen,
             traffic_in_mbps=o.traffic_in_mbps,
             traffic_out_mbps=o.traffic_out_mbps,
+            disconnect_reason=reasons.get(o.id),
         )
         for o in onus
     ]

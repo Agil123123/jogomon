@@ -208,6 +208,24 @@ class HSGQSshCollector:
                 )
             )
 
+        # Alasan disconnect (dying gasp vs laser out) hanya ada di
+        # `show alarm-history` (mode configure, sudah aktif di sini).
+        # Ambil hanya kalau ada ONU offline; gagalnya perintah ini tidak
+        # boleh menggagalkan snapshot.
+        # LOS dinilai untuk semua ONU yang tidak ONLINE (offline + unknown),
+        # jadi alasannya juga dipasang untuk keduanya.
+        if any(o.status is not DeviceStatus.ONLINE for p in snap.pons for o in p.onus):
+            try:
+                history_raw = self._run(chan, k.CMD_ALARM_HISTORY, idle=_EPON_CMD_IDLE)
+                reasons = parser.parse_alarm_history(history_raw)
+                by_key = {(p.port, o.onu_id): o for p in snap.pons for o in p.onus}
+                for key, reason in reasons.items():
+                    onu = by_key.get(key)
+                    if onu is not None and onu.status is not DeviceStatus.ONLINE:
+                        onu.deregister_reason = reason
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Gagal baca alarm-history %s: %s", self._name, exc)
+
         logger.info(
             "SSH poll %s (EPON): %d PON, %d ONU",
             self._name,

@@ -12,7 +12,7 @@ import { fetchOLTDetail, fetchPONONUs } from '@/lib/api';
 import { OLTEditModal } from '@/components/olt/OLTEditModal';
 import {
   cn, formatDbm, formatPercent, formatTemp, formatUptime, formatTraffic,
-  timeAgo, getBeaconClass, classifyRxPower, getRxColor,
+  timeAgo, getBeaconClass, classifyRxPower, getRxColor, disconnectReasonLabel,
 } from '@/lib/utils';
 import type { OLTDetail, ONUDetail } from '@/lib/mock-data';
 
@@ -383,7 +383,14 @@ export default function OLTDetailPage() {
                                       </span>
                                     </div>
                                   </td>
-                                  <td><span className={cn(onu.status === 'online' ? 'badge-online' : 'badge-critical')}>{onu.status === 'online' ? t.online : t.offline}</span></td>
+                                  <td>
+                                    <span className="flex flex-col items-start gap-0.5">
+                                      <span className={cn(onu.status === 'online' ? 'badge-online' : 'badge-critical')}>{onu.status === 'online' ? t.online : t.offline}</span>
+                                      {onu.status !== 'online' && onu.disconnect_reason && (
+                                        <span className="font-mono text-[0.62rem] text-noc-cyan">{disconnectReasonLabel(onu.disconnect_reason)}</span>
+                                      )}
+                                    </span>
+                                  </td>
                                   <td><span className={cn('inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-mono font-semibold', rxBadge)} title={rxClass}><span className="w-1.5 h-1.5 rounded-full shrink-0" style={{background: rxColor}} />{formatDbm(onu.rx_power)}</span></td>
                                   <td className="text-text-secondary font-mono text-xs">{formatDbm(onu.tx_power)}</td>
                                   {/* ONU Traffic */}

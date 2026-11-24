@@ -209,7 +209,7 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
             group=olt.group,
         )
         await db.refresh(olt)
-        await _evaluate_and_notify(db, olt)
+        await _evaluate_and_notify(db, olt, snapshot)
 
 
 async def _persist_snapshot(db: AsyncSession, olt: OLT, snap: OLTSnapshot) -> None:
@@ -431,12 +431,21 @@ async def _record_poll(
     await db.commit()
 
 
-async def _evaluate_and_notify(db: AsyncSession, olt: OLT) -> None:
+async def _evaluate_and_notify(
+    db: AsyncSession, olt: OLT, snapshot: OLTSnapshot | None = None
+) -> None:
     # Ambang optik dari Pengaturan (DB), bukan default hardcoded — kalau tidak
     # di-pass, evaluate_olt_tree jatuh ke DEFAULT_THRESHOLDS dan setting user
     # tidak pernah sampai ke logika raise/close alarm.
     thresholds = await get_thresholds(db)
-    delta = await evaluate_olt_tree(db, olt, thresholds)
+    # Peta alasan disconnect dari snapshot: (slot, port, onu_id) -> reason.
+    deregister: dict[tuple[int, int, int], str] = {}
+    if snapshot is not None:
+        for p in snapshot.pons:
+            for o in p.onus:
+                if o.deregister_reason:
+                    deregister[(p.slot, p.port, o.onu_id)] = o.deregister_reason
+    delta = await evaluate_olt_tree(db, olt, thresholds, deregister)
     for alarm in delta.raised:
         await broadcast_event(WS_ALARM, _alarm_payload(alarm), group=olt.group)
         await notify_alarm(db, alarm, olt.name)
@@ -466,4 +475,5 @@ def _alarm_payload(alarm: Alarm) -> dict[str, object]:
         "olt_name": alarm.olt.name if alarm.olt else None,
         "pon_label": alarm.pon.label if alarm.pon else None,
         "rx_power": alarm.rx_power,
+        "disconnect_reason": alarm.disconnect_reason,
     }
