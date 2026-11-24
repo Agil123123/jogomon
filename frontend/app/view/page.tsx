@@ -47,18 +47,20 @@ const TILE_CLASS: Record<TileStatus, string> = {
 };
 
 function Tile({
-    label, value, sub, status = 'online',
+    label, value, sub, status = 'online', subWrap = false,
 }: {
     label: string;
     value: string | number;
     sub?: string;
     status?: TileStatus;
+    /** Sub panjang (mis. rincian ONU) boleh bungkus 2 baris, bukan terpotong. */
+    subWrap?: boolean;
 }) {
     return (
         <div className={cn('wall-tile', TILE_CLASS[status])}>
             <span className="wall-label">{label}</span>
             <span className="wall-value">{value}</span>
-            {sub && <span className="wall-sub">{sub}</span>}
+            {sub && <span className={cn('wall-sub', subWrap && 'wall-sub-wrap')}>{sub}</span>}
         </div>
     );
 }
@@ -106,7 +108,9 @@ export default function WallboardPage() {
                 fetchKPI(),
                 fetchOpticalSummary(),
                 fetchOLTList(),
-                fetchAlarms(),
+                // Set aktif penuh (<=500) seperti dashboard — tanpa ini
+                // limit default backend 100 memotong hitungan alarm aktif.
+                fetchAlarms({ active_only: true, limit: 500 }),
                 fetchWorstONUs(TICKER_ITEMS),
                 fetchTrafficHistory(),
             ]);
@@ -233,7 +237,7 @@ export default function WallboardPage() {
                         {t.brandTitle} · {t.wallboardTitle}
                     </h1>
                     <span className="wall-sub hidden sm:inline">
-                        {t.wallUpdated} {updatedAt}
+                        {t.wallDataAsOf} {updatedAt}
                     </span>
                 </div>
 
@@ -264,7 +268,8 @@ export default function WallboardPage() {
                     <Tile
                         label={t.kpiTotalOnu}
                         value={kpi.total_onu}
-                        sub={`${kpi.online_onu} ${t.online}`}
+                        sub={`${kpi.online_onu} ${t.online} · ${kpi.offline_onu} ${t.offline} · ${kpi.unknown_onu ?? 0} ${t.unknown}`}
+                        subWrap
                     />
                     <Tile
                         label={`ONU ${t.offline}`}
@@ -345,7 +350,7 @@ export default function WallboardPage() {
                     )}
                 </Panel>
 
-                <Panel title={t.wallOpticalTitle} meta={`${opticalSlices.total} ONU`}>
+                <Panel title={t.wallOpticalTitle} meta={`${opticalSlices.total} ${t.rxMeasuredOnu}`}>
                     {/* Tanpa justify-center: kalau ruang mepet, overflow bakal
                         kebagi atas-bawah dan bikin donut keliatan kepotong.
                         Ring yang flex, legend tetap ukuran aslinya. */}
@@ -412,9 +417,27 @@ export default function WallboardPage() {
                                             : o.status === 'offline' ? 'bg-noc-rose' : 'bg-text-muted'
                                     )}
                                 />
-                                <span className="min-w-0 flex-1 truncate text-text-primary">{o.name}</span>
-                                <span className="hidden w-28 text-right sm:inline">
+                                <span className="flex min-w-0 flex-1 flex-col">
+                                    <span className="truncate text-text-primary">{o.name}</span>
+                                    {o.total_onu === 0 && (o.traffic_in_mbps + o.traffic_out_mbps) > 0 && (
+                                        <span
+                                            className="font-mono text-[clamp(0.6rem,0.7vw,0.8rem)] text-noc-amber"
+                                            title="Trafik ini dari interface uplink OLT (SNMP). Counter ONU OLT ini belum ada karena baris PON-nya belum ter-polling — bukan berarti OLT tidak melayani pelanggan."
+                                        >
+                                            ⚠ data ONU belum ter-polling
+                                        </span>
+                                    )}
+                                </span>
+                                <span className="hidden w-36 text-right sm:inline">
                                     {o.online_onu}/{o.total_onu} ONU
+                                    {o.unknown_onu > 0 && (
+                                        <span
+                                            className="text-noc-amber"
+                                            title={`${o.unknown_onu} ${t.unknown}`}
+                                        >
+                                            {' '}({o.unknown_onu} ?)
+                                        </span>
+                                    )}
                                 </span>
                                 <span className="w-24 text-right text-noc-cyan">
                                     {formatTraffic(o.traffic_in_mbps + o.traffic_out_mbps)}

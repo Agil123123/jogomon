@@ -1462,6 +1462,14 @@ body {
   text-overflow: ellipsis;
 }
 
+/* Varian sub yang boleh bungkus 2 baris — dipakai rincian ONU di tile
+   Total ONU wallboard supaya online + offline + unknown tidak terpotong. */
+.wall-sub-wrap {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
 /* Panel shell for charts, fleet rows and the alarm stack */
 .wall-panel {
   position: relative;

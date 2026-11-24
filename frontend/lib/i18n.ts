@@ -286,6 +286,7 @@ export interface Translations {
   wallFullscreen: string;
   wallFullscreenExit: string;
   wallUpdated: string;
+  wallDataAsOf: string;
   wallTrafficTitle: string;
   wallFleetTitle: string;
   wallAlarmTitle: string;
@@ -578,6 +579,7 @@ const idTranslations: Translations = {
   wallFullscreen: 'Layar Penuh',
   wallFullscreenExit: 'Keluar Layar Penuh',
   wallUpdated: 'Diperbarui',
+  wallDataAsOf: 'Data per',
   wallTrafficTitle: 'Trafik Agregat',
   wallFleetTitle: 'Status OLT',
   wallAlarmTitle: 'Alarm Aktif',
@@ -870,6 +872,7 @@ const enTranslations: Translations = {
   wallFullscreen: 'Fullscreen',
   wallFullscreenExit: 'Exit Fullscreen',
   wallUpdated: 'Updated',
+  wallDataAsOf: 'Data as of',
   wallTrafficTitle: 'Aggregate Traffic',
   wallFleetTitle: 'OLT Status',
   wallAlarmTitle: 'Active Alarms',
