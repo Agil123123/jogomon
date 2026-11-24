@@ -46,6 +46,13 @@ const TILE_CLASS: Record<TileStatus, string> = {
     muted: 'wall-muted',
 };
 
+ /** Nama OLT dipendekkan untuk baris alarm wallboard ("OLT DIST JL PEMUDA"
+ *  → "JL PEMUDA") supaya tidak terpotong jadi "OLT DIST JL PEMUDA · 0/…".
+ *  Nama lengkap tetap ada di title (tooltip). */
+function shortOltName(name: string): string {
+    return name.replace(/^OLT[\s-]+(?:DIST[\s-]+)?/i, '').trim() || name;
+}
+
 function Tile({
     label, value, sub, status = 'online', subWrap = false,
 }: {
@@ -97,6 +104,7 @@ export default function WallboardPage() {
     const [loading, setLoading] = useState(true);
     const [updatedAt, setUpdatedAt] = useState<string>('');
     const [isFullscreen, setIsFullscreen] = useState(false);
+    const [fullscreenError, setFullscreenError] = useState(false);
 
     useEffect(() => {
         hydrate();
@@ -142,7 +150,11 @@ export default function WallboardPage() {
     // Fullscreen state disinkronkan dari event, bukan dari klik: user bisa
     // keluar pakai Esc / F11 tanpa lewat tombol kita.
     useEffect(() => {
-        const sync = () => setIsFullscreen(Boolean(document.fullscreenElement));
+        const sync = () => {
+            const on = Boolean(document.fullscreenElement);
+            setIsFullscreen(on);
+            if (on) setFullscreenError(false);
+        };
         document.addEventListener('fullscreenchange', sync);
         return () => document.removeEventListener('fullscreenchange', sync);
     }, []);
@@ -150,21 +162,24 @@ export default function WallboardPage() {
     const toggleFullscreen = useCallback(() => {
         if (document.fullscreenElement) {
             void document.exitFullscreen();
-        } else {
-            void document.documentElement.requestFullscreen().catch(() => {
-                /* diblok browser policy — tombol tetap idle, tidak perlu ribut */
-            });
+            return;
         }
+        setFullscreenError(false);
+        // Gagal (mis. browser policy / bukan user gesture) harus kelihatan,
+        // bukan ditelan diam-diam: sebelumnya tombol tampak tidak bereaksi.
+        void document.documentElement.requestFullscreen().catch(() => {
+            setFullscreenError(true);
+        });
     }, []);
 
-    /** Prioritas armada: yang bermasalah naik ke atas, bukan urut abjad.
-     *  offline → alarm terbanyak → Rx lemah terbanyak. */
+    /** Urutan armada STABIL: offline dulu, lalu urut nama. Sengaja TIDAK
+     *  diurutkan pakai jumlah alarm / Rx lemah — angka itu berubah tiap
+     *  refresh 15 detik dan bikin baris loncat-loncat di TV. Baris hanya
+     *  pindah kalau status OLT-nya sendiri berubah (mis. jadi offline). */
     const fleet = useMemo(() => {
         const rank = (o: OLTSummary) => (o.status === 'offline' ? 0 : o.status === 'unknown' ? 1 : 2);
         return [...olts].sort((a, b) =>
-            rank(a) - rank(b) ||
-            b.active_alarms - a.active_alarms ||
-            b.low_rx_onu - a.low_rx_onu
+            rank(a) - rank(b) || a.name.localeCompare(b.name)
         );
     }, [olts]);
 
@@ -245,6 +260,9 @@ export default function WallboardPage() {
                     <button type="button" className="wall-control" onClick={toggleFullscreen}>
                         {isFullscreen ? t.wallFullscreenExit : t.wallFullscreen}
                     </button>
+                    {fullscreenError && (
+                        <span className="wall-sub text-noc-amber">{t.wallFullscreenBlocked}</span>
+                    )}
                     <Link href="/" className="wall-control">
                         {t.wallExit}
                     </Link>
@@ -302,7 +320,7 @@ export default function WallboardPage() {
                         <ResponsiveContainer width="100%" height="100%">
                             {/* Tanpa Tooltip: tidak ada kursor di wallboard. Nilai terkini
                   sudah ada di tile Total Trafik. */}
-                            <AreaChart data={traffic} margin={{ top: 4, right: 4, bottom: 0, left: -18 }}>
+                            <AreaChart data={traffic} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
                                 <defs>
                                     <linearGradient id="wallIn" x1="0" y1="0" x2="0" y2="1">
                                         <stop offset="0%" stopColor="#57ACBF" stopOpacity={0.45} />
@@ -324,7 +342,7 @@ export default function WallboardPage() {
                                 <YAxis
                                     tick={{ fill: '#a3aab3', fontSize: 11, fontFamily: 'var(--font-mono)' }}
                                     stroke="rgba(148,163,184,0.15)"
-                                    width={44}
+                                    width={56}
                                     unit="G"
                                 />
                                 <Area
@@ -480,8 +498,11 @@ export default function WallboardPage() {
                                     >
                                         {a.severity === 'critical' ? 'SEV1' : a.severity === 'warning' ? 'SEV2' : 'SEV3'}
                                     </span>
-                                    <span className="min-w-0 flex-1 truncate text-text-primary">
-                                        {a.olt_name}
+                                    <span
+                                        className="min-w-0 flex-1 truncate text-text-primary"
+                                        title={`${a.olt_name}${a.pon_label ? ` · ${a.pon_label}` : ''}${a.onu_name ? ` · ${a.onu_name}` : (a.onu_serial ? ` · ${a.onu_serial}` : '')}`}
+                                    >
+                                        {shortOltName(a.olt_name)}
                                         {a.pon_label ? ` · ${a.pon_label}` : ''}
                                         {a.onu_name ? ` · ${a.onu_name}` : (a.onu_serial ? ` · ${a.onu_serial}` : '')}
                                     </span>

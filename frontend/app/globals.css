@@ -1381,10 +1381,25 @@ body {
   /* header / kpi / ticker hug their content; the two data bands split
      whatever is left, so the page can never grow a scrollbar */
   grid-template-rows: auto auto minmax(0, 1.1fr) minmax(0, 1fr) auto;
-  gap: 0.7rem;
+  gap: 0.6rem;
+  height: 100vh;
   height: 100dvh;
-  padding: 0.7rem 0.9rem;
+  padding: 0.6rem 0.9rem;
   overflow: hidden;
+}
+
+/* Root layout renders three huge animated ambient-glow orbs (blur 120px,
+   20s drift, forever) on EVERY page including /view. On a TV over HDMI
+   that is a permanent full-screen repaint — a prime glitch suspect.
+   Kill them on the wallboard only; the dashboard keeps them. */
+body:has(.wallboard) .ambient-glow {
+  display: none;
+}
+
+/* Native fullscreen: the wallboard stays exactly one viewport tall. */
+:fullscreen .wallboard {
+  height: 100vh;
+  height: 100dvh;
 }
 
 /* Every direct child of the wallboard (except the earth layer itself)
@@ -1415,12 +1430,12 @@ body {
   justify-content: center;
   gap: 0.1rem;
   overflow: hidden;
-  padding: 0.6rem 0.85rem;
+  padding: 0.55rem 0.85rem;
   border: 1px solid rgba(87, 172, 191, 0.32);
   border-left: 3px solid var(--wall-accent);
   border-radius: 0.9rem;
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--wall-accent) 9%, transparent) 0%, transparent 72%),
     rgba(13, 28, 45, 0.88);
@@ -1494,11 +1509,11 @@ body {
   min-height: 0;
   flex-direction: column;
   overflow: hidden;
-  padding: 0.7rem 0.85rem;
+  padding: 0.6rem 0.85rem;
   border: 1px solid rgba(87, 172, 191, 0.32);
   border-radius: 0.9rem;
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   background: rgba(13, 28, 45, 0.88);
 }
 
@@ -1507,8 +1522,8 @@ body {
   align-items: baseline;
   justify-content: space-between;
   gap: 0.75rem;
-  padding-bottom: 0.5rem;
-  margin-bottom: 0.5rem;
+  padding-bottom: 0.4rem;
+  margin-bottom: 0.4rem;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
 
@@ -1527,7 +1542,7 @@ body {
   align-items: center;
   gap: 0.6rem;
   min-width: 0;
-  padding: 0.35rem 0.4rem;
+  padding: 0.3rem 0.4rem;
   border-radius: 0.3rem;
   border-left: 2px solid transparent;
   background: rgba(255, 255, 255, 0.02);
@@ -1656,14 +1671,17 @@ body {
   padding: 0.35rem 0.6rem;
   border: 1px solid rgba(87, 172, 191, 0.32);
   border-radius: 0.9rem;
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   background: rgba(13, 28, 45, 0.88);
 }
 
 .wall-ticker-track {
   display: flex;
-  flex: 1 1 auto;
+  /* width:max-content is what makes the -50% loop seamless: the track is
+     exactly two copies wide, so -50% lands on the second copy. */
+  flex: none;
+  width: max-content;
   gap: 2.25rem;
   white-space: nowrap;
   animation: wall-marquee 45s linear infinite;
