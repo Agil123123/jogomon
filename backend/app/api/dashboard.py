@@ -87,6 +87,28 @@ async def _optical_counts(db: AsyncSession, group: str | None) -> dict[str, int]
     return counts
 
 
+async def _pon_counts(db: AsyncSession, group: str | None) -> tuple[int, int, int]:
+    """Jumlah ONU dari COUNTER PON (snapshot polling terakhir).
+
+    Satu-satunya sumber hitungan ONU di semua endpoint dashboard. Counter PON
+    cocok dengan yang dilaporkan OLT langsung (terverifikasi Gumulan:
+    offline 7 + initial 2), sedangkan tabel ONU menumpuk baris basi dari PON
+    yang hilang dari snapshot. unknown = total - online - offline (status
+    init/ranging/auth/standby/O1-O4).
+    """
+    stmt = (
+        select(
+            func.coalesce(func.sum(PON.total_onu), 0),
+            func.coalesce(func.sum(PON.online_onu), 0),
+            func.coalesce(func.sum(PON.offline_onu), 0),
+        )
+        .select_from(PON)
+        .join(OLT, PON.olt_id == OLT.id)
+    )
+    total, online, offline = (await db.execute(_scope(stmt, group))).one()
+    return int(total), int(online), int(offline)
+
+
 async def build_olt_summaries(
     db: AsyncSession, group: str | None = None
 ) -> list[OLTSummaryOut]:
@@ -132,6 +154,7 @@ async def build_olt_summaries(
                 total_onu=ps[2] if ps else 0,
                 online_onu=ps[3] if ps else 0,
                 offline_onu=ps[4] if ps else 0,
+                unknown_onu=max(0, ps[2] - ps[3] - ps[4]) if ps else 0,
                 low_rx_onu=ps[5] if ps else 0,
                 cpu_usage=o.cpu_usage,
                 memory_usage=o.memory_usage,
@@ -154,16 +177,11 @@ async def kpi(db: DB, _: CurrentUser, group: GroupScope = None) -> KPIOut:
     olt_counts = {s: n for s, n in (await db.execute(olt_stmt)).all()}
     total_olt = sum(olt_counts.values())
 
-    # --- ONU status (join ke OLT untuk scoping grup) ---
-    onu_stmt = (
-        select(ONU.status, func.count())
-        .select_from(ONU)
-        .join(PON, ONU.pon_id == PON.id)
-        .join(OLT, PON.olt_id == OLT.id)
-        .group_by(ONU.status)
-    )
-    onu_counts = {s: n for s, n in (await db.execute(_scope(onu_stmt, group))).all()}
-    total_onu = sum(onu_counts.values())
+    # --- ONU: dari COUNTER PON (satu sumber dengan /olt-list & /group-summary).
+    # Dulu dihitung dari tabel ONU — tabel itu menumpuk baris basi dari PON
+    # yang hilang dari snapshot, jadi totalnya tidak pernah cocok.
+    total_onu, online_onu, offline_onu = await _pon_counts(db, group)
+    unknown_onu = max(0, total_onu - online_onu - offline_onu)
 
     # --- Alarm aktif & kritis ---
     alarm_stmt = (
@@ -197,8 +215,9 @@ async def kpi(db: DB, _: CurrentUser, group: GroupScope = None) -> KPIOut:
         online_olt=olt_counts.get(DeviceStatus.ONLINE, 0),
         offline_olt=olt_counts.get(DeviceStatus.OFFLINE, 0),
         total_onu=total_onu,
-        online_onu=onu_counts.get(DeviceStatus.ONLINE, 0),
-        offline_onu=onu_counts.get(DeviceStatus.OFFLINE, 0),
+        online_onu=online_onu,
+        offline_onu=offline_onu,
+        unknown_onu=unknown_onu,
         active_alarms=active_alarms,
         critical_alarms=critical_alarms,
         optical_health_percent=health,
@@ -269,6 +288,7 @@ async def worst_onu(
         WorstONUOut(
             id=onu.id,
             serial_number=onu.serial_number or f"ONU {onu.onu_id}",
+            name=onu.name,
             rx_power=onu.rx_power,
             olt_name=olt_name,
             pon_label=f"{slot}/{port}",
@@ -377,6 +397,7 @@ async def group_summary(db: DB, _: CurrentUser) -> list[OLTGroupSummaryOut]:
                 total_onu=onu[1] if onu else 0,
                 online_onu=onu[2] if onu else 0,
                 offline_onu=onu[3] if onu else 0,
+                unknown_onu=max(0, onu[1] - onu[2] - onu[3]) if onu else 0,
                 low_rx_onu=onu[4] if onu else 0,
                 active_alarms=alarm_stats.get(grp, 0),
                 traffic_in_mbps=round(float(tin), 2),

@@ -47,6 +47,7 @@ export default function DashboardPage() {
   /** Scope grup aktif. Semua agregat di halaman ini diturunkan dari nilai ini. */
   const [group, setGroup] = useState<string>(OLT_GROUP_ALL);
   const [loading, setLoading] = useState(true);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
   useEffect(() => {
     hydrate();
@@ -90,6 +91,7 @@ export default function DashboardPage() {
         setAlarms(a);
         setTrafficHistory(th);
         setGroupSummaries(gs);
+        setLastUpdated(new Date());
       } catch (error) {
         console.error('Failed to load dashboard data:', error);
       } finally {
@@ -98,8 +100,12 @@ export default function DashboardPage() {
     }
 
     loadData();
+    // Auto-refresh tiap 60 detik (sama dengan siklus polling backend) supaya
+    // angka di layar tidak basi sementara DB terus berubah.
+    const timer = setInterval(loadData, 60000);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
   }, [isAuthenticated, hasHydrated, router, group]);
 
@@ -161,6 +167,11 @@ export default function DashboardPage() {
                 <span aria-hidden="true" className="h-2 w-2 rounded-full bg-noc-emerald animate-pulse" />
                 <span>{t.live} NOC JOGLONET</span>
               </span>
+              {lastUpdated && (
+                <span className="rounded-full border border-white/[0.06] bg-surface-2 px-3 py-1 font-mono text-[0.6875rem] font-medium tracking-wide text-text-secondary">
+                  Data per {lastUpdated.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -184,7 +195,7 @@ export default function DashboardPage() {
             <KPICard
               title={`ONU ${t.online}`}
               value={kpi.online_onu}
-              subtitle={`${kpi.offline_onu} ${t.offline} · ${kpi.total_onu} total · ${kpi.optical_health_percent}% ${t.kpiOpticalSubtitle}`}
+              subtitle={`${kpi.offline_onu} ${t.offline} · ${kpi.unknown_onu ?? 0} ${t.unknown} · ${kpi.total_onu} total · ${kpi.optical_health_percent}% ${t.kpiOpticalSubtitle}`}
               status={kpi.offline_onu > 10 ? 'critical' : kpi.offline_onu > 0 ? 'warning' : 'online'}
               icon={
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12.55a11 11 0 0114.08 0" /><path d="M1.42 9a16 16 0 0121.16 0" /><path d="M8.53 16.11a6 6 0 016.95 0" /><circle cx="12" cy="20" r="1" /></svg>

@@ -15,6 +15,7 @@ export interface OLTSummary {
   total_onu: number;
   online_onu: number;
   offline_onu: number;
+  unknown_onu: number;
   low_rx_onu: number;
   cpu_usage: number | null;
   memory_usage: number | null;
@@ -88,6 +89,7 @@ export interface Alarm {
   pon_label: string | null;
   onu_id: string | null;
   onu_serial: string | null;
+  onu_name?: string | null;
   severity: 'critical' | 'warning' | 'info';
   status: 'active' | 'acknowledged' | 'closed';
   type: 'los' | 'high_attenuation' | 'olt_unreachable' | 'laser_out';
@@ -106,6 +108,7 @@ export interface KPI {
   total_onu: number;
   online_onu: number;
   offline_onu: number;
+  unknown_onu: number;
   active_alarms: number;
   critical_alarms: number;
   optical_health_percent: number;
@@ -130,6 +133,7 @@ export interface RxDistribution {
 export interface WorstONU {
   id: string;
   serial_number: string;
+  name?: string | null;
   rx_power: number;
   olt_name: string;
   pon_label: string;
@@ -192,35 +196,35 @@ const uuid = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, '0
 export const mockOLTs: OLTSummary[] = [
   {
     id: uuid(1), name: 'OLT-Bulus', vendor: 'HSGQ-E04MID', group: 'Kebumen', ip_address: '10.99.0.11',
-    status: 'online', total_onu: 128, online_onu: 121, offline_onu: 5, low_rx_onu: 7,
+    status: 'online', total_onu: 128, online_onu: 121, offline_onu: 5, unknown_onu: 2, low_rx_onu: 7,
     cpu_usage: 34.2, memory_usage: 52.8, temperature: 42, uptime: 2592000,
     last_poll: ago(1), pon_count: 4, active_alarms: 3,
     traffic_in_mbps: 2840.5, traffic_out_mbps: 820.3,
   },
   {
     id: uuid(2), name: 'OLT-Mirit', vendor: 'HSGQ-E04MID', group: 'Kebumen', ip_address: '10.99.0.12',
-    status: 'online', total_onu: 96, online_onu: 92, offline_onu: 3, low_rx_onu: 4,
+    status: 'online', total_onu: 96, online_onu: 92, offline_onu: 3, unknown_onu: 1, low_rx_onu: 4,
     cpu_usage: 28.7, memory_usage: 45.3, temperature: 39, uptime: 1728000,
     last_poll: ago(1), pon_count: 4, active_alarms: 2,
     traffic_in_mbps: 1950.2, traffic_out_mbps: 540.8,
   },
   {
     id: uuid(3), name: 'OLT-Kalikotes', vendor: 'HSGQ-E04MID', group: 'Klaten', ip_address: '10.99.0.13',
-    status: 'online', total_onu: 84, online_onu: 79, offline_onu: 4, low_rx_onu: 6,
+    status: 'online', total_onu: 84, online_onu: 79, offline_onu: 4, unknown_onu: 1, low_rx_onu: 6,
     cpu_usage: 41.5, memory_usage: 61.2, temperature: 44, uptime: 864000,
     last_poll: ago(2), pon_count: 4, active_alarms: 4,
     traffic_in_mbps: 1620.0, traffic_out_mbps: 480.2,
   },
   {
     id: uuid(4), name: 'OLT-Gantiwarno', vendor: 'HSGQ-E04MID', group: 'Klaten', ip_address: '10.99.0.14',
-    status: 'offline', total_onu: 64, online_onu: 0, offline_onu: 64, low_rx_onu: 0,
+    status: 'offline', total_onu: 64, online_onu: 0, offline_onu: 64, unknown_onu: 0, low_rx_onu: 0,
     cpu_usage: null, memory_usage: null, temperature: null, uptime: null,
     last_poll: ago(45), pon_count: 4, active_alarms: 1,
     traffic_in_mbps: 0, traffic_out_mbps: 0,
   },
   {
     id: uuid(5), name: 'OLT-Purworejo', vendor: 'HSGQ-E04MID', group: 'Purworejo', ip_address: '10.99.0.15',
-    status: 'online', total_onu: 112, online_onu: 108, offline_onu: 2, low_rx_onu: 5,
+    status: 'online', total_onu: 112, online_onu: 108, offline_onu: 2, unknown_onu: 2, low_rx_onu: 5,
     cpu_usage: 22.1, memory_usage: 38.9, temperature: 37, uptime: 5184000,
     last_poll: ago(1), pon_count: 4, active_alarms: 1,
     traffic_in_mbps: 2450.6, traffic_out_mbps: 710.4,
@@ -559,6 +563,7 @@ export interface OLTGroupSummary {
   total_onu: number;
   online_onu: number;
   offline_onu: number;
+  unknown_onu: number;
   low_rx_onu: number;
   active_alarms: number;
   traffic_in_mbps: number;
@@ -670,6 +675,7 @@ export function getMockKPI(group?: string): KPI {
     total_onu: scoped.reduce((a, o) => a + o.total_onu, 0),
     online_onu: scoped.reduce((a, o) => a + o.online_onu, 0),
     offline_onu: scoped.reduce((a, o) => a + o.offline_onu, 0),
+    unknown_onu: scoped.reduce((a, o) => a + Math.max(0, o.total_onu - o.online_onu - o.offline_onu), 0),
     active_alarms: openAlarms.length,
     critical_alarms: openAlarms.filter((a) => a.severity === 'critical').length,
     optical_health_percent: graded
@@ -692,6 +698,7 @@ export function getMockGroupSummaries(): OLTGroupSummary[] {
       total_onu: scoped.reduce((a, o) => a + o.total_onu, 0),
       online_onu: scoped.reduce((a, o) => a + o.online_onu, 0),
       offline_onu: scoped.reduce((a, o) => a + o.offline_onu, 0),
+      unknown_onu: scoped.reduce((a, o) => a + Math.max(0, o.total_onu - o.online_onu - o.offline_onu), 0),
       low_rx_onu: scoped.reduce((a, o) => a + o.low_rx_onu, 0),
       active_alarms: getMockAlarms(group).filter((a) => a.status !== 'closed').length,
       traffic_in_mbps: parseFloat(scoped.reduce((a, o) => a + o.traffic_in_mbps, 0).toFixed(1)),

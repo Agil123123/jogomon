@@ -69,6 +69,7 @@ class KPIOut(BaseModel):
     total_onu: int
     online_onu: int
     offline_onu: int
+    unknown_onu: int = 0
     active_alarms: int
     critical_alarms: int
     optical_health_percent: float
@@ -93,12 +94,26 @@ class RxDistributionOut(BaseModel):
 class WorstONUOut(BaseModel):
     id: uuid.UUID
     serial_number: str
+    name: str | None = None
     rx_power: float
     olt_name: str
     pon_label: str
     status: str
     traffic_in_mbps: float
     traffic_out_mbps: float
+
+
+class PollingLogOut(ORMModel):
+    id: uuid.UUID
+    olt_id: uuid.UUID
+    olt_name: str
+    ip_address: str
+    protocol: str
+    status: str
+    error_msg: str | None = None
+    duration: float | None = None
+    onu_count: int | None = None
+    created_at: datetime
 
 
 class TrafficHistoryPointOut(BaseModel):
@@ -118,6 +133,7 @@ class OLTGroupSummaryOut(BaseModel):
     total_onu: int
     online_onu: int
     offline_onu: int
+    unknown_onu: int = 0
     low_rx_onu: int
     active_alarms: int
     traffic_in_mbps: float
@@ -139,6 +155,7 @@ class OLTSummaryOut(ORMModel):
     total_onu: int = 0
     online_onu: int = 0
     offline_onu: int = 0
+    unknown_onu: int = 0
     low_rx_onu: int = 0
     cpu_usage: float | None = None
     memory_usage: float | None = None
@@ -288,6 +305,7 @@ class AlarmOut(BaseModel):
     pon_label: str | None = None
     onu_id: uuid.UUID | None = None
     onu_serial: str | None = None
+    onu_name: str | None = None
     severity: SeverityStr
     status: AlarmStatusStr
     type: AlarmTypeStr

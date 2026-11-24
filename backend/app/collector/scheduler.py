@@ -14,7 +14,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -151,6 +151,18 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
                 )
                 continue
 
+            # SSH EPON returns ONU/PON data but often no traffic counters.
+            # Continue to SNMP as a traffic supplement instead of stopping at
+            # the first reachable collector. Preserve SSH ONU data.
+            if snapshot is not None and collector.protocol is PollingProtocol.SNMP:
+                if snap.reachable and (snap.uplinks or snap.traffic_in_mbps or snap.traffic_out_mbps):
+                    snap.uplinks = snap.uplinks
+                    snap.pons = snapshot.pons
+                    snap.protocol = collector.protocol
+                    snap.firmware = snap.firmware or snapshot.firmware
+                    snap.uptime = snap.uptime or snapshot.uptime
+                else:
+                    continue
             snapshot = snap
             if not snap.reachable:
                 status = PollingStatus.FAILED
@@ -164,7 +176,14 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
                 duration=duration, error_msg=snap.error, onu_count=snap.onu_count,
             )
             if snap.reachable:
-                break
+                # A reachable SSH snapshot may still lack traffic counters.
+                # Let following SNMP collector supplement uplink traffic.
+                if not (
+                    collector.protocol is PollingProtocol.SSH
+                    and olt.snmp_enabled
+                    and not (snap.traffic_in_mbps or snap.traffic_out_mbps)
+                ):
+                    break
 
         if snapshot is None or not snapshot.reachable:
             # Semua protokol gagal → OLT offline + satu alarm SEV-1.
@@ -177,6 +196,7 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
                 {"olt_id": str(olt.id), "status": DeviceStatus.OFFLINE.value, "group": olt.group},
                 group=olt.group,
             )
+            await db.refresh(olt)
             await _evaluate_and_notify(db, olt)
             return
 
@@ -188,6 +208,7 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
             {"olt_id": str(olt.id), "status": DeviceStatus.ONLINE.value, "group": olt.group},
             group=olt.group,
         )
+        await db.refresh(olt)
         await _evaluate_and_notify(db, olt)
 
 
@@ -231,19 +252,48 @@ async def _persist_snapshot(db: AsyncSession, olt: OLT, snap: OLTSnapshot) -> No
         seen_pon_ids.add(pon_id)
         for o in p.onus:
             await _upsert_onu(db, pon_id, o, now)
+        # NOTE: dulu ada prune ONU-di-dalam-PON di sini, DICABUT 24 Nov 2026.
+        # DELETE ONU men-cascade ke onu_optical_history (48 jt baris / 9,1 GB)
+        # dan sekali jalan 9+ menit, bikin satu siklus polling macet total.
+        # Baris basi di PON hidup sekarang residu yang tidak berbahaya (tidak
+        # ada hitungan yang baca tabel ONU lagi) — pruning-nya pindah ke
+        # background job, jangan pernah di dalam siklus polling.
 
     # PON yang tidak muncul lagi di hasil poll = port mati/hilang.
-    await db.execute(
-        update(PON)
-        .where(PON.olt_id == olt.id, PON.id.notin_(seen_pon_ids))
-        .values(
-            status=PortStatus.OFFLINE.value,
-            total_onu=0,
-            online_onu=0,
-            offline_onu=0,
-            low_rx_onu=0,
+    # Hapus juga baris ONU-nya: kalau tidak, tabel ONU menumpuk baris basi
+    # dan hitungan dari tabel ONU tidak pernah cocok dengan counter PON.
+    # Hanya di jalur ini — snapshot punya PON tapi PON ini absen. Snapshot
+    # chassis-only (snap.pons kosong) return lebih awal di atas, jadi gap
+    # polling sesaat tidak menghapus data hidup.
+    missing_pon_ids = (
+        await db.execute(
+            select(PON.id).where(
+                PON.olt_id == olt.id, PON.id.notin_(seen_pon_ids)
+            )
         )
-    )
+    ).scalars().all()
+    if missing_pon_ids:
+        await db.execute(
+            update(PON)
+            .where(PON.id.in_(missing_pon_ids))
+            .values(
+                status=PortStatus.OFFLINE.value,
+                total_onu=0,
+                online_onu=0,
+                offline_onu=0,
+                low_rx_onu=0,
+            )
+        )
+        removed = (
+            await db.execute(
+                delete(ONU).where(ONU.pon_id.in_(missing_pon_ids))
+            )
+        ).rowcount
+        if removed:
+            logger.info(
+                "OLT %s: %d baris ONU basi dihapus dari %d PON yang hilang dari snapshot",
+                olt.name, removed, len(missing_pon_ids),
+            )
 
 
 async def _upsert_uplink(db: AsyncSession, olt_id: uuid.UUID, u: UplinkData, now: datetime) -> None:
@@ -407,5 +457,9 @@ def _alarm_payload(alarm: Alarm) -> dict[str, object]:
         "olt_id": str(alarm.olt_id) if alarm.olt_id else None,
         "pon_id": str(alarm.pon_id) if alarm.pon_id else None,
         "onu_id": str(alarm.onu_id) if alarm.onu_id else None,
+        "onu_serial": alarm.onu.serial_number if alarm.onu else None,
+        "onu_name": alarm.onu.name if alarm.onu else None,
+        "olt_name": alarm.olt.name if alarm.olt else None,
+        "pon_label": alarm.pon.label if alarm.pon else None,
         "rx_power": alarm.rx_power,
     }

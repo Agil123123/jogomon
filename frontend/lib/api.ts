@@ -267,7 +267,7 @@ export async function createOLT(data: Record<string, unknown>): Promise<OLTSumma
       group: (data.group as string) || 'Ungrouped',
       ip_address: data.ip_address as string,
       status: 'unknown',
-      total_onu: 0, online_onu: 0, offline_onu: 0, low_rx_onu: 0,
+      total_onu: 0, online_onu: 0, offline_onu: 0, unknown_onu: 0, low_rx_onu: 0,
       cpu_usage: null, memory_usage: null, temperature: null, uptime: null,
       last_poll: new Date().toISOString(), pon_count: 0, active_alarms: 0,
       traffic_in_mbps: 0, traffic_out_mbps: 0,
