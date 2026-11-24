@@ -80,7 +80,7 @@ export function KPICard({ title, value, subtitle, delta, status, icon, spark, sp
                 {delta.value}
               </span>
             )}
-            {subtitle && <span className="metric-sub truncate">{subtitle}</span>}
+            {subtitle && <span className="metric-sub min-h-8 min-w-0 flex-1 leading-snug line-clamp-2">{subtitle}</span>}
           </div>
         )}
 

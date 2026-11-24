@@ -264,6 +264,10 @@ body {
    NOC Cards — Glassmorphic containers
    ============================================================ */
 .noc-card {
+  /* position + isolation: own stacking context, so the fixed .earth-bg
+     (z-index:-1) can never paint over this card or its text. */
+  position: relative;
+  isolation: isolate;
   background: rgba(13, 28, 45, 0.82);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -277,6 +281,8 @@ body {
 }
 
 .noc-card-glow {
+  position: relative;
+  isolation: isolate;
   background: rgba(13, 28, 45, 0.82);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -287,6 +293,8 @@ body {
 }
 
 .noc-card-critical {
+  position: relative;
+  isolation: isolate;
   background: rgba(13, 28, 45, 0.82);
   backdrop-filter: blur(16px);
   border: 1px solid rgba(244, 63, 94, 0.35);
@@ -1379,6 +1387,14 @@ body {
   overflow: hidden;
 }
 
+/* Every direct child of the wallboard (except the earth layer itself)
+   sits in its own z-1 layer, so the fixed .earth-bg can never cover
+   tiles, panels, header or ticker on the TV wall. */
+.wallboard > *:not(.earth-bg) {
+  position: relative;
+  z-index: 1;
+}
+
 /* Data band: the chart/table side gets the width, the side panel stays
    wide enough to keep its readouts on one line */
 .wall-band {
@@ -1922,10 +1938,15 @@ body {
    the live page read as plain solid black. Now it is a real Earth disc
    (local SVG asset, no hotlink) at top-right, plus the glow wash. The
    root div in MainLayout is transparent so this layer is not painted over. */
+/* Earth layer MUST stay behind every card, text and control: z-index:-1
+   paints it below all normal-flow/positioned content in the root stacking
+   context (its ancestors are transparent non-stacking-context wrappers),
+   yet above the canvas background (#020202), so the disc stays visible
+   at the edges. pointer-events:none so it can never swallow clicks. */
 .earth-bg {
   position: fixed;
   inset: 0;
-  z-index: 0;
+  z-index: -1;
   pointer-events: none;
   background-image: url('/earth-night.svg');
   background-position: right -8% top -14%;
