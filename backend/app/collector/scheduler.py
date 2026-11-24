@@ -432,7 +432,11 @@ async def _record_poll(
 
 
 async def _evaluate_and_notify(db: AsyncSession, olt: OLT) -> None:
-    delta = await evaluate_olt_tree(db, olt)
+    # Ambang optik dari Pengaturan (DB), bukan default hardcoded — kalau tidak
+    # di-pass, evaluate_olt_tree jatuh ke DEFAULT_THRESHOLDS dan setting user
+    # tidak pernah sampai ke logika raise/close alarm.
+    thresholds = await get_thresholds(db)
+    delta = await evaluate_olt_tree(db, olt, thresholds)
     for alarm in delta.raised:
         await broadcast_event(WS_ALARM, _alarm_payload(alarm), group=olt.group)
         await notify_alarm(db, alarm, olt.name)
