@@ -31,9 +31,15 @@ import { cn, formatDbm, formatTemp, formatTraffic, getRxColor, disconnectReasonL
 
 const REFRESH_MS = 15_000;
 
-/** Panel punya tinggi tetap, jadi tiap list di-cap keras. Sisanya diringkas
- *  jadi baris "+N". Lebih jujur daripada baris ke-9 kepotong separuh. */
+/** Panel punya tinggi tetap, jadi tiap list di-cap keras. Alarm diringkas
+ *  jadi baris "+N" (lebih jujur daripada baris ke-9 kepotong separuh);
+ *  armada OLT dirotasi per halaman tiap FLEET_ROTATE_MS supaya semua OLT
+ *  kebagian tampil. */
 const FLEET_ROWS = 7;
+/** Rotasi halaman armada wallboard: 18 OLT tidak muat 7 baris, jadi panel
+ *  STATUS OLT ganti halaman tiap 10 detik supaya semua OLT kebagian tampil.
+ *  Tanpa animasi — ganti halaman langsung, aman untuk TV. */
+const FLEET_ROTATE_MS = 10_000;
 const ALARM_ROWS = 6;
 const TICKER_ITEMS = 12;
 
@@ -105,6 +111,9 @@ export default function WallboardPage() {
     const [updatedAt, setUpdatedAt] = useState<string>('');
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [fullscreenError, setFullscreenError] = useState(false);
+    /** Halaman armada yang sedang tampil (0-based). Dipertahankan saat
+     *  refresh data 15 detik — hanya di-clamp kalau jumlah halaman menyusut. */
+    const [fleetPage, setFleetPage] = useState(0);
 
     useEffect(() => {
         hydrate();
@@ -182,6 +191,24 @@ export default function WallboardPage() {
             rank(a) - rank(b) || a.name.localeCompare(b.name)
         );
     }, [olts]);
+
+    /** Jumlah halaman armada + rotasi otomatis. Satu halaman = statis,
+     *  tanpa timer. Timer di-restart kalau jumlah halaman berubah (jarang:
+     *  OLT bertambah/berkurang). */
+    const fleetPages = Math.max(1, Math.ceil(fleet.length / FLEET_ROWS));
+    const fleetPageClamped = Math.min(fleetPage, fleetPages - 1);
+
+    useEffect(() => {
+        setFleetPage((p) => Math.min(p, fleetPages - 1));
+    }, [fleetPages]);
+
+    useEffect(() => {
+        if (fleetPages <= 1) return;
+        const id = setInterval(() => {
+            setFleetPage((p) => (p + 1) % fleetPages);
+        }, FLEET_ROTATE_MS);
+        return () => clearInterval(id);
+    }, [fleetPages]);
 
     const openAlarms = useMemo(() => {
         const sev = { critical: 0, warning: 1, info: 2 } as const;
@@ -416,7 +443,7 @@ export default function WallboardPage() {
             <div className="wall-band">
                 <Panel title={t.wallFleetTitle} meta={`${olts.length} OLT`}>
                     <ul className="flex h-full flex-col gap-0.5">
-                        {fleet.slice(0, FLEET_ROWS).map((o) => (
+                        {fleet.slice(fleetPageClamped * FLEET_ROWS, fleetPageClamped * FLEET_ROWS + FLEET_ROWS).map((o) => (
                             <li
                                 key={o.id}
                                 className={cn(
@@ -469,8 +496,21 @@ export default function WallboardPage() {
                                 </span>
                             </li>
                         ))}
-                        {fleet.length > FLEET_ROWS && (
-                            <li className="wall-sub px-1 pt-0.5">+{fleet.length - FLEET_ROWS}</li>
+                        {fleetPages > 1 && (
+                            <li className="wall-sub flex items-center gap-2 px-1 pt-0.5">
+                                <span>Halaman {fleetPageClamped + 1} dari {fleetPages}</span>
+                                <span className="flex items-center gap-1" aria-hidden="true">
+                                    {Array.from({ length: fleetPages }, (_, i) => (
+                                        <span
+                                            key={i}
+                                            className={cn(
+                                                'h-1.5 w-1.5 rounded-full',
+                                                i === fleetPageClamped ? 'bg-noc-cyan' : 'bg-text-muted/40'
+                                            )}
+                                        />
+                                    ))}
+                                </span>
+                            </li>
                         )}
                     </ul>
                 </Panel>
