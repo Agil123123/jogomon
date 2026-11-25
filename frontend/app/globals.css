@@ -724,6 +724,16 @@ body {
   color: #d4e4fa;
 }
 
+/* OLT fleet table: sel nama boleh wrap. Nama OLT 35 karakter monospace
+   tebal + white-space:nowrap memaksa min-content tabel melewati lebar
+   card, sehingga kolom AKSI ("Detail \u2192") terpotong di tepi kanan.
+   (Utility Tailwind whitespace-normal kalah dari rule unlayered ini,
+   jadi override-nya harus di sini dengan specificity lebih tinggi.) */
+.noc-table tbody td.cell-wrap {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
 /* ============================================================
    Form Inputs
    ============================================================ */

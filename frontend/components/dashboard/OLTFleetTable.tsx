@@ -85,7 +85,7 @@ export function OLTFleetTable({ data }: Props) {
                     </span>
                   </div>
                 </td>
-                <td>
+                <td className="cell-wrap">
                   <Link
                     href={`/olt/${olt.id}`}
                     className="text-lg font-bold text-noc-cyan hover:underline"
