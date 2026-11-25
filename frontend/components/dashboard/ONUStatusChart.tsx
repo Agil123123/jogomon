@@ -50,7 +50,7 @@ export function ONUStatusChart({ data, rxDistribution }: Props) {
     .join(', ')}`;
 
   return (
-    <div className="chart-card min-w-0 p-4">
+    <div className="chart-card flex min-w-0 flex-col p-4">
       <div className="flex items-start justify-between gap-3 mb-4">
         <div className="min-w-0">
           <h3 className="section-title">{t.opticalHealthTitle}</h3>
@@ -69,7 +69,7 @@ export function ONUStatusChart({ data, rxDistribution }: Props) {
       </div>
 
       {/* Legend stacked below the donut (was side-by-side): the side layout min-content (184px donut + gap + flex-shrink-0 4-digit counts) exceeded the ~327px grid track at 1920px, so the card overflowed its track and legend digits were clipped at the viewport edge. Stacked, the legend gets the full card width. */}
-      <div className="flex flex-col items-center gap-4">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-between gap-4">
         {/* Donut + HUD chrome */}
         <div
           className="chart-plot h-[184px] w-[184px] relative flex-shrink-0 grid place-items-center"
@@ -150,7 +150,7 @@ export function ONUStatusChart({ data, rxDistribution }: Props) {
         </div>
 
         {/* Legend — each row doubles as a share meter */}
-        <ul className="flex flex-col gap-2.5 flex-1 w-full min-w-0 list-none">
+        <ul className="flex flex-col gap-2.5 w-full min-w-0 list-none">
           {chartData.map((item) => (
             <li key={item.key} style={{ color: item.color }}>
               <div className="flex items-center justify-between gap-2 mb-1">

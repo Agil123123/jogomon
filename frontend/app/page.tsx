@@ -310,9 +310,9 @@ export default function DashboardPage() {
           </div>
           <div className="soc-cell min-w-0 xl:col-span-5">
             {worstONUs.length > 0 && (
-              <div className="chart-card p-4">
+              <div className="chart-card flex flex-col p-4">
                 <h3 className="section-title">ONU Sinyal Terlemah</h3>
-                <ul className="mt-2 flex flex-col gap-2 list-none">
+                <ul className="mt-2 flex min-h-0 flex-1 flex-col justify-between list-none">
                   {worstONUs.slice(0, 7).map((onu) => (
                     <li key={onu.id} className="flex items-center justify-between gap-3">
                       <p className="section-subtitle truncate font-mono">

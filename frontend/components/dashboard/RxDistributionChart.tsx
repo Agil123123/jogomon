@@ -49,7 +49,7 @@ export function RxDistributionChart({ data }: Props) {
     .join(', ')}`;
 
   return (
-    <div className="chart-card p-4">
+    <div className="chart-card flex flex-col p-4">
       <div className="flex items-start justify-between gap-3 mb-4">
         <div>
           <h3 className="section-title">{t.rxDistributionTitle}</h3>
@@ -70,7 +70,7 @@ export function RxDistributionChart({ data }: Props) {
         </div>
       </div>
 
-      <div className="chart-plot h-64" role="img" aria-label={summary}>
+      <div className="chart-plot flex-1 min-h-[256px]" role="img" aria-label={summary}>
         <div className="relative z-10 h-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={data} margin={{ top: 28, right: 8, bottom: 8, left: -10 }}>

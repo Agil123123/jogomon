@@ -25,14 +25,14 @@ export function AlertsShield({ onlineOnu, totalOnu, measuredOnu, sev1Count, acti
   const hasSev1 = sev1Count > 0;
 
   return (
-    <div className="chart-card flex flex-col justify-between gap-4 p-4">
+    <div className="chart-card flex flex-col gap-4 p-4">
       <div>
         <h3 className="section-title">Alerts</h3>
         <p className="section-subtitle">ONU online &amp; alarm kritis aktif</p>
       </div>
 
       {/* Ring gauge */}
-      <div className="flex items-center gap-4">
+      <div className="flex flex-1 items-center gap-4">
         <div className="relative h-28 w-28 flex-shrink-0">
           <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90" aria-hidden="true">
             <circle cx="60" cy="60" r={r} fill="none" stroke="rgba(148,163,184,0.12)" strokeWidth="10" />

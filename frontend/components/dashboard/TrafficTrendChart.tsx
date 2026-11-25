@@ -25,14 +25,14 @@ export function TrafficTrendChart({ data }: { data: TrafficHistoryPoint[] }) {
     return Number.isInteger(r) ? String(r) : r.toFixed(1);
   };
   return (
-    <div className="chart-card p-4">
+    <div className="chart-card flex flex-col p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="section-title">Tren Trafik &amp; ONU 24 Jam</h3>
           <p className="section-subtitle">Down / Up / Total — multi-line</p>
         </div>
       </div>
-      <div className="chart-plot mt-3 h-60">
+      <div className="chart-plot mt-3 flex-1 min-h-[240px]">
         <div className="relative z-10 h-full">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={data} margin={{ top: 8, right: 24, bottom: 20, left: 0 }}>
