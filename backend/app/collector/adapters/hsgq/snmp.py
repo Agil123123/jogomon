@@ -28,6 +28,7 @@ try:  # pysnmp 6.x (pinned 6.2.6)
         ObjectType,
         SnmpEngine,
         UdpTransportTarget,
+        bulkCmd,
         getCmd,
         nextCmd,
     )
@@ -39,6 +40,7 @@ except ImportError:  # pragma: no cover — jaring pengaman kalau naik ke pysnmp
         ObjectType,
         SnmpEngine,
         UdpTransportTarget,
+        bulk_cmd as bulkCmd,
         get_cmd as getCmd,
         next_cmd as nextCmd,
     )
@@ -56,6 +58,10 @@ logger = logging.getLogger(__name__)
 _TOTAL_BUDGET = 45.0
 # Jaring pengaman anti-loop kalau agen SNMP tak pernah keluar subtree.
 _WALK_MAX_ROWS = 1024
+# Baris per respons GetBulk. Agen E04R membalas 1 GETNEXT ~0,1 dtk tapi satu
+# GetBulk 25 baris juga ~0,1 dtk — bulk memangkas walk 89-baris dari ~9 dtk
+# jadi <0,5 dtk (diukur di Gantiwarno 25 Nov 2026).
+_BULK_REPETITIONS = 25
 _PREV_COUNTERS: dict[tuple[str, str, str], tuple[int, float]] = {}
 
 # Interface virtual/manajemen yang bukan uplink. `\b` mencegah "lo" ketangkap
@@ -95,6 +101,31 @@ def _to_int(value) -> int | None:
 
 def _oid_tuple(oid) -> tuple[int, ...]:
     return tuple(int(x) for x in tuple(oid))
+
+
+def _is_end_of_mib(value) -> bool:
+    """True kalau agen membalas endOfMibView/noSuchObject/noSuchInstance —
+    penanda ujung tabel, bukan nilai sungguhan."""
+    return value.__class__.__name__ in {"EndOfMibView", "NoSuchObject", "NoSuchInstance"}
+
+
+def _unpack_var_bind(row):
+    """Normalize pysnmp async var-bind wrappers to ``(oid, value)``."""
+    if not isinstance(row, (list, tuple)):
+        try:
+            row = tuple(row)
+        except TypeError:
+            row = ()
+    while isinstance(row, (list, tuple)) and len(row) == 1:
+        row = row[0]
+        if not isinstance(row, (list, tuple)):
+            try:
+                row = tuple(row)
+            except TypeError:
+                row = ()
+    if isinstance(row, (list, tuple)) and len(row) == 2:
+        return row[0], row[1]
+    raise ValueError(f"invalid SNMP var-bind shape: {row!r}")
 
 
 class HSGQSnmpCollector:
@@ -208,28 +239,63 @@ class HSGQSnmpCollector:
         return None
 
     async def _read_uplinks(self, engine, community, target, context) -> list[UplinkData]:
+        """Baca uplink via GetBulk + satu GET berkelompok.
+
+        Dulu: 5× walk GETNEXT manual atas SELURUH ifTable (89 baris di E04R —
+        termasuk ~77 interface ONUxx/yy). Di Gantiwarno itu 37,9 dtk dan total
+        sesi ~42 dtk vs budget 45 dtk → timeout separuh siklus. Sekarang:
+        walk ifDescr + ifHighSpeed pakai GetBulk (~0,5 dtk), lalu SATU getCmd
+        untuk ifOperStatus/ifHCIn/ifHCOut hanya pada indeks uplink (8 indeks
+        di Gantiwarno, 32 varbind, ~0,1 dtk). Total seksi uplink ~0,6 dtk.
+        Kalau bulk/GET berkelompok gagal, fallback ke walk manual lama.
+        """
         names = {
             idx: str(val).strip()
-            for idx, val in await self._walk(engine, community, target, context, k.OID_IF_DESCR)
+            for idx, val in await self._walk_bulk(engine, community, target, context, k.OID_IF_DESCR)
         }
         if not names:
             return []
-        oper = {
-            idx: _to_int(val)
-            for idx, val in await self._walk(engine, community, target, context, k.OID_IF_OPER_STATUS)
-        }
         speed = {
             idx: _to_int(val)
-            for idx, val in await self._walk(engine, community, target, context, k.OID_IF_HIGH_SPEED)
+            for idx, val in await self._walk_bulk(engine, community, target, context, k.OID_IF_HIGH_SPEED)
         }
-        hc_in = {
-            idx: _to_int(val)
-            for idx, val in await self._walk(engine, community, target, context, k.OID_IF_HC_IN_OCTETS)
-        }
-        hc_out = {
-            idx: _to_int(val)
-            for idx, val in await self._walk(engine, community, target, context, k.OID_IF_HC_OUT_OCTETS)
-        }
+        uplink_idx = [
+            idx for idx, name in sorted(names.items())
+            if name and _is_uplink(name, speed.get(idx))
+        ]
+        if not uplink_idx:
+            return []
+
+        oper: dict = {}
+        hc_in: dict = {}
+        hc_out: dict = {}
+        fetched = await self._get_many(
+            engine, community, target, context, uplink_idx,
+            (k.OID_IF_OPER_STATUS, k.OID_IF_HC_IN_OCTETS, k.OID_IF_HC_OUT_OCTETS),
+        )
+        if fetched is None:
+            # Fallback: walk manual per kolom (perilaku lama).
+            logger.warning("%s: GET berkelompok gagal, fallback walk manual", self._name)
+            oper = {
+                idx: _to_int(val)
+                for idx, val in await self._walk(engine, community, target, context, k.OID_IF_OPER_STATUS)
+            }
+            hc_in = {
+                idx: _to_int(val)
+                for idx, val in await self._walk(engine, community, target, context, k.OID_IF_HC_IN_OCTETS)
+            }
+            hc_out = {
+                idx: _to_int(val)
+                for idx, val in await self._walk(engine, community, target, context, k.OID_IF_HC_OUT_OCTETS)
+            }
+        else:
+            for (col_oid, idx), val in fetched.items():
+                if col_oid == k.OID_IF_OPER_STATUS:
+                    oper[idx] = _to_int(val)
+                elif col_oid == k.OID_IF_HC_IN_OCTETS:
+                    hc_in[idx] = _to_int(val)
+                elif col_oid == k.OID_IF_HC_OUT_OCTETS:
+                    hc_out[idx] = _to_int(val)
         now = time.monotonic()
         def _rate(cur, key, ifname):
             if cur is None:
@@ -248,9 +314,8 @@ class HSGQSnmpCollector:
                 d += 1 << 64
             return round(d * 8 / ds / 1_000_000, 3)
         uplinks: list[UplinkData] = []
-        for idx, name in sorted(names.items()):
-            if not name or not _is_uplink(name, speed.get(idx)):
-                continue
+        for idx in uplink_idx:
+            name = names[idx]
             mbps = speed.get(idx) or 0
             uplinks.append(
                 UplinkData(
@@ -264,7 +329,80 @@ class HSGQSnmpCollector:
             )
         return uplinks
 
+    async def _get_many(self, engine, community, target, context, indices, col_oids):
+        """Satu getCmd untuk beberapa kolom × beberapa indeks.
+
+        Kembalikan dict {(col_oid, idx): value} atau None kalau agen menolak
+        (error indication/status) — pemanggil lalu fallback ke walk manual.
+        """
+        varbinds = [
+            ObjectType(ObjectIdentity(f"{col}.{'.'.join(str(x) for x in idx)}"))
+            for idx in indices
+            for col in col_oids
+        ]
+        error_indication, error_status, _, var_binds = await getCmd(
+            engine, community, target, context, *varbinds
+        )
+        if error_indication or error_status or not var_binds:
+            return None
+        out: dict = {}
+        for (col_oid, idx), row in zip(
+            [(col, idx) for idx in indices for col in col_oids], var_binds
+        ):
+            try:
+                oid, value = _unpack_var_bind(row)
+            except ValueError:
+                continue
+            if _is_end_of_mib(value):
+                continue
+            out[(col_oid, idx)] = value
+        return out
+
     # -- walk primitif (GETNEXT manual) ------------------------------------
+
+    async def _walk_bulk(self, engine, community, target, context, base_oid: str):
+        """Walk satu subtree pakai GetBulk → format sama seperti `_walk`.
+
+        Satu respons membawa sampai `_BULK_REPETITIONS` baris, jadi walk
+        89-baris selesai dalam ~4 round-trip, bukan 89. Gagal/error apa pun →
+        fallback diam-diam ke `_walk` manual (perilaku lama).
+        """
+        try:
+            base = tuple(int(p) for p in base_oid.split("."))
+            results: list[tuple[tuple[int, ...], object]] = []
+            var = ObjectType(ObjectIdentity(base_oid))
+            prev: tuple[int, ...] | None = None
+            while len(results) < _WALK_MAX_ROWS:
+                error_indication, error_status, _, var_binds = await bulkCmd(
+                    engine, community, target, context, 0, _BULK_REPETITIONS, var
+                )
+                if error_indication or error_status or not var_binds:
+                    break
+                progressed = False
+                for row in var_binds:
+                    try:
+                        oid, value = _unpack_var_bind(row[0] if isinstance(row, (list, tuple)) else row)
+                    except (ValueError, TypeError, IndexError):
+                        continue
+                    oid_t = _oid_tuple(oid)
+                    if oid_t[: len(base)] != base:  # keluar subtree
+                        return results
+                    if _is_end_of_mib(value):
+                        return results
+                    if oid_t == prev:  # tak ada progres
+                        return results
+                    prev = oid_t
+                    results.append((oid_t[len(base):], value))
+                    var = ObjectType(ObjectIdentity(oid))
+                    progressed = True
+                    if len(results) >= _WALK_MAX_ROWS:
+                        break
+                if not progressed:
+                    break
+            return results
+        except Exception:  # noqa: BLE001 — bulk tak didukung agen/library
+            logger.debug("%s: GetBulk gagal untuk %s, fallback walk manual", self._name, base_oid)
+            return await self._walk(engine, community, target, context, base_oid)
 
     async def _walk(self, engine, community, target, context, base_oid: str):
         """Walk satu subtree → list ((suffix_oid_tuple), value). Berhenti saat
@@ -281,11 +419,7 @@ class HSGQSnmpCollector:
             if error_indication or error_status or not var_binds:
                 break
 
-            vb = var_binds[0]
-            # Beberapa rilis membungkus baris dalam list; buka satu lapis.
-            if isinstance(vb, (list, tuple)) and vb and isinstance(vb[0], (list, tuple)):
-                vb = vb[0]
-            oid, value = vb
+            oid, value = _unpack_var_bind(var_binds[0])
             oid_t = _oid_tuple(oid)
 
             if oid_t[: len(base)] != base:  # keluar subtree
