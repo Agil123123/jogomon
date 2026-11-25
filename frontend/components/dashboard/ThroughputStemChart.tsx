@@ -46,7 +46,7 @@ export function ThroughputStemChart({ data }: { data: TrafficHistoryPoint[] }) {
       <div className="chart-plot mt-3 h-60">
         <div className="relative z-10 h-full">
           <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={chartData} margin={{ top: 8, right: 8, bottom: 20, left: 0 }}>
+            <ComposedChart data={chartData} margin={{ top: 8, right: 24, bottom: 20, left: 0 }}>
               <defs>
                 <linearGradient id="stemGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="#57ACBF" stopOpacity={0.95} />

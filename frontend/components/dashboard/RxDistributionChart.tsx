@@ -73,7 +73,7 @@ export function RxDistributionChart({ data }: Props) {
       <div className="chart-plot h-64" role="img" aria-label={summary}>
         <div className="relative z-10 h-full">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={data} margin={{ top: 18, right: 8, bottom: 8, left: -10 }}>
+            <BarChart data={data} margin={{ top: 28, right: 8, bottom: 8, left: -10 }}>
               <defs>
                 {Object.entries(COLORS).map(([key, color]) => (
                   <linearGradient key={key} id={`rx-grad-${key}`} x1="0" y1="0" x2="0" y2="1">

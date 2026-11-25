@@ -9,9 +9,12 @@ import type { Alarm } from '@/lib/mock-data';
 interface Props {
   data: Alarm[];
   maxItems?: number;
+  /** Kalau true, kartu ikut memanjang mengisi sisa tinggi kolom
+      (list ikut stretch + scroll), bukan tinggi tetap max-h-80. */
+  fill?: boolean;
 }
 
-export function AlarmFeed({ data, maxItems = 8 }: Props) {
+export function AlarmFeed({ data, maxItems = 8, fill = false }: Props) {
   const { t } = useTranslation();
   const items = data
     .filter(a => a.status !== 'closed')
@@ -19,7 +22,7 @@ export function AlarmFeed({ data, maxItems = 8 }: Props) {
     .slice(0, maxItems);
 
   return (
-    <div className="noc-card overflow-hidden">
+    <div className={cn('noc-card overflow-hidden', fill && 'flex min-h-0 flex-1 flex-col')}>
       <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
         <div className="flex items-center gap-2">
           <div className="beacon beacon-critical" />
@@ -29,7 +32,7 @@ export function AlarmFeed({ data, maxItems = 8 }: Props) {
           {t.tabAll} →
         </Link>
       </div>
-      <div className="max-h-80 overflow-y-auto">
+      <div className={cn(fill ? 'min-h-0 flex-1 overflow-y-auto' : 'max-h-80 overflow-y-auto')}>
         {items.length === 0 ? (
           <div className="px-4 py-8 text-center">
             <span className="label-caps text-text-muted">{t.noActiveAlarms}</span>
@@ -67,7 +70,13 @@ export function AlarmFeed({ data, maxItems = 8 }: Props) {
                       {alarm.type.replace('_', ' ')}
                     </span>
                   </div>
-                  <p className="text-xs text-text-primary truncate">{alarm.message}</p>
+                  <p className="break-words whitespace-normal text-xs text-text-primary">{alarm.message}</p>
+                  {(alarm.onu_name || alarm.onu_serial) && (
+                    <p className="break-words whitespace-normal font-mono text-[0.62rem] text-text-muted mt-0.5">
+                      ONU: {alarm.onu_name || alarm.onu_serial}
+                      {alarm.onu_name && alarm.onu_serial ? ` · ${alarm.onu_serial}` : ''}
+                    </p>
+                  )}
                   <div className="flex items-center gap-2 mt-1">
                     <span className="font-mono text-[0.65rem] text-noc-cyan">{alarm.olt_name}</span>
                     {alarm.pon_label && (

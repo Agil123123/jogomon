@@ -36,7 +36,7 @@ export function POPMap({ olts, groups, selectedGroup, onSelectGroup }: Props) {
         <span className="chart-chip" style={{ color: '#57ACBF' }}>{olts.length} OLT</span>
       </div>
 
-      <div className="relative mt-3 h-56 overflow-hidden rounded-2xl border border-white/[0.06] bg-[#020202]/60">
+      <div className="relative mt-3 h-64 overflow-hidden rounded-2xl border border-white/[0.06] bg-[#020202]/60">
         {/* schematic grid + backbone */}
         <div className="absolute inset-0" aria-hidden="true"
           style={{ backgroundImage: 'linear-gradient(rgba(87,172,191,0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(87,172,191,0.07) 1px, transparent 1px)', backgroundSize: '28px 28px' }} />

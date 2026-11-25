@@ -267,11 +267,17 @@ export default function DashboardPage() {
         {/* SOC layout (gaya dashboard cyber-threat referensi):
             kiri = 3 chart bertumpuk, kanan = peta POP + Alerts + panel kecil. */}
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-          <div className="space-y-4 xl:col-span-7">
+          <div className="flex min-w-0 flex-col gap-4 xl:col-span-7">
             <ThroughputStemChart data={trafficHistory} />
             <TrafficPerOLTChart data={olts} />
             <TrafficTrendChart data={trafficHistory} />
             <RxDistributionChart data={rxDistribution} />
+            {/* AlarmFeed pindah ke sini (dulu baris bawah): tingginya
+                tetap ~370px (header + list scroll) — paling pas nutupin
+                sisa gap kolom kiri (~204px) tanpa bikin kolom kiri
+                meluber jauh. fill: list ikut memanjang kalau kolom
+                kanan ternyata lebih tinggi dari hitungan. */}
+            <AlarmFeed data={alarms} fill />
           </div>
           <div className="space-y-4 xl:col-span-5">
             <POPMap olts={olts} groups={groupSummaries} selectedGroup={group} onSelectGroup={setGroup} />
@@ -293,7 +299,7 @@ export default function DashboardPage() {
               <div className="chart-card p-4">
                 <h3 className="section-title">ONU Sinyal Terlemah</h3>
                 <ul className="mt-2 flex flex-col gap-2 list-none">
-                  {worstONUs.slice(0, 3).map((onu) => (
+                  {worstONUs.slice(0, 5).map((onu) => (
                     <li key={onu.id} className="flex items-center justify-between gap-3">
                       <p className="section-subtitle truncate font-mono">
                         {onu.name || onu.serial_number} · {onu.olt_name} PON {onu.pon_label}
@@ -312,11 +318,9 @@ export default function DashboardPage() {
         {/* Status Armada OLT Table */}
         <OLTFleetTable data={olts} />
 
-        {/* Bottom Row: Alarm Feed + Worst ONU */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <AlarmFeed data={alarms} />
-          <WorstONUList data={worstONUs} />
-        </div>
+        {/* Worst ONU full-width: AlarmFeed sudah pindah ke kolom kiri
+            grid SOC di atas. */}
+        <WorstONUList data={worstONUs} />
       </div>
     </MainLayout>
   );
