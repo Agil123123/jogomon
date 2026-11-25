@@ -42,7 +42,7 @@ export function TrafficPerOLTChart({ data }: { data: OLTSummary[] }) {
           <span className="chart-chip" style={{ color: '#A3D0D8' }}>↑ Up</span>
         </div>
       </div>
-      <div className="chart-plot mt-3 h-64">
+      <div className="chart-plot mt-3 h-80">
         <div className="relative z-10 h-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 32, bottom: 0, left: 0 }}>

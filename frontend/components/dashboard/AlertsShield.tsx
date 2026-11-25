@@ -25,7 +25,7 @@ export function AlertsShield({ onlineOnu, totalOnu, measuredOnu, sev1Count, acti
   const hasSev1 = sev1Count > 0;
 
   return (
-    <div className="chart-card flex flex-col gap-4 p-4">
+    <div className="chart-card flex flex-col justify-between gap-4 p-4">
       <div>
         <h3 className="section-title">Alerts</h3>
         <p className="section-subtitle">ONU online &amp; alarm kritis aktif</p>

@@ -2200,3 +2200,13 @@ body {
 
 /* Critical map marker: static red, no infinite animation. */
 .pop-marker-critical { animation: none; }
+
+/* SOC grid dashboard — sel berpasangan (page.tsx):
+   Kartu di dalam sel mengisi penuh tinggi baris grid (.soc-cell > *),
+   jadi selisih tinggi antar kartu dalam satu baris tinggal di DALAM
+   kartu yang lebih pendek (ruang bawah), bukan celah kosong di halaman.
+   Baris grid dipakai bersama kedua kolom, jadi kedua kolom selalu
+   berakhir di garis bawah yang sama — by construction. */
+.soc-cell > * {
+  height: 100%;
+}

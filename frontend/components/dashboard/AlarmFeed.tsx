@@ -9,12 +9,9 @@ import type { Alarm } from '@/lib/mock-data';
 interface Props {
   data: Alarm[];
   maxItems?: number;
-  /** Kalau true, kartu ikut memanjang mengisi sisa tinggi kolom
-      (list ikut stretch + scroll), bukan tinggi tetap max-h-80. */
-  fill?: boolean;
 }
 
-export function AlarmFeed({ data, maxItems = 8, fill = false }: Props) {
+export function AlarmFeed({ data, maxItems = 8 }: Props) {
   const { t } = useTranslation();
   const items = data
     .filter(a => a.status !== 'closed')
@@ -22,7 +19,7 @@ export function AlarmFeed({ data, maxItems = 8, fill = false }: Props) {
     .slice(0, maxItems);
 
   return (
-    <div className={cn('noc-card overflow-hidden', fill && 'flex min-h-0 flex-1 flex-col')}>
+    <div className="noc-card flex min-h-0 flex-col overflow-hidden">
       <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
         <div className="flex items-center gap-2">
           <div className="beacon beacon-critical" />
@@ -32,7 +29,12 @@ export function AlarmFeed({ data, maxItems = 8, fill = false }: Props) {
           {t.tabAll} →
         </Link>
       </div>
-      <div className={cn(fill ? 'min-h-0 flex-1 overflow-y-auto' : 'max-h-80 overflow-y-auto')}>
+      {/* List TINGGI TETAP 571px (~5-6 item) + scroll internal: kartu ini
+          dipasangkan dengan kartu Kesehatan Optik (~618px) di baris yang
+          sama, jadi list harus 571px (618 - header ~47px). max-h membatasi
+          kontribusi max-content ke grid row — flex-1 saja TIDAK cukup
+          (round 812004d gagal karena itu). */}
+      <div className="max-h-[571px] min-h-0 flex-1 overflow-y-auto">
         {items.length === 0 ? (
           <div className="px-4 py-8 text-center">
             <span className="label-caps text-text-muted">{t.noActiveAlarms}</span>

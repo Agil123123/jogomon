@@ -10,7 +10,7 @@ export function AlarmsPerOLTChart({ data }: { data: OLTSummary[] }) {
   const total = rows.reduce((a, o) => a + o.active_alarms, 0);
 
   return (
-    <div className="chart-card p-4">
+    <div className="chart-card flex min-h-0 flex-col p-4">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 className="section-title">Alarm per OLT</h3>
@@ -18,7 +18,10 @@ export function AlarmsPerOLTChart({ data }: { data: OLTSummary[] }) {
         </div>
         <span className="chart-chip" style={{ color: '#F43F5E' }}>{total} aktif</span>
       </div>
-      <ul className="mt-3 space-y-2.5">
+      {/* List TINGGI TETAP 282px (~8 baris) + scroll internal, dipasangkan
+          dengan histogram Sebaran Daya (~344px): 282 = 344 - header/padding
+          ~84px. max-h membatasi kontribusi max-content ke grid row. */}
+      <ul className="mt-3 max-h-[282px] min-h-0 flex-1 space-y-2.5 overflow-y-auto">
         {rows.map((olt) => (
           <li key={olt.id}>
             <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[0.68rem]">

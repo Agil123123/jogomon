@@ -264,23 +264,35 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* SOC layout (gaya dashboard cyber-threat referensi):
-            kiri = 3 chart bertumpuk, kanan = peta POP + Alerts + panel kecil. */}
+        {/* SOC layout — 5 BARIS BERPASANGAN (bukan 2 kolom bebas):
+            Setiap baris berisi 1 kartu kiri (7/12) + 1 kartu kanan (5/12)
+            dalam grid 12 kolom yang sama, jadi tinggi baris = max(kedua
+            sel) dan kedua "kolom" SELALU berakhir di garis bawah yang
+            sama — by construction, bukan dari jumlah estimasi tinggi.
+            Dua ronde sebelumnya gagal karena tinggi kolom dihitung dari
+            perkiraan (list yang tingginya ikut data hidup): ronde 1
+            menyisakan gap ~204px di kiri, ronde 2 (AlarmFeed fill)
+            malah membalik jadi gap ~425px di kanan — max-content dari
+            list scrollable tetap dihitung penuh oleh grid row auto.
+            Di sini kedua list panjang punya max-height TETAP (AlarmFeed
+            571px ≈ 5-6 item, Alarm/OLT 282px ≈ 8 baris) sehingga
+            kontribusi max-content mereka terbatas, dan kartu di dalam
+            sel (.soc-cell > *) mengisi penuh tinggi baris — sisa
+            selisih (maks ~29px) tinggal di DALAM kartu yang lebih
+            pendek sebagai ruang bawah, bukan celah kosong di halaman. */}
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-          <div className="flex min-w-0 flex-col gap-4 xl:col-span-7">
-            <ThroughputStemChart data={trafficHistory} />
+          {/* Baris 1: Trafik per OLT (404) | Peta POP (422) */}
+          <div className="soc-cell min-w-0 xl:col-span-7">
             <TrafficPerOLTChart data={olts} />
-            <TrafficTrendChart data={trafficHistory} />
-            <RxDistributionChart data={rxDistribution} />
-            {/* AlarmFeed pindah ke sini (dulu baris bawah): tingginya
-                tetap ~370px (header + list scroll) — paling pas nutupin
-                sisa gap kolom kiri (~204px) tanpa bikin kolom kiri
-                meluber jauh. fill: list ikut memanjang kalau kolom
-                kanan ternyata lebih tinggi dari hitungan. */}
-            <AlarmFeed data={alarms} fill />
           </div>
-          <div className="space-y-4 xl:col-span-5">
+          <div className="soc-cell min-w-0 xl:col-span-5">
             <POPMap olts={olts} groups={groupSummaries} selectedGroup={group} onSelectGroup={setGroup} />
+          </div>
+          {/* Baris 2: Throughput Total (324) | Alerts (~295) */}
+          <div className="soc-cell min-w-0 xl:col-span-7">
+            <ThroughputStemChart data={trafficHistory} />
+          </div>
+          <div className="soc-cell min-w-0 xl:col-span-5">
             {kpi && (
               <AlertsShield
                 onlineOnu={kpi.online_onu}
@@ -291,15 +303,17 @@ export default function DashboardPage() {
                 unackedCount={unackedCount}
               />
             )}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <AlarmsPerOLTChart data={olts} />
-              {opticalSummary && <ONUStatusChart data={opticalSummary} rxDistribution={rxDistribution} />}
-            </div>
+          </div>
+          {/* Baris 3: Tren Trafik (324) | ONU Sinyal Terlemah top-7 (306) */}
+          <div className="soc-cell min-w-0 xl:col-span-7">
+            <TrafficTrendChart data={trafficHistory} />
+          </div>
+          <div className="soc-cell min-w-0 xl:col-span-5">
             {worstONUs.length > 0 && (
               <div className="chart-card p-4">
                 <h3 className="section-title">ONU Sinyal Terlemah</h3>
                 <ul className="mt-2 flex flex-col gap-2 list-none">
-                  {worstONUs.slice(0, 5).map((onu) => (
+                  {worstONUs.slice(0, 7).map((onu) => (
                     <li key={onu.id} className="flex items-center justify-between gap-3">
                       <p className="section-subtitle truncate font-mono">
                         {onu.name || onu.serial_number} · {onu.olt_name} PON {onu.pon_label}
@@ -312,6 +326,20 @@ export default function DashboardPage() {
                 </ul>
               </div>
             )}
+          </div>
+          {/* Baris 4: Sebaran Daya Optik (344) | Alarm per OLT (366) */}
+          <div className="soc-cell min-w-0 xl:col-span-7">
+            <RxDistributionChart data={rxDistribution} />
+          </div>
+          <div className="soc-cell min-w-0 xl:col-span-5">
+            <AlarmsPerOLTChart data={olts} />
+          </div>
+          {/* Baris 5: Alarm Masuk LIVE (618) | Kesehatan Optik ONU (618) */}
+          <div className="soc-cell min-w-0 xl:col-span-7">
+            <AlarmFeed data={alarms} />
+          </div>
+          <div className="soc-cell min-w-0 xl:col-span-5">
+            {opticalSummary && <ONUStatusChart data={opticalSummary} rxDistribution={rxDistribution} />}
           </div>
         </div>
 
