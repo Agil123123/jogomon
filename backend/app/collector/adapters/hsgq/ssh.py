@@ -76,6 +76,9 @@ class HSGQSshCollector:
         self._password = decrypt(olt.ssh_password) or ""
         self._connect_timeout = connect_timeout
         self._name = olt.name
+        # Terminator baris perintah; LF untuk semua OLT normal, CRLF hanya
+        # untuk firmware lama yang meminta login CLI (lihat _collect_blocking).
+        self._line_end = "\n"
 
     async def collect(self) -> OLTSnapshot:
         if not self._username:
@@ -117,7 +120,27 @@ class HSGQSshCollector:
             chan = client.invoke_shell(width=512, height=2000)
             chan.settimeout(_CHANNEL_TIMEOUT)
             # Buang banner/motd sebelum mulai kirim perintah.
-            self._read(chan, _BANNER_IDLE, deadline=_BANNER_DEADLINE)
+            banner = self._read(chan, _BANNER_IDLE, deadline=_BANNER_DEADLINE)
+            # Firmware lama (mis. HSGQ-E04R V3.2): SSHD menerima auth protokol
+            # tapi shell masih meminta login CLI sendiri (username: -> password:),
+            # dan baris perintahnya hanya disubmit oleh CR (\r), bukan LF.
+            # Kalau prompt username: muncul, jawab login-nya dan pakai CRLF
+            # untuk semua perintah di sesi ini. OLT lain tidak pernah
+            # menampilkan prompt itu, jadi jalur ini tidak mengubah perilaku
+            # mereka.
+            if "username:" in banner.lower():
+                self._line_end = "\r\n"
+                try:
+                    chan.sendall(self._username + self._line_end)
+                except OSError as exc:
+                    raise CollectorError(f"{self._name}: koneksi SSH putus saat login CLI") from exc
+                pw_prompt = self._read(chan, _BANNER_IDLE, deadline=_BANNER_DEADLINE)
+                if "password:" in pw_prompt.lower():
+                    try:
+                        chan.sendall(self._password + self._line_end)
+                    except OSError as exc:
+                        raise CollectorError(f"{self._name}: koneksi SSH putus saat login CLI") from exc
+                    self._read(chan, _BANNER_IDLE, deadline=_BANNER_DEADLINE)
 
             for cmd in k.CMD_DISABLE_PAGING:
                 self._run(chan, cmd, wait=_SETUP_WAIT)
@@ -243,7 +266,7 @@ class HSGQSshCollector:
         idle: float = _IDLE_TIMEOUT,
     ) -> str:
         try:
-            chan.sendall(command + "\n")
+            chan.sendall(command + self._line_end)
         except OSError as exc:
             raise CollectorError(f"{self._name}: koneksi SSH putus saat kirim perintah") from exc
         raw = self._read(chan, idle, deadline=wait)
