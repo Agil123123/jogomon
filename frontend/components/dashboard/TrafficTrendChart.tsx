@@ -12,6 +12,10 @@ export function TrafficTrendChart({ data }: { data: TrafficHistoryPoint[] }) {
   // fix1: kontras garis dinaikkan + domain dipangkas — garis lama (stroke 1.5-2,
   // grid 0.08, tick #8b949e) hampir tidak terbaca di hitam pekat.
   const maxVal = data.length ? Math.max(...data.map((d) => d.total_gbps)) : 0;
+  // fix: margin kiri -8 menggeser chart 8px melewati tepi kiri container
+  // (card overflow:hidden) + YAxis 44px terlalu sempit untuk "4.2 G"
+  // -> digit depan tick atas terpotong. Lebar axis 60px (muat "12.5 G")
+  // + margin kiri 0 memberi headroom nyata, bukan nudge 1px.
   // fix: sumbu-Y tanpa tickFormatter me-render float mentah
   // ("4.175649999999999 G") yang meluber dari lebar axis dan tampil
   // acak. Bulatkan plafon domain ke 0,1 dan format tick ke 1 desimal.
@@ -31,10 +35,10 @@ export function TrafficTrendChart({ data }: { data: TrafficHistoryPoint[] }) {
       <div className="chart-plot mt-3 h-60">
         <div className="relative z-10 h-full">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={data} margin={{ top: 8, right: 8, bottom: 20, left: -8 }}>
+            <LineChart data={data} margin={{ top: 8, right: 8, bottom: 20, left: 0 }}>
               <CartesianGrid strokeDasharray="2 6" stroke="rgba(148,163,184,0.16)" vertical={false} />
               <XAxis dataKey="time" tick={{ fill: '#a3aab3', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={{ stroke: 'rgba(87,172,191,0.35)' }} tickLine={false} interval={11} tickMargin={8} height={32} />
-              <YAxis tick={{ fill: '#a3aab3', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" domain={[0, domainMax]} tickFormatter={formatGbpsTick} width={44} />
+              <YAxis tick={{ fill: '#a3aab3', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" domain={[0, domainMax]} tickFormatter={formatGbpsTick} width={60} />
               <Tooltip
                 contentStyle={{ background: 'rgba(2,2,2,0.94)', border: '1px solid rgba(87,172,191,0.35)', borderRadius: '0.5rem', backdropFilter: 'blur(10px)' }}
                 labelStyle={{ color: '#57ACBF', fontFamily: 'var(--font-jetbrains)', fontSize: '0.6875rem' }}
