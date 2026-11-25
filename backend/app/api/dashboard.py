@@ -10,7 +10,9 @@ tetap enteng saat armada membesar.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import Select, and_, case, func, select
@@ -45,6 +47,9 @@ from app.services.optical import (
 )
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
+
+# Label jam grafik dalam WIB (DB menyimpan timestamptz UTC).
+WIB = ZoneInfo("Asia/Jakarta")
 
 DB = Annotated[AsyncSession, Depends(get_db)]
 GroupScope = Annotated[str | None, Query(description="Filter site cluster; kosong = seluruh armada")]
@@ -293,8 +298,7 @@ async def worst_onu(
             olt_name=olt_name,
             pon_label=f"{slot}/{port}",
             status=onu.status.value,
-            traffic_in_mbps=onu.traffic_in_mbps or 0.0,
-            traffic_out_mbps=onu.traffic_out_mbps or 0.0,
+            tx_power=onu.tx_power,
         )
         for onu, olt_name, slot, port in rows
     ]
@@ -307,28 +311,63 @@ async def olt_list(db: DB, _: CurrentUser, group: GroupScope = None) -> list[OLT
 
 @router.get("/traffic-history", response_model=list[TrafficHistoryPointOut])
 async def traffic_history(db: DB, _: CurrentUser, group: GroupScope = None) -> list[TrafficHistoryPointOut]:
-    # Satukan snapshot antar-OLT ke bucket per menit lalu jumlahkan (fleet/grup total).
+    # Bucket per menit (fleet/grup total) untuk 24 jam terakhir, lalu
+    # rata-ratakan ke bucket per jam. Dulu: .limit(60) tanpa filter waktu —
+    # grafik "24 jam terakhir" hanya menampilkan ~60 menit terakhir, dan
+    # label jamnya UTC (timestamptz diformat apa adanya, 7 jam di belakang
+    # WIB). Sekarang: jendela 24 jam penuh, label WIB.
+    # Rata-rata (bukan SUM) karena tiap baris adalah snapshot laju sesaat,
+    # bukan counter kumulatif — SUM per jam akan mengali ~60x.
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
     bucket = func.date_trunc("minute", TrafficHistory.timestamp)
+    # Glitch guard: 5 baris dalam 24 jam terakhir mencatat SATU arah
+    # bernilai triliunan Mbps (Pemuda 02:35, Sraten 19:37/19:40/09:21,
+    # Pemuda 17:06 — arah lainnya normal), gejala klasik glitch delta
+    # counter SNMP (wrap/reset) di kolektor. Tanpa guard ini, rata-rata
+    # jam 02:00/19:00 ikut meledak dan grafik 24 jam jadi datar.
+    # Batas 10 Gbps per arah per OLT jauh di atas laju nyata tertinggi
+    # (~0,5 Gbps) tapi membunuh nilai mustahil; arah yang di-glitch
+    # diabaikan (NULL, tidak ikut SUM) sementara arah normalnya tetap
+    # terhitung. Akar masalah di kolektor (delta counter) dicatat
+    # sebagai follow-up terpisah — baris historis yang sudah buruk
+    # tetap butuh guard ini.
+    sane_in = case(
+        (and_(TrafficHistory.traffic_in_mbps >= 0, TrafficHistory.traffic_in_mbps < 10000),
+         TrafficHistory.traffic_in_mbps),
+        else_=None,
+    )
+    sane_out = case(
+        (and_(TrafficHistory.traffic_out_mbps >= 0, TrafficHistory.traffic_out_mbps < 10000),
+         TrafficHistory.traffic_out_mbps),
+        else_=None,
+    )
     stmt = (
         select(
             bucket.label("t"),
-            func.coalesce(func.sum(TrafficHistory.traffic_in_mbps), 0.0),
-            func.coalesce(func.sum(TrafficHistory.traffic_out_mbps), 0.0),
+            func.coalesce(func.sum(sane_in), 0.0),
+            func.coalesce(func.sum(sane_out), 0.0),
         )
         .select_from(TrafficHistory)
         .join(OLT, TrafficHistory.olt_id == OLT.id)
+        .where(TrafficHistory.timestamp >= since)
         .group_by(bucket)
-        .order_by(bucket.desc())
-        .limit(60)
+        .order_by(bucket.asc())
     )
     rows = (await db.execute(_scope(stmt, group))).all()
+    hours: dict[datetime, list[tuple[float, float]]] = {}
+    for ts, tin, tout in rows:
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        hour = ts.astimezone(WIB).replace(minute=0, second=0, microsecond=0)
+        hours.setdefault(hour, []).append((float(tin), float(tout)))
     points: list[TrafficHistoryPointOut] = []
-    for ts, tin, tout in reversed(rows):  # kembalikan urut waktu naik
-        gin = round(float(tin) / 1000, 3)
-        gout = round(float(tout) / 1000, 3)
+    for hour in sorted(hours):
+        samples = hours[hour]
+        gin = round(sum(s[0] for s in samples) / len(samples) / 1000, 3)
+        gout = round(sum(s[1] for s in samples) / len(samples) / 1000, 3)
         points.append(
             TrafficHistoryPointOut(
-                time=ts.strftime("%H:%M"),
+                time=hour.strftime("%H:%M"),
                 traffic_in_gbps=gin,
                 traffic_out_gbps=gout,
                 total_gbps=round(gin + gout, 3),

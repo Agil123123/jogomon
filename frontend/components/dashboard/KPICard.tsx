@@ -5,10 +5,18 @@ import { cn } from '@/lib/utils';
 
 type KPIStatus = 'online' | 'warning' | 'critical' | 'offline';
 
+export interface KPIDetail {
+  label: string;
+  value: string;
+  tone?: 'default' | 'critical' | 'warning' | 'online';
+}
+
 interface KPICardProps {
   title: string;
   value: string | number;
   subtitle?: string;
+  /** Compact real-data rows rendered above the spark slot (NOT a sparkline). */
+  details?: KPIDetail[];
   delta?: { value: string; positive: boolean } | null;
   status?: KPIStatus;
   icon?: React.ReactNode;
@@ -42,7 +50,7 @@ function Sparkline({ data, color }: { data: number[]; color: string }) {
   );
 }
 
-export function KPICard({ title, value, subtitle, delta, status, icon, spark, sparkColor }: KPICardProps) {
+export function KPICard({ title, value, subtitle, delta, status, icon, spark, sparkColor, details }: KPICardProps) {
   const accent = sparkColor || (status ? SPARK_COLOR[status] : '#57ACBF');
   return (
     <div className="metric-card flex flex-col p-4">
@@ -82,6 +90,24 @@ export function KPICard({ title, value, subtitle, delta, status, icon, spark, sp
             )}
             {subtitle && <span className="metric-sub min-h-8 min-w-0 flex-1 leading-snug line-clamp-2">{subtitle}</span>}
           </div>
+        )}
+
+        {details && details.length > 0 && (
+          <ul className="mt-1 flex flex-col gap-1 list-none">
+            {details.map((d) => (
+              <li key={d.label} className="flex items-center justify-between gap-2 font-mono text-[0.6875rem]">
+                <span className="text-text-muted">{d.label}</span>
+                <span
+                  className={cn(
+                    'font-medium tabular-nums',
+                    d.tone === 'critical' ? 'text-noc-rose' : d.tone === 'warning' ? 'text-noc-amber' : d.tone === 'online' ? 'text-noc-emerald' : 'text-text-primary',
+                  )}
+                >
+                  {d.value}
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
 
         {/* Fixed-height spark slot (28px = .kpi-spark): keeps all four KPI

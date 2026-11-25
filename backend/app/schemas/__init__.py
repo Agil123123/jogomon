@@ -99,8 +99,10 @@ class WorstONUOut(BaseModel):
     olt_name: str
     pon_label: str
     status: str
-    traffic_in_mbps: float
-    traffic_out_mbps: float
+    # Trafik per-ONU tidak pernah dikumpulkan kolektor (kolom ONU selalu
+    # NULL) — "0 Mbps" sebelumnya adalah angka palsu. Yang ditampilkan
+    # adalah Tx power ONU (terukur dari OLT).
+    tx_power: float | None = None
 
 
 class PollingLogOut(ORMModel):

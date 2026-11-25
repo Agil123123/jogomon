@@ -3,10 +3,13 @@
 import React from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { useTranslation } from '@/lib/i18n';
-import type { OpticalSummary } from '@/lib/mock-data';
+import type { OpticalSummary, RxDistribution } from '@/lib/mock-data';
 
 interface Props {
   data: OpticalSummary;
+  /** Bucket sebaran Rx (data sama dengan histogram) — ditampilkan ringkas
+      di bawah legenda supaya bagian bawah kartu tidak kosong. */
+  rxDistribution?: RxDistribution[];
 }
 
 /** Glass tooltip, matched to the Rx distribution panel beside it. */
@@ -19,7 +22,7 @@ const TOOLTIP_STYLE: React.CSSProperties = {
   padding: '0.5rem 0.625rem',
 };
 
-export function ONUStatusChart({ data }: Props) {
+export function ONUStatusChart({ data, rxDistribution }: Props) {
   const { t } = useTranslation();
 
   const statusData = [
@@ -177,6 +180,29 @@ export function ONUStatusChart({ data }: Props) {
             </li>
           ))}
         </ul>
+
+        {/* Sebaran Rx ringkas — angka per bucket, supaya bagian bawah kartu
+            (yang tadinya kosong ~40% karena kartu ketarik setinggi panel
+            ALARM PER OLT di sebelahnya) terisi data asli. */}
+        {rxDistribution && rxDistribution.length > 0 && (
+          <div className="w-full min-w-0 border-t border-white/[0.06] pt-3">
+            <p className="label-caps mb-2 text-text-muted">Sebaran Rx (dBm)</p>
+            <ul className="flex flex-col gap-1.5 list-none">
+              {rxDistribution.map((b) => {
+                const max = Math.max(1, ...rxDistribution.map((x) => x.count));
+                return (
+                  <li key={b.range} className="flex items-center gap-2">
+                    <span className="w-20 flex-shrink-0 font-mono text-[0.625rem] text-text-muted tabular-nums">{b.range}</span>
+                    <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
+                      <span className="block h-full rounded-full bg-noc-cyan/70" style={{ width: `${(b.count / max) * 100}%` }} />
+                    </span>
+                    <span className="w-10 flex-shrink-0 text-right font-mono text-[0.625rem] text-text-primary tabular-nums">{b.count}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
       </div>
     </div>
   );

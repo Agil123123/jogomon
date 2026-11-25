@@ -38,6 +38,26 @@ export function GroupBreakdown({ data, selected, onSelect }: Props) {
 
     if (!data.length) return null;
 
+    // Kartu "Semua Grup" (total gabungan — data asli) mengisi slot ketiga
+    // saat grup yang ada kurang dari 3. Grup Purworejo tidak diada-adakan;
+    // kartunya muncul sendiri begitu OLT Purworejo masuk.
+    const showTotal = data.length < 3;
+    const total: OLTGroupSummary = {
+        group: 'Semua Grup',
+        total_olt: data.reduce((a, g) => a + g.total_olt, 0),
+        online_olt: data.reduce((a, g) => a + g.online_olt, 0),
+        offline_olt: data.reduce((a, g) => a + g.offline_olt, 0),
+        total_onu: data.reduce((a, g) => a + g.total_onu, 0),
+        online_onu: data.reduce((a, g) => a + g.online_onu, 0),
+        offline_onu: data.reduce((a, g) => a + g.offline_onu, 0),
+        unknown_onu: data.reduce((a, g) => a + g.unknown_onu, 0),
+        low_rx_onu: data.reduce((a, g) => a + g.low_rx_onu, 0),
+        active_alarms: data.reduce((a, g) => a + g.active_alarms, 0),
+        traffic_in_mbps: data.reduce((a, g) => a + g.traffic_in_mbps, 0),
+        traffic_out_mbps: data.reduce((a, g) => a + g.traffic_out_mbps, 0),
+    };
+    const cards = showTotal ? [...data, total] : data;
+
     return (
         <section className="noc-card p-4 sm:p-5" aria-labelledby="group-breakdown-heading">
             <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
@@ -52,10 +72,11 @@ export function GroupBreakdown({ data, selected, onSelect }: Props) {
             <p className="mb-4 text-[0.6875rem] text-text-muted">{t.groupCountNote}</p>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {data.map((g) => {
+                {cards.map((g) => {
                     const severity = groupSeverity(g);
                     const style = SEVERITY_STYLE[severity];
-                    const isSelected = selected === g.group;
+                    const isTotal = g.group === 'Semua Grup';
+                    const isSelected = isTotal ? selected === OLT_GROUP_ALL : selected === g.group;
 
                     return (
                         <button
@@ -63,7 +84,7 @@ export function GroupBreakdown({ data, selected, onSelect }: Props) {
                             type="button"
                             // Klik kedua pada grup aktif melepas filter — toggle, bukan
                             // jalan satu arah, supaya operator tidak perlu cari tombol reset.
-                            onClick={() => onSelect(isSelected ? OLT_GROUP_ALL : g.group)}
+                            onClick={() => onSelect(isTotal || isSelected ? OLT_GROUP_ALL : g.group)}
                             aria-pressed={isSelected}
                             className={`group rounded-lg border p-3.5 text-left transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-noc-cyan ${isSelected
                                 ? 'border-noc-cyan/40 bg-noc-cyan/[0.07]'

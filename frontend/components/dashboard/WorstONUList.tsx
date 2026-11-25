@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { formatDbm, classifyRxPower, getRxColor, formatTraffic, cn } from '@/lib/utils';
+import { formatDbm, classifyRxPower, getRxColor, cn } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
 import type { WorstONU } from '@/lib/mock-data';
 
@@ -16,11 +16,11 @@ export function WorstONUList({ data }: Props) {
     <div className="noc-card overflow-hidden">
       {/* Card Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col items-start gap-1">
           <div className="w-2 h-2 rounded-full bg-noc-rose animate-pulse" />
           <h3 className="section-title">{t.worstOnuTitle}</h3>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col items-start gap-1">
           <span className="hidden sm:inline font-mono text-[0.65rem] px-2 py-0.5 rounded bg-noc-rose/10 text-noc-rose border border-noc-rose/20">
             {t.worstOnuBadge}
           </span>
@@ -54,10 +54,11 @@ export function WorstONUList({ data }: Props) {
 
               {/* Info */}
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="font-mono text-xs text-text-primary font-medium truncate">
-                    {onu.serial_number}
+                <div className="flex flex-col items-start gap-1">
+                  <span title={onu.name || onu.serial_number} className="break-words whitespace-normal font-mono text-xs text-text-primary font-medium">
+                    {onu.name || onu.serial_number}
                   </span>
+                  {onu.name && <span className="break-all font-mono text-[0.58rem] text-text-muted">{onu.serial_number}</span>}
                   <span className={cn(
                     'px-1.5 py-0.5 rounded text-[0.6rem] font-semibold uppercase font-mono',
                     onu.status === 'online' ? 'bg-noc-emerald/10 text-noc-emerald' : 'bg-noc-rose/10 text-noc-rose'
@@ -68,10 +69,14 @@ export function WorstONUList({ data }: Props) {
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
                   <span className="font-mono text-[0.65rem] text-noc-cyan">{onu.olt_name}</span>
                   <span className="font-mono text-[0.65rem] text-text-muted">PON {onu.pon_label}</span>
-                  {/* Traffic indicator per ONU */}
-                  <span className="font-mono text-[0.65rem] text-text-secondary bg-white/[0.03] px-1.5 py-0.2 rounded">
-                    ↓ {formatTraffic(onu.traffic_in_mbps)} &nbsp;↑ {formatTraffic(onu.traffic_out_mbps)}
-                  </span>
+                  {/* Tx power ONU (terukur dari OLT). Trafik per-ONU tidak
+                      pernah dikumpulkan kolektor — "0 Mbps" sebelumnya
+                      adalah angka palsu, jadi tidak ditampilkan. */}
+                  {onu.tx_power != null && (
+                    <span className="font-mono text-[0.65rem] text-text-secondary bg-white/[0.03] px-1.5 py-0.2 rounded">
+                      Tx {formatDbm(onu.tx_power)}
+                    </span>
+                  )}
                 </div>
               </div>
 

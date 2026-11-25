@@ -140,8 +140,7 @@ export interface WorstONU {
   olt_name: string;
   pon_label: string;
   status: string;
-  traffic_in_mbps: number;
-  traffic_out_mbps: number;
+  tx_power?: number | null;
 }
 
 export interface ONUHistory {
@@ -238,16 +237,16 @@ export const mockOLTs: OLTSummary[] = [
 
 // --- Worst ONU ---
 export const mockWorstONUs: WorstONU[] = [
-  { id: uuid(101), serial_number: 'HSGQ-A1B2C3D4', rx_power: -33.2, olt_name: 'OLT-Kalikotes', pon_label: '0/1', status: 'online', traffic_in_mbps: 3.4, traffic_out_mbps: 0.8 },
-  { id: uuid(102), serial_number: 'HSGQ-E5F6G7H8', rx_power: -32.8, olt_name: 'OLT-Bulus', pon_label: '0/3', status: 'online', traffic_in_mbps: 8.2, traffic_out_mbps: 1.5 },
-  { id: uuid(103), serial_number: 'HSGQ-I9J0K1L2', rx_power: -31.5, olt_name: 'OLT-Mirit', pon_label: '0/2', status: 'online', traffic_in_mbps: 12.6, traffic_out_mbps: 2.1 },
-  { id: uuid(104), serial_number: 'HSGQ-M3N4O5P6', rx_power: -31.1, olt_name: 'OLT-Kalikotes', pon_label: '0/3', status: 'online', traffic_in_mbps: 5.1, traffic_out_mbps: 0.9 },
-  { id: uuid(105), serial_number: 'HSGQ-Q7R8S9T0', rx_power: -30.7, olt_name: 'OLT-Purworejo', pon_label: '0/1', status: 'offline', traffic_in_mbps: 0.0, traffic_out_mbps: 0.0 },
-  { id: uuid(106), serial_number: 'HSGQ-U1V2W3X4', rx_power: -30.2, olt_name: 'OLT-Bulus', pon_label: '0/1', status: 'online', traffic_in_mbps: 18.4, traffic_out_mbps: 3.8 },
-  { id: uuid(107), serial_number: 'HSGQ-Y5Z6A7B8', rx_power: -29.8, olt_name: 'OLT-Kalikotes', pon_label: '0/2', status: 'online', traffic_in_mbps: 14.2, traffic_out_mbps: 2.7 },
-  { id: uuid(108), serial_number: 'HSGQ-C9D0E1F2', rx_power: -29.4, olt_name: 'OLT-Mirit', pon_label: '0/3', status: 'online', traffic_in_mbps: 22.8, traffic_out_mbps: 4.5 },
-  { id: uuid(109), serial_number: 'HSGQ-G3H4I5J6', rx_power: -28.9, olt_name: 'OLT-Purworejo', pon_label: '0/2', status: 'online', traffic_in_mbps: 27.5, traffic_out_mbps: 5.2 },
-  { id: uuid(110), serial_number: 'HSGQ-K7L8M9N0', rx_power: -28.5, olt_name: 'OLT-Bulus', pon_label: '0/2', status: 'online', traffic_in_mbps: 31.0, traffic_out_mbps: 6.4 },
+  { id: uuid(101), serial_number: 'HSGQ-A1B2C3D4', rx_power: -33.2, olt_name: 'OLT-Kalikotes', pon_label: '0/1', status: 'online', tx_power: 2.3 },
+  { id: uuid(102), serial_number: 'HSGQ-E5F6G7H8', rx_power: -32.8, olt_name: 'OLT-Bulus', pon_label: '0/3', status: 'online', tx_power: 2.4 },
+  { id: uuid(103), serial_number: 'HSGQ-I9J0K1L2', rx_power: -31.5, olt_name: 'OLT-Mirit', pon_label: '0/2', status: 'online', tx_power: 2.2 },
+  { id: uuid(104), serial_number: 'HSGQ-M3N4O5P6', rx_power: -31.1, olt_name: 'OLT-Kalikotes', pon_label: '0/3', status: 'online', tx_power: 2.5 },
+  { id: uuid(105), serial_number: 'HSGQ-Q7R8S9T0', rx_power: -30.7, olt_name: 'OLT-Purworejo', pon_label: '0/1', status: 'offline', tx_power: 2.1 },
+  { id: uuid(106), serial_number: 'HSGQ-U1V2W3X4', rx_power: -30.2, olt_name: 'OLT-Bulus', pon_label: '0/1', status: 'online', tx_power: 2.6 },
+  { id: uuid(107), serial_number: 'HSGQ-Y5Z6A7B8', rx_power: -29.8, olt_name: 'OLT-Kalikotes', pon_label: '0/2', status: 'online', tx_power: 2.4 },
+  { id: uuid(108), serial_number: 'HSGQ-C9D0E1F2', rx_power: -29.4, olt_name: 'OLT-Mirit', pon_label: '0/3', status: 'online', tx_power: 2.3 },
+  { id: uuid(109), serial_number: 'HSGQ-G3H4I5J6', rx_power: -28.9, olt_name: 'OLT-Purworejo', pon_label: '0/2', status: 'online', tx_power: 2.5 },
+  { id: uuid(110), serial_number: 'HSGQ-K7L8M9N0', rx_power: -28.5, olt_name: 'OLT-Bulus', pon_label: '0/2', status: 'online', tx_power: 2.2 },
 ];
 
 // --- Alarms ---

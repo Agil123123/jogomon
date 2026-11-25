@@ -144,7 +144,11 @@ export default function DashboardPage() {
   const measuredOnu = opticalSummary
     ? opticalSummary.normal + opticalSummary.warning + opticalSummary.critical + opticalSummary.very_critical
     : 0;
-  const worstOnu = worstONUs[0];
+  const alarmWarningCount = kpi ? kpi.active_alarms - kpi.critical_alarms : 0;
+  // Baris mini-stat per grup untuk kartu KPI (data sudah ada di halaman).
+  const groupOltDetails = groupSummaries.map((g) => ({ label: g.group, value: `${g.online_olt}/${g.total_olt} OLT` }));
+  const groupOnuDetails = groupSummaries.map((g) => ({ label: g.group, value: `${g.online_onu}/${g.total_onu} ONU` }));
+  const groupTrafficDetails = groupSummaries.map((g) => ({ label: g.group, value: formatTraffic(g.traffic_in_mbps + g.traffic_out_mbps) }));
 
   return (
     <MainLayout>
@@ -188,6 +192,7 @@ export default function DashboardPage() {
               value={`${kpi.online_olt}/${kpi.total_olt}`}
               subtitle={`${kpi.offline_olt} ${t.offline}`}
               status={kpi.offline_olt > 0 ? 'warning' : 'online'}
+              details={groupOltDetails}
               icon={
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="2" width="20" height="8" rx="2" /><rect x="2" y="14" width="20" height="8" rx="2" /><circle cx="6" cy="6" r="1" /><circle cx="6" cy="18" r="1" /></svg>
               }
@@ -197,6 +202,7 @@ export default function DashboardPage() {
               value={kpi.online_onu}
               subtitle={`${kpi.offline_onu} ${t.offline} · ${kpi.unknown_onu ?? 0} ${t.unknown} · ${kpi.total_onu} total · ${kpi.optical_health_percent}% ${t.kpiOpticalSubtitle}`}
               status={kpi.offline_onu > 10 ? 'critical' : kpi.offline_onu > 0 ? 'warning' : 'online'}
+              details={groupOnuDetails}
               icon={
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12.55a11 11 0 0114.08 0" /><path d="M1.42 9a16 16 0 0121.16 0" /><path d="M8.53 16.11a6 6 0 016.95 0" /><circle cx="12" cy="20" r="1" /></svg>
               }
@@ -206,6 +212,7 @@ export default function DashboardPage() {
               value={formatTraffic(kpi.total_traffic_mbps)}
               subtitle={`↓ ${formatTraffic(kpi.total_traffic_in_mbps)} | ↑ ${formatTraffic(kpi.total_traffic_out_mbps)}`}
               status="online"
+              details={groupTrafficDetails}
               spark={spark}
               sparkColor="#57ACBF"
               icon={
@@ -220,6 +227,11 @@ export default function DashboardPage() {
               value={kpi.active_alarms}
               subtitle={`${kpi.critical_alarms} ${t.critical}`}
               status={kpi.critical_alarms > 0 ? 'critical' : kpi.active_alarms > 0 ? 'warning' : 'online'}
+              details={[
+                { label: 'Kritis', value: String(kpi.critical_alarms), tone: 'critical' },
+                { label: 'Peringatan', value: String(alarmWarningCount), tone: 'warning' },
+                { label: 'Belum di-ACK', value: String(unackedCount) },
+              ]}
               icon={
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
               }
@@ -259,6 +271,7 @@ export default function DashboardPage() {
             <ThroughputStemChart data={trafficHistory} />
             <TrafficPerOLTChart data={olts} />
             <TrafficTrendChart data={trafficHistory} />
+            <RxDistributionChart data={rxDistribution} />
           </div>
           <div className="space-y-4 xl:col-span-5">
             <POPMap olts={olts} groups={groupSummaries} selectedGroup={group} onSelectGroup={setGroup} />
@@ -274,22 +287,27 @@ export default function DashboardPage() {
             )}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <AlarmsPerOLTChart data={olts} />
-              {opticalSummary && <ONUStatusChart data={opticalSummary} />}
+              {opticalSummary && <ONUStatusChart data={opticalSummary} rxDistribution={rxDistribution} />}
             </div>
-            {worstOnu && (
-              <div className="chart-card flex items-center justify-between gap-3 p-4">
-                <div>
-                  <h3 className="section-title">ONU Sinyal Terlemah</h3>
-                  <p className="section-subtitle mt-1 truncate font-mono">{worstOnu.name || worstOnu.serial_number} · {worstOnu.olt_name} PON {worstOnu.pon_label}</p>
-                </div>
-                <span className="font-mono text-2xl font-bold text-noc-rose tabular-nums">{formatDbm(worstOnu.rx_power)}</span>
+            {worstONUs.length > 0 && (
+              <div className="chart-card p-4">
+                <h3 className="section-title">ONU Sinyal Terlemah</h3>
+                <ul className="mt-2 flex flex-col gap-2 list-none">
+                  {worstONUs.slice(0, 3).map((onu) => (
+                    <li key={onu.id} className="flex items-center justify-between gap-3">
+                      <p className="section-subtitle truncate font-mono">
+                        {onu.name || onu.serial_number} · {onu.olt_name} PON {onu.pon_label}
+                      </p>
+                      <span className="flex-shrink-0 font-mono text-lg font-bold text-noc-rose tabular-nums">
+                        {formatDbm(onu.rx_power)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
           </div>
         </div>
-
-        {/* Sebaran daya optik Rx */}
-        <RxDistributionChart data={rxDistribution} />
 
         {/* Status Armada OLT Table */}
         <OLTFleetTable data={olts} />
