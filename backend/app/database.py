@@ -23,8 +23,21 @@ engine = create_async_engine(
     echo=settings.db_echo,
     pool_size=settings.db_pool_size,
     max_overflow=settings.db_max_overflow,
-    pool_pre_ping=True,
-    connect_args={"ssl": False} if "@localhost:" in settings.database_url or "@127.0.0.1:" in settings.database_url else {},
+    # Avoid asyncpg ping from the synchronous pool checkout path.
+    pool_pre_ping=False,
+    pool_recycle=1800,
+    # Batas keras per-statement di semua sesi (kolektor + API): 60 dtk.
+    # Statement normal dalam satu siklus (upsert per ONU/PON, commit)
+    # selesai dalam milidetik-detik; satu-satunya statement yang pernah
+    # berjalan lama adalah DELETE cascade prune missing-PON (29+ menit,
+    # 26 Nov 2026) yang membekukan loop polling. 60 dtk memberi headroom
+    # ~60x dari normal tapi membatasi statement nyangkut apa pun di masa
+    # depan jadi maksimal 1 menit — statement yang melampaui batas
+    # dibatalkan Postgres dan error-nya ditangkap per-OLT oleh worker.
+    connect_args={
+        "server_settings": {"statement_timeout": "60s"},
+        **({"ssl": False} if "@localhost:" in settings.database_url or "@127.0.0.1:" in settings.database_url else {}),
+    },
 )
 
 async_session = async_sessionmaker(

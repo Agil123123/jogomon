@@ -14,7 +14,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,6 +50,21 @@ logger = logging.getLogger(__name__)
 
 # Jeda antar siklus saat tabel polling interval belum punya nilai.
 _DEFAULT_CYCLE_SECONDS = 60
+
+# Timeout per-worker poll satu OLT. Batas keras kolektor: SSH 60 dtk
+# (ssh.py _TOTAL_BUDGET), SNMP 45 dtk (snmp.py _TOTAL_BUDGET); persist +
+# evaluasi alarm + notifikasi Telegram (10 dtk/panggilan) wajarnya < 90 dtk.
+# 240 dtk memberi headroom ~2x dari kasus terburuk yang sah; worker yang
+# melewatinya sudah pasti nyangkut (contoh: DELETE cascade 29+ menit,
+# 26 Nov 2026) dan dibatalkan supaya siklus tetap jalan — OLT itu dicoba
+# lagi siklus berikut. Alarm yang sudah ter-commit di DB tidak hilang
+# kalau worker dibatalkan saat notifikasi.
+_WORKER_TIMEOUT_SECONDS = 240.0
+
+# Backstop absolut satu siklus penuh. Siklus normal ~60-90 dtk (18 OLT /
+# concurrency 4); 900 dtk = 2x lipat dari siklus buruk sekalipun. Kalau
+# tercapai, gather dibatalkan dan loop lanjut ke siklus berikut.
+_CYCLE_TIMEOUT_SECONDS = 900.0
 
 _stop = asyncio.Event()
 
@@ -98,11 +113,31 @@ async def _run_cycle() -> None:
     async def worker(olt_id: uuid.UUID) -> None:
         async with semaphore:
             try:
-                await poll_olt(olt_id)
+                await asyncio.wait_for(poll_olt(olt_id), timeout=_WORKER_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                # Worker nyangkut — batalkan OLT ini saja, siklus tetap
+                # jalan; OLT dicoba lagi siklus berikut. Sesi DB worker
+                # di-rollback oleh context manager async_session.
+                logger.error(
+                    "Poll OLT %s timeout setelah %ds — dilewati siklus ini",
+                    olt_id, _WORKER_TIMEOUT_SECONDS,
+                )
             except Exception:  # noqa: BLE001 — isolasi error per OLT
                 logger.exception("Poll OLT %s gagal tak terduga", olt_id)
 
-    await asyncio.gather(*(worker(i) for i in olt_ids))
+    # Backstop: gather tanpa timeout pernah membuat 1 worker nyangkut
+    # membekukan seluruh loop selamanya (26 Nov 2026). Timeout di sini
+    # membatalkan worker yang tersisa; run_polling_loop mencatat dan lanjut.
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(*(worker(i) for i in olt_ids)),
+            timeout=_CYCLE_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        logger.error(
+            "Siklus polling timeout setelah %ds — worker tersisa dibatalkan",
+            _CYCLE_TIMEOUT_SECONDS,
+        )
 
 
 def _now() -> datetime:
@@ -212,6 +247,26 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
         await _evaluate_and_notify(db, olt, snapshot)
 
 
+def _is_degenerate_snapshot(
+    snap_pon_count: int,
+    snap_onu_count: int,
+    known_pon_count: int,
+    db_onu_total: int,
+) -> bool:
+    """True kalau snapshot jauh lebih kecil dari yang dikenal di DB.
+
+    Snapshot degenerat (mis. output SSH terpotong sesaat) membuat PON/ONU
+    hidup tampak hilang. Ambang 50%: di bawah itu snapshot dianggap rusak
+    dan penanganan missing-PON dilewati. OLT baru (DB masih 0) tidak pernah
+    dianggap degenerat.
+    """
+    if known_pon_count and snap_pon_count < 0.5 * known_pon_count:
+        return True
+    if db_onu_total and snap_onu_count < 0.5 * db_onu_total:
+        return True
+    return False
+
+
 async def _persist_snapshot(db: AsyncSession, olt: OLT, snap: OLTSnapshot) -> None:
     """Upsert idempotent snapshot → OLT/PON/ONU + uplink + history trafik."""
     now = _now()
@@ -260,11 +315,17 @@ async def _persist_snapshot(db: AsyncSession, olt: OLT, snap: OLTSnapshot) -> No
         # background job, jangan pernah di dalam siklus polling.
 
     # PON yang tidak muncul lagi di hasil poll = port mati/hilang.
-    # Hapus juga baris ONU-nya: kalau tidak, tabel ONU menumpuk baris basi
-    # dan hitungan dari tabel ONU tidak pernah cocok dengan counter PON.
-    # Hanya di jalur ini — snapshot punya PON tapi PON ini absen. Snapshot
-    # chassis-only (snap.pons kosong) return lebih awal di atas, jadi gap
-    # polling sesaat tidak menghapus data hidup.
+    # Dulu baris ONU-nya ikut dihapus — DICABUT 26 Nov 2026. Penghapusan
+    # itu men-cascade ke onu_optical_history (~47 jt baris) dan alarms:
+    # snapshot degenerat sesaat (Gumulan 10:53 26 Nov 2026: 1 ONU dari
+    # normal 145) memicu DELETE 29+ menit yang membekukan seluruh loop
+    # polling, dan snapshot degenerat Ngawen pasca-restart menghapus 34 ONU
+    # PON3 + history + alarm mereka secara permanen. Siklus polling TIDAK
+    # BOLEH menghapus data lagi — baris basi jadi residu yang tidak
+    # berbahaya (tidak ada hitungan yang baca tabel ONU), pruning-nya
+    # pindah ke background job. Yang tersisa di jalur ini hanya penolaan
+    # counter PON, yang pulih sendiri lewat upsert di siklus berikut.
+    # Snapshot chassis-only (snap.pons kosong) return lebih awal di atas.
     missing_pon_ids = (
         await db.execute(
             select(PON.id).where(
@@ -273,26 +334,44 @@ async def _persist_snapshot(db: AsyncSession, olt: OLT, snap: OLTSnapshot) -> No
         )
     ).scalars().all()
     if missing_pon_ids:
-        await db.execute(
-            update(PON)
-            .where(PON.id.in_(missing_pon_ids))
-            .values(
-                status=PortStatus.OFFLINE.value,
-                total_onu=0,
-                online_onu=0,
-                offline_onu=0,
-                low_rx_onu=0,
-            )
-        )
-        removed = (
+        snap_onu_count = sum(len(p.onus) for p in snap.pons)
+        known_pon_count = (
             await db.execute(
-                delete(ONU).where(ONU.pon_id.in_(missing_pon_ids))
+                select(func.count()).select_from(PON).where(PON.olt_id == olt.id)
             )
-        ).rowcount
-        if removed:
-            logger.info(
-                "OLT %s: %d baris ONU basi dihapus dari %d PON yang hilang dari snapshot",
-                olt.name, removed, len(missing_pon_ids),
+        ).scalar_one()
+        db_onu_total = (
+            await db.execute(
+                select(func.count())
+                .select_from(ONU)
+                .join(PON, ONU.pon_id == PON.id)
+                .where(PON.olt_id == olt.id)
+            )
+        ).scalar_one()
+        if _is_degenerate_snapshot(
+            len(snap.pons), snap_onu_count, known_pon_count, db_onu_total
+        ):
+            # Snapshot jauh lebih kecil dari DB = data poll sesaat yang
+            # rusak, bukan PON yang benar-benar hilang. Lewati seluruh blok
+            # (counter pun dibiarkan) supaya snapshot sehat berikutnya yang
+            # menentukan.
+            logger.warning(
+                "OLT %s: snapshot degenerat (PON %d/%d, ONU %d/%d) — "
+                "lewati prune missing-PON",
+                olt.name, len(snap.pons), known_pon_count,
+                snap_onu_count, db_onu_total,
+            )
+        else:
+            await db.execute(
+                update(PON)
+                .where(PON.id.in_(missing_pon_ids))
+                .values(
+                    status=PortStatus.OFFLINE.value,
+                    total_onu=0,
+                    online_onu=0,
+                    offline_onu=0,
+                    low_rx_onu=0,
+                )
             )
 
 
