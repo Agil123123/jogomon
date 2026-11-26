@@ -49,7 +49,7 @@ export function RxDistributionChart({ data }: Props) {
     .join(', ')}`;
 
   return (
-    <div className="chart-card flex flex-col p-4">
+    <div className="chart-card flex flex-col px-4 pt-4 pb-3">
       <div className="flex items-start justify-between gap-3 mb-4">
         <div>
           <h3 className="section-title">{t.rxDistributionTitle}</h3>
@@ -92,7 +92,7 @@ export function RxDistributionChart({ data }: Props) {
                 tickLine={false}
                 angle={-20}
                 textAnchor="end"
-                height={42}
+                height={38}
               />
               <YAxis
                 tick={{ fill: '#7D8FA9', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }}
