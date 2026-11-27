@@ -61,7 +61,7 @@ _MORE_LINE_RE = re.compile(
     r"[ \t]*-{2,}\s*more\s*-{2,}[ \t]*|<\s*more\s*>|press any key[^\n]*", re.IGNORECASE
 )
 # Baris prompt: satu token diakhiri #, > atau $ (mis. "OLT#", "OLT(config)#").
-_PROMPT_LINE_RE = re.compile(r"^\S+[#>$]$")
+_PROMPT_LINE_RE = re.compile(r"^[\w\s\-\.]+(?:\([^)]*\))?[#>$]$")
 
 
 class HSGQSshCollector:
