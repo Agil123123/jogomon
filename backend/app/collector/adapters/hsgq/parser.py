@@ -608,6 +608,51 @@ def parse_jl04l3_firmware(text: str) -> str | None:
     return version or model
 
 
+# Kolom Description pada `show onu auth-info all` lebarnya tetap; nama yang
+# panjang (mendekati/melebihi lebar kolom) menempel ke kolom Type berikutnya
+# tanpa spasi ("CAHYANINGTIYAS_WIJAYANTI1GE+4WiFi") atau 1 spasi
+# ("PEGGI_OKTAFIANA 1GE+3FE+1POTS+WiFi"). Type selalu diawali digit+GE/FE
+# lalu "+", jadi potong di pola itu. "N/A" = belum dinamai -> None.
+# Batasan: nama yang BERAKHIR digit lalu model "1GE" (mis. nama "AGUS2" +
+# "1GE+4WiFi" = "AGUS21GE+4WiFi") kehilangan digit akhirnya. Tidak ada nama
+# seperti itu di data kami; diterima.
+_JL04L3_AUTH_TYPE_RE = re.compile(r"\d+(?:GE|FE)\+")
+
+
+def _jl04l3_clean_description(raw: str) -> str | None:
+    desc = (raw or "").strip()
+    if not desc or desc.upper() == "N/A":
+        return None
+    m = _JL04L3_AUTH_TYPE_RE.search(desc)
+    if m:
+        desc = desc[: m.start()].strip()
+    return desc or None
+
+
+def parse_jl04l3_onu_auth_info(text: str) -> dict[int, dict[int, str]]:
+    """Peta port -> {onu_id -> nama pelanggan} dari `show onu auth-info all`.
+
+    Kolom: ONU-ID (EPON0/<port>:<onu_id>)  LLID  Status  MAC  RTT(TQ)
+           Description  Type  Authflag  Exchange  Auth Mode  Loid/Pwd.
+    Description = nama yang di-set lewat `onu <id> description <nama>`
+    (cap 32, underscore). Hanya ONU online yang muncul di tabel ini.
+    """
+    result: dict[int, dict[int, str]] = {}
+    for line in _clean_lines(text):
+        m = _JL04L3_ONU_KEY_RE.search(line)
+        if not m:
+            continue
+        port = int(m.group(1))
+        onu_id = int(m.group(2))
+        parts = re.split(r"\s{2,}", line.strip())
+        if len(parts) < 6:
+            continue
+        name = _jl04l3_clean_description(parts[5])
+        if name:
+            result.setdefault(port, {})[onu_id] = name
+    return result
+
+
 def _mac_address(line: str) -> str | None:
     m = re.search(r"\b([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\b", line)
     return m.group(1).lower() if m else None

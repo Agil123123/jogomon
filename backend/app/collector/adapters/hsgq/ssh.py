@@ -306,6 +306,15 @@ class HSGQSshCollector:
         onu_map = parser.parse_jl04l3_onu_status(status_raw)
         opm_raw = self._run(chan, k.CMD_JL04L3_ONU_OPM, idle=_EPON_CMD_IDLE)
         opm_map = parser.parse_jl04l3_opm_diag(opm_raw)
+        # Nama pelanggan hidup di `show onu auth-info all` (kolom Description,
+        # di-set lewat `onu <id> description <nama>`). Tanpa ini JOGO-MON
+        # menampilkan N/A untuk semua ONU JL04-L3 meski nama sudah di-set.
+        # Best-effort: kalau perintah ini gagal/kosong, nama tetap None.
+        try:
+            auth_raw = self._run(chan, k.CMD_JL04L3_ONU_AUTH_INFO, idle=_EPON_CMD_IDLE)
+            auth_map = parser.parse_jl04l3_onu_auth_info(auth_raw)
+        except Exception:
+            auth_map = {}
         for port, onus in onu_map.items():
             opm = opm_map.get(port, {})
             for onu_id, onu in onus.items():
@@ -315,6 +324,9 @@ class HSGQSshCollector:
                         onu.rx_power = reading.rx
                     if reading.tx is not None:
                         onu.tx_power = reading.tx
+                auth_name = auth_map.get(port, {}).get(onu_id)
+                if auth_name:
+                    onu.name = auth_name
             status = (
                 PortStatus.ONLINE
                 if any(o.status is DeviceStatus.ONLINE for o in onus.values())

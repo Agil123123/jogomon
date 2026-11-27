@@ -130,6 +130,7 @@ CMD_JL04L3_ENTER: tuple[str, ...] = ("enable", "configure terminal")
 CMD_JL04L3_ONU_STATUS = "show onu status all"
 CMD_JL04L3_ONU_OPM = "show onu opm-diag all"
 CMD_JL04L3_VERSION = "show version"
+CMD_JL04L3_ONU_AUTH_INFO = "show onu auth-info all"
 
 # --------------------------------------------------------------------------
 # OID SNMP
@@ -349,4 +350,5 @@ __all__ = [
     "CMD_JL04L3_ONU_STATUS",
     "CMD_JL04L3_ONU_OPM",
     "CMD_JL04L3_VERSION",
+    "CMD_JL04L3_ONU_AUTH_INFO",
 ]
