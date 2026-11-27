@@ -520,6 +520,93 @@ def parse_epon_optical(port: int, text: str) -> dict[int, OpticalReading]:
         result[onu_id] = OpticalReading(rx=rx, tx=tx)
     return result
 
+# --------------------------------------------------------------------------
+# Dialek JL04-L3
+# --------------------------------------------------------------------------
+
+_JL04L3_ONU_ROW_RE = re.compile(
+    r"EPON0/(\d+):(\d+)\s+(online|offline)\s+"
+    r"([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\s+(\d+)\s+(\d+)",
+    re.IGNORECASE,
+)
+_JL04L3_ONU_KEY_RE = re.compile(r"EPON0/(\d+):(\d+)\b")
+
+
+def parse_jl04l3_onu_status(text: str) -> dict[int, dict[int, ONUData]]:
+    """Peta port → {onu_id → ONUData} dari `show onu status all`.
+
+    Kolom: ONU-ID (EPON0/<port>:<onu_id>)  Status  MAC  Distance(m)  RTT(TQ)
+           LastRegTime  LastDeregTime  LastDeregReason  AliveTime  Upgrade.
+    Alasan "Power Off" = ONU kehilangan listrik → dying_gasp (taksonomi yang
+    sama dengan alasan disconnect EPON). "N/A" → alasan tidak diketahui (None).
+    deregister_reason hanya dipasang untuk ONU offline (online = episode lama).
+    """
+    result: dict[int, dict[int, ONUData]] = {}
+    for line in _clean_lines(text):
+        # search (bukan match): baris data bisa diawali sisa artefak pager
+        # ("--More--" + NUL + spasi) yang _clean_output tidak buang semua.
+        m = _JL04L3_ONU_ROW_RE.search(line)
+        if not m:
+            continue
+        port = int(m.group(1))
+        onu_id = int(m.group(2))
+        status = map_onu_status(m.group(3))
+        mac = m.group(4).lower()
+        distance = float(m.group(5))
+        reason = None
+        if status is not DeviceStatus.ONLINE and "power off" in line.lower():
+            reason = "dying_gasp"
+        result.setdefault(port, {})[onu_id] = ONUData(
+            onu_id=onu_id,
+            serial_number=mac,
+            status=status,
+            distance=distance,
+            deregister_reason=reason,
+        )
+    return result
+
+
+def parse_jl04l3_opm_diag(text: str) -> dict[int, dict[int, OpticalReading]]:
+    """Peta port → {onu_id → OpticalReading} dari `show onu opm-diag all`.
+
+    Kolom: ONU-ID  Temperature  Voltage  TX Bias  TX Power  RX Power.
+    Dua float terakhir pada baris adalah (tx, rx) — sama seperti parser
+    optik EPON. Hanya ONU online yang muncul di tabel ini.
+    """
+    result: dict[int, dict[int, OpticalReading]] = {}
+    for line in _clean_lines(text):
+        # search (bukan match): alasan sama seperti parse_jl04l3_onu_status.
+        m = _JL04L3_ONU_KEY_RE.search(line)
+        if not m:
+            continue
+        port = int(m.group(1))
+        onu_id = int(m.group(2))
+        floats = [
+            f
+            for f in map(float, _FLOAT_RE.findall(line))
+            if _OPTICAL_MIN <= f <= _OPTICAL_MAX
+        ]
+        tx = rx = None
+        if len(floats) >= 2:
+            tx, rx = floats[-2], floats[-1]
+        result.setdefault(port, {})[onu_id] = OpticalReading(rx=rx, tx=tx)
+    return result
+
+
+def parse_jl04l3_firmware(text: str) -> str | None:
+    """String firmware JL04-L3 dari `show version`: "JL04-L3 <Software Version>"."""
+    model = None
+    version = None
+    m = re.search(r"Olt Device Model:\s*(\S+)", text, re.IGNORECASE)
+    if m:
+        model = m.group(1).strip()
+    m = re.search(r"Software Version:\s*(\S+)", text, re.IGNORECASE)
+    if m:
+        version = m.group(1).strip()
+    if model and version:
+        return f"{model} {version}"[:80]
+    return version or model
+
 
 def _mac_address(line: str) -> str | None:
     m = re.search(r"\b([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\b", line)

@@ -110,6 +110,26 @@ def cmd_epon_optical(port: int) -> str:
     """Diagnosa optik (Tx/Rx dBm) untuk satu port EPON."""
     return f"show optical-diag {port}"
 
+# --------------------------------------------------------------------------
+# Dialek JL04-L3 (platform EPON lama, mis. firmware V2.03.76R)
+# --------------------------------------------------------------------------
+#
+# Beda total dari dialek GPON maupun EPON HSGQ-E04MID: perintah `show` global
+# GPON maupun `show pon-info` / `show onu-info <port> all` ditolak. Tabel ONU
+# ada di `show onu status all` (semua ONU + status + MAC + jarak + alasan
+# deregister terakhir) dan diagnosa optik di `show onu opm-diag all`.
+# Login CLI-nya memakai prompt "Login:" (bukan "username:") dan baris perintah
+# HANYA disubmit CR (\r) — LF (\n) jadi Enter kosong dan menggagalkan login.
+# Masuk mode config: "configure terminal" (bare "configure" → incomplete).
+# Kunci ONU-nya "EPON0/<port>:<onu_id>" (bukan "slot/port:onu" gaya GPON),
+# jadi slot dipatok 0 saat dipetakan ke model (slot, port) — sama seperti EPON.
+
+# Masuk privileged + config mode. Wajib di JL04-L3; "configure" saja incomplete.
+CMD_JL04L3_ENTER: tuple[str, ...] = ("enable", "configure terminal")
+
+CMD_JL04L3_ONU_STATUS = "show onu status all"
+CMD_JL04L3_ONU_OPM = "show onu opm-diag all"
+CMD_JL04L3_VERSION = "show version"
 
 # --------------------------------------------------------------------------
 # OID SNMP
@@ -325,4 +345,8 @@ __all__ = [
     "ONU_STATE_MAP",
     "map_pon_status",
     "map_onu_status",
+    "CMD_JL04L3_ENTER",
+    "CMD_JL04L3_ONU_STATUS",
+    "CMD_JL04L3_ONU_OPM",
+    "CMD_JL04L3_VERSION",
 ]

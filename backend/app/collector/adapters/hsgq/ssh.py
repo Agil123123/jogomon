@@ -141,6 +141,22 @@ class HSGQSshCollector:
                     except OSError as exc:
                         raise CollectorError(f"{self._name}: koneksi SSH putus saat login CLI") from exc
                     self._read(chan, _BANNER_IDLE, deadline=_BANNER_DEADLINE)
+            elif "login:" in banner.lower():
+                # JL04-L3: prompt "Login:" (bukan "username:") dan baris perintah
+                # HANYA disubmit CR (\r) — "\r\n" mengirim LF sebagai Enter
+                # kosong dan menggagalkan login. Set CR-only untuk sesi ini.
+                self._line_end = "\r"
+                try:
+                    chan.sendall(self._username + self._line_end)
+                except OSError as exc:
+                    raise CollectorError(f"{self._name}: koneksi SSH putus saat login CLI") from exc
+                pw_prompt = self._read(chan, _BANNER_IDLE, deadline=_BANNER_DEADLINE)
+                if "password:" in pw_prompt.lower():
+                    try:
+                        chan.sendall(self._password + self._line_end)
+                    except OSError as exc:
+                        raise CollectorError(f"{self._name}: koneksi SSH putus saat login CLI") from exc
+                    self._read(chan, _BANNER_IDLE, deadline=_BANNER_DEADLINE)
 
             for cmd in k.CMD_DISABLE_PAGING:
                 self._run(chan, cmd, wait=_SETUP_WAIT)
@@ -156,6 +172,10 @@ class HSGQSshCollector:
                 epon = self._collect_epon(chan)
                 if epon.onu_count:
                     snap = epon
+            if snap.onu_count == 0:
+                jl04l3 = self._collect_jl04l3(chan)
+                if jl04l3.onu_count:
+                    snap = jl04l3
 
             try:
                 chan.close()
@@ -251,6 +271,66 @@ class HSGQSshCollector:
 
         logger.info(
             "SSH poll %s (EPON): %d PON, %d ONU",
+            self._name,
+            len(snap.pons),
+            snap.onu_count,
+        )
+        return snap
+
+    def _collect_jl04l3(self, chan: paramiko.Channel) -> OLTSnapshot:
+        """Kumpulkan snapshot lewat dialek JL04-L3 (platform EPON lama).
+
+        Masuk privileged+config mode ("configure terminal", bukan "configure"),
+        baca tabel ONU (`show onu status all`) + diagnosa optik
+        (`show onu opm-diag all`) + versi. `enable` di platform ini meminta
+        password — jawab kalau diminta (di EPON HSGQ enable tanpa password).
+        Uptime tidak tersedia di `show version` JL04-L3 (kolom waktunya adalah
+        waktu build firmware, bukan uptime) jadi dibiarkan None.
+        """
+        for cmd in k.CMD_JL04L3_ENTER:
+            out = self._run(chan, cmd, wait=_SETUP_WAIT)
+            if "password:" in out.lower():
+                try:
+                    chan.sendall(self._password + self._line_end)
+                except OSError as exc:
+                    raise CollectorError(f"{self._name}: koneksi SSH putus saat enable") from exc
+                self._read(chan, _BANNER_IDLE, deadline=_BANNER_DEADLINE)
+        for cmd in k.CMD_DISABLE_PAGING:
+            self._run(chan, cmd, wait=_SETUP_WAIT)
+
+        snap = OLTSnapshot(protocol=self.protocol, reachable=True)
+        version_raw = self._run(chan, k.CMD_JL04L3_VERSION)
+        snap.firmware = parser.parse_jl04l3_firmware(version_raw) or parser.parse_firmware(version_raw)
+
+        status_raw = self._run(chan, k.CMD_JL04L3_ONU_STATUS, idle=_EPON_CMD_IDLE)
+        onu_map = parser.parse_jl04l3_onu_status(status_raw)
+        opm_raw = self._run(chan, k.CMD_JL04L3_ONU_OPM, idle=_EPON_CMD_IDLE)
+        opm_map = parser.parse_jl04l3_opm_diag(opm_raw)
+        for port, onus in onu_map.items():
+            opm = opm_map.get(port, {})
+            for onu_id, onu in onus.items():
+                reading = opm.get(onu_id)
+                if reading is not None:
+                    if reading.rx is not None:
+                        onu.rx_power = reading.rx
+                    if reading.tx is not None:
+                        onu.tx_power = reading.tx
+            status = (
+                PortStatus.ONLINE
+                if any(o.status is DeviceStatus.ONLINE for o in onus.values())
+                else PortStatus.OFFLINE
+            )
+            snap.pons.append(
+                PONData(
+                    slot=0,
+                    port=port,
+                    status=status,
+                    onus=[onus[i] for i in sorted(onus)],
+                )
+            )
+
+        logger.info(
+            "SSH poll %s (JL04-L3): %d PON, %d ONU",
             self._name,
             len(snap.pons),
             snap.onu_count,
