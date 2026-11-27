@@ -161,21 +161,29 @@ class HSGQSshCollector:
             for cmd in k.CMD_DISABLE_PAGING:
                 self._run(chan, cmd, wait=_SETUP_WAIT)
 
-            outputs = {cmd: self._run(chan, cmd) for cmd in k.COLLECT_COMMANDS}
-            snap = self._build_snapshot(outputs)
+            # JL04-L3 terdeteksi dari banner ("Login:"): langsung ke dialeknya.
+            # Perintah GPON/EPON ditolak device ini tapi kadang lambat dijawab,
+            # dan totalnya bisa melewati budget 60 dtk -> poll timeout + status
+            # flapping (terjadi di Ngabean .26). HSGQ biasa tidak punya "Login:"
+            # di banner, jadi jalur mereka tidak berubah.
+            if "login:" in banner.lower():
+                snap = self._collect_jl04l3(chan)
+            else:
+                outputs = {cmd: self._run(chan, cmd) for cmd in k.COLLECT_COMMANDS}
+                snap = self._build_snapshot(outputs)
 
-            # Fallback dialek EPON: firmware EPON menolak perintah `show` global
-            # GPON, jadi jalur di atas tidak menemukan ONU (kadang malah memicu
-            # PON hantu dari teks error). Pemicunya jumlah ONU, bukan sekadar
-            # ada/tidaknya PON.
-            if snap.onu_count == 0:
-                epon = self._collect_epon(chan)
-                if epon.onu_count:
-                    snap = epon
-            if snap.onu_count == 0:
-                jl04l3 = self._collect_jl04l3(chan)
-                if jl04l3.onu_count:
-                    snap = jl04l3
+                # Fallback dialek EPON: firmware EPON menolak perintah `show` global
+                # GPON, jadi jalur di atas tidak menemukan ONU (kadang malah memicu
+                # PON hantu dari teks error). Pemicunya jumlah ONU, bukan sekadar
+                # ada/tidaknya PON.
+                if snap.onu_count == 0:
+                    epon = self._collect_epon(chan)
+                    if epon.onu_count:
+                        snap = epon
+                if snap.onu_count == 0:
+                    jl04l3 = self._collect_jl04l3(chan)
+                    if jl04l3.onu_count:
+                        snap = jl04l3
 
             try:
                 chan.close()
