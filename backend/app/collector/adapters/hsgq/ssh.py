@@ -36,8 +36,8 @@ _CONNECT_TIMEOUT = 12
 # Timeout socket channel — recv tidak menggantung selamanya.
 _CHANNEL_TIMEOUT = 5.0
 # Baca banner login setelah shell dibuka.
-_BANNER_IDLE = 1.0
-_BANNER_DEADLINE = 8.0
+_BANNER_IDLE = 3.0
+_BANNER_DEADLINE = 15.0
 # Perintah setup (enable/paging) balasannya pendek.
 _SETUP_WAIT = 4.0
 # Diam selama _IDLE_TIMEOUT detik setelah byte terakhir = perintah selesai.
