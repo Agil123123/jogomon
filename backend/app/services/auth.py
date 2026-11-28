@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
@@ -25,6 +25,10 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 # auto_error=False supaya bisa balikin 401 dengan pesan sendiri, bukan 403 default.
 bearer_scheme = HTTPBearer(auto_error=False)
+
+# Nama cookie sesi (JM-06/07). JWT disimpan di httpOnly cookie, BUKAN localStorage.
+AUTH_COOKIE_NAME = "jm_token"
+
 
 CREDENTIALS_ERROR = HTTPException(
     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -121,12 +125,18 @@ async def get_user_by_token(db: AsyncSession, token: str) -> User:
 
 
 async def get_current_user(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> User:
-    if credentials is None or not credentials.credentials:
+    # JM-06/07: token dari header Authorization (kompat lama) ATAU dari
+    # httpOnly cookie (cara baru). Cookie dipakai kalau header tidak ada.
+    token = credentials.credentials if credentials and credentials.credentials else None
+    if not token:
+        token = request.cookies.get(AUTH_COOKIE_NAME)
+    if not token:
         raise CREDENTIALS_ERROR
-    return await get_user_by_token(db, credentials.credentials)
+    return await get_user_by_token(db, token)
 
 
 async def require_admin(

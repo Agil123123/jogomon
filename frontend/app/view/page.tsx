@@ -153,7 +153,7 @@ function Panel({
 }
 
 export default function WallboardPage() {
-    const { isAuthenticated, hydrate, token } = useAuthStore();
+    const { isAuthenticated, hydrate } = useAuthStore();
     const { t } = useTranslation();
     const router = useRouter();
 
@@ -287,9 +287,9 @@ export default function WallboardPage() {
      *  toast MainLayout. Hanya `type === 'los'` (ONU disconnect); alarm OLT
      *  unreachable / high-attenuation tidak popup. */
     useEffect(() => {
-        if (!isAuthenticated || !token || typeof window === 'undefined') return;
+        if (!isAuthenticated || typeof window === 'undefined') return;
         const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws?token=${token}`);
+        const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws`);
         ws.onmessage = (event) => {
             try {
                 const envelope = JSON.parse(event.data) as { event?: string; data?: LiveAlarmEvent };
@@ -305,7 +305,7 @@ export default function WallboardPage() {
             } catch { /* ignore malformed WS frames */ }
         };
         return () => ws.close();
-    }, [isAuthenticated, token, showDisconnectPopup]);
+    }, [isAuthenticated, showDisconnectPopup]);
 
     // Bersihkan timer popup saat halaman ditinggal.
     useEffect(() => {

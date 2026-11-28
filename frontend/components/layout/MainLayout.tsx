@@ -24,15 +24,15 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
   const { t } = useTranslation();
   const pathname = usePathname();
   const mainRef = useRef<HTMLElement>(null);
-  const token = useAuthStore((state) => state.token);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const [toasts, setToasts] = useState<Array<LiveAlarm & { key: string }>>([]);
 
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
 
   useEffect(() => {
-    if (!token || typeof window === 'undefined') return;
+    if (!isAuthenticated || typeof window === 'undefined') return;
     const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws?token=${encodeURIComponent(token)}`);
+    const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws`);
     ws.onmessage = (event) => {
       try {
         const envelope = JSON.parse(event.data) as { event?: string; data?: LiveAlarm };
@@ -44,7 +44,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
       } catch { /* ignore malformed WS frames */ }
     };
     return () => ws.close();
-  }, [token]);
+  }, [isAuthenticated]);
 
   // Escape closes the mobile drawer — every overlay needs a keyboard
   // escape route, not just a tappable scrim (a11y: escape-routes).

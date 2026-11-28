@@ -35,7 +35,7 @@ export default function LoginPage() {
 
     try {
       const result = await apiLogin(username, password);
-      login(result.access_token, result.user);
+      login(result);
       router.push('/');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login gagal. Periksa username dan password.');

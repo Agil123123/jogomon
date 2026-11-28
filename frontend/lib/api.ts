@@ -45,19 +45,13 @@ function scopeQuery(group?: string, extra?: Record<string, string>): string {
 // biar tidak silent "Failed to create OLT: Kredensial tidak valid..."
 let _401Redirecting = false;
 async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
-  let token: string | null = useAuthStore.getState().token;
-  if (!token && typeof window !== 'undefined') {
-    try {
-      const raw = localStorage.getItem('jm_token');
-      if (raw && raw !== 'null' && raw !== 'undefined') token = raw;
-    } catch {}
-  }
-  const API_BASE = getApiBase();
+  // JM-06/07: token di httpOnly cookie — browser mengirimnya otomatis
+  // (same-origin). JavaScript tidak lagi membaca/mengirim token.
   const res = await fetch(`${getApiBase()}${path}`, {
     ...options,
+    credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...options?.headers,
     },
   });
@@ -100,18 +94,28 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
 }
 
 // --- Auth ---
-export async function apiLogin(username: string, password: string): Promise<{ access_token: string; user: { id: string; username: string; role: 'admin' | 'viewer' } }> {
+// JM-06/07: login mengembalikan user saja. Token TIDAK ada di body —
+// backend menyetelnya sebagai httpOnly cookie (Set-Cookie).
+export async function apiLogin(username: string, password: string): Promise<{ id: string; username: string; role: 'admin' | 'viewer' }> {
   if (USE_MOCK) {
     await new Promise(r => setTimeout(r, 500));
-    return {
-      access_token: 'mock-jwt-token-' + Date.now(),
-      user: { id: '1', username, role: 'admin' },
-    };
+    return { id: '1', username, role: 'admin' };
   }
   return apiFetch('/auth/login', {
     method: 'POST',
     body: JSON.stringify({ username, password }),
   });
+}
+
+// JM-06/07: logout menghapus cookie sesi di server (JS tidak bisa hapus
+// httpOnly cookie sendiri).
+export async function apiLogout(): Promise<void> {
+  if (USE_MOCK) return;
+  try {
+    await apiFetch('/auth/logout', { method: 'POST' });
+  } catch {
+    // abaikan: cookie mungkin sudah habis; tetap lanjut logout lokal
+  }
 }
 
 export type PollingLog = {

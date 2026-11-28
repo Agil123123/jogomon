@@ -18,7 +18,7 @@ import uuid
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.schemas import WSEvent
-from app.services.auth import get_user_by_token
+from app.services.auth import AUTH_COOKIE_NAME, get_user_by_token
 from app.database import async_session
 
 logger = logging.getLogger(__name__)
@@ -71,7 +71,9 @@ hub = ConnectionHub()
 @router.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket) -> None:
     """Handshake: token wajib, grup opsional (bisa >1 via `groups` param)."""
-    token = ws.query_params.get("token")
+    # JM-06/07: cookie httpOnly dikirim otomatis saat handshake WS.
+    # Query param dipertahankan sebagai fallback (kompat lama).
+    token = ws.cookies.get(AUTH_COOKIE_NAME) or ws.query_params.get("token")
     if not token:
         await ws.close(code=4401)
         return

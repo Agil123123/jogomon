@@ -1,5 +1,8 @@
 // ============================================================
 // JOGO-MON — Zustand Auth Store
+// JM-06/07: token TIDAK lagi disimpan di localStorage. JWT ada di
+// httpOnly cookie (backend yang set/hapus). Store ini hanya menyimpan
+// identitas user (bukan rahasia) untuk tampilan + guard halaman.
 // ============================================================
 import { create } from 'zustand';
 
@@ -10,59 +13,53 @@ interface User {
 }
 
 interface AuthState {
-  token: string | null;
   user: User | null;
   isAuthenticated: boolean;
   hasHydrated: boolean;
-  login: (token: string, user: User) => void;
+  login: (user: User) => void;
   logout: () => void;
   hydrate: () => void;
 }
 
-function readInitialAuth(): Pick<AuthState, 'token' | 'user' | 'isAuthenticated'> {
-  if (typeof window === 'undefined') return { token: null, user: null, isAuthenticated: false };
+function readInitialAuth(): Pick<AuthState, 'user' | 'isAuthenticated'> {
+  if (typeof window === 'undefined') return { user: null, isAuthenticated: false };
   try {
-    const rawToken = localStorage.getItem('jm_token');
-    // guard: token string "null"/"undefined"/empty dari bug lama
-    const token = rawToken && rawToken !== 'null' && rawToken !== 'undefined' ? rawToken : null;
+    // Bersihkan sisa token lama (pra-cookie) supaya tidak ada token di storage.
+    localStorage.removeItem('jm_token');
     const userStr = localStorage.getItem('jm_user');
-    if (token && userStr && userStr !== 'null' && userStr !== 'undefined') {
+    if (userStr && userStr !== 'null' && userStr !== 'undefined') {
       const user = JSON.parse(userStr) as User;
-      if (token && user?.id && user?.username) return { token, user, isAuthenticated: true };
+      if (user?.id && user?.username) return { user, isAuthenticated: true };
     }
   } catch {}
-  return { token: null, user: null, isAuthenticated: false };
+  return { user: null, isAuthenticated: false };
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
   ...readInitialAuth(),
   hasHydrated: typeof window === 'undefined' ? false : true,
 
-  login: (token: string, user: User) => {
+  login: (user: User) => {
     if (typeof window !== 'undefined') {
-      localStorage.setItem('jm_token', token);
       localStorage.setItem('jm_user', JSON.stringify(user));
     }
-    set({ token, user, isAuthenticated: true, hasHydrated: true });
+    set({ user, isAuthenticated: true, hasHydrated: true });
   },
 
   logout: () => {
     if (typeof window !== 'undefined') {
-      localStorage.removeItem('jm_token');
       localStorage.removeItem('jm_user');
     }
-    set({ token: null, user: null, isAuthenticated: false, hasHydrated: true });
+    set({ user: null, isAuthenticated: false, hasHydrated: true });
   },
 
   hydrate: () => {
     if (typeof window === 'undefined') return;
     const cur = readInitialAuth();
-    if (cur.token && cur.user) {
-      set({ token: cur.token, user: cur.user, isAuthenticated: true, hasHydrated: true });
-    } else if (!cur.token) {
-      set({ token: null, user: null, isAuthenticated: false, hasHydrated: true });
+    if (cur.user) {
+      set({ user: cur.user, isAuthenticated: true, hasHydrated: true });
     } else {
-      set({ hasHydrated: true });
+      set({ user: null, isAuthenticated: false, hasHydrated: true });
     }
   },
 }));

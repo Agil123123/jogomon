@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useAuthStore } from '@/lib/store';
+import { apiLogout } from '@/lib/api';
 import { useTranslation } from '@/lib/i18n';
 import { useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
@@ -38,7 +39,9 @@ export function TopBar({ onMenuClick, sidebarOpen = false }: TopBarProps) {
     return () => clearInterval(interval);
   }, []);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    // JM-06/07: hapus cookie sesi di server dulu, baru logout lokal.
+    await apiLogout();
     logout();
     router.push('/login');
   };

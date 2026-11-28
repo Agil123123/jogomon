@@ -27,7 +27,7 @@ from app.models import (
     AlarmType,
 )
 from app.schemas import ActionResult, AlarmOut
-from app.services.auth import CurrentUser
+from app.services.auth import AdminUser, CurrentUser
 from app.services.telegram import notify_alarm
 
 router = APIRouter(prefix="/alarms", tags=["alarms"])
@@ -120,7 +120,7 @@ async def list_alarms(
 
 
 @router.post("/{alarm_id}/acknowledge", response_model=AlarmOut)
-async def acknowledge_alarm(alarm_id: AlarmId, db: DB, user: CurrentUser) -> AlarmOut:
+async def acknowledge_alarm(alarm_id: AlarmId, db: DB, user: AdminUser) -> AlarmOut:
     alarm = await _get_alarm_or_404(db, alarm_id)
     if alarm.status is AlarmStatus.CLOSED:
         raise HTTPException(
@@ -136,7 +136,7 @@ async def acknowledge_alarm(alarm_id: AlarmId, db: DB, user: CurrentUser) -> Ala
 
 
 @router.post("/{alarm_id}/close", response_model=AlarmOut)
-async def close_alarm(alarm_id: AlarmId, db: DB, _: CurrentUser) -> AlarmOut:
+async def close_alarm(alarm_id: AlarmId, db: DB, _: AdminUser) -> AlarmOut:
     alarm = await _get_alarm_or_404(db, alarm_id)
     if alarm.status is not AlarmStatus.CLOSED:
         alarm.status = AlarmStatus.CLOSED
@@ -146,7 +146,7 @@ async def close_alarm(alarm_id: AlarmId, db: DB, _: CurrentUser) -> AlarmOut:
 
 
 @router.post("/{alarm_id}/notify-telegram", response_model=ActionResult)
-async def resend_alarm_to_telegram(alarm_id: AlarmId, db: DB, _: CurrentUser) -> ActionResult:
+async def resend_alarm_to_telegram(alarm_id: AlarmId, db: DB, _: AdminUser) -> ActionResult:
     """Kirim ulang notifikasi Telegram untuk satu alarm (paksa, abaikan flag terkirim)."""
     alarm = await _get_alarm_or_404(db, alarm_id)
 

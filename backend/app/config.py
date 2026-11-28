@@ -41,6 +41,18 @@ class Settings(BaseSettings):
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 720
 
+    @field_validator("secret_key")
+    @classmethod
+    def _reject_default_secret(cls, v: str) -> str:
+        # JM-08: jangan pernah jalan dengan secret default (nilai publik).
+        # Fail-to-start kalau SECRET_KEY belum diset / masih default.
+        if not v or v == "dev-only-insecure-key-change-me":
+            raise ValueError(
+                "SECRET_KEY belum diset (masih default). Set SECRET_KEY "
+                "di environment/.env sebelum menjalankan backend."
+            )
+        return v
+
     # --- Enkripsi kredensial device (Fernet). Kosong = simpan plain-text (dev only). ---
     credential_key: str | None = None
 
