@@ -73,6 +73,7 @@ class AlarmType(str, enum.Enum):
 class PollingProtocol(str, enum.Enum):
     SSH = "ssh"
     SNMP = "snmp"
+    TELNET = "telnet"
 
 
 class PollingStatus(str, enum.Enum):
@@ -147,6 +148,11 @@ class OLT(TimestampMixin, Base):
     ssh_password: Mapped[str | None] = mapped_column(Text)
     ssh_port: Mapped[int] = mapped_column(Integer, default=22, nullable=False)
 
+    # --- Akses Telnet (JL04-L3 mini tanpa SSH, mis. V1600D-MINI) ---
+    # Memakai kredensial yang sama dengan SSH (ssh_username/ssh_password).
+    telnet_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    telnet_port: Mapped[int] = mapped_column(Integer, default=23, nullable=False)
+
     # --- Akses SNMP ---
     snmp_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     snmp_version: Mapped[str] = mapped_column(String(10), default="v2c", nullable=False)
@@ -177,6 +183,9 @@ class OLT(TimestampMixin, Base):
     __table_args__ = (
         CheckConstraint("ssh_port > 0 AND ssh_port <= 65535", name="ck_olt_ssh_port"),
         CheckConstraint("snmp_port > 0 AND snmp_port <= 65535", name="ck_olt_snmp_port"),
+        CheckConstraint(
+            "telnet_port > 0 AND telnet_port <= 65535", name="ck_olt_telnet_port"
+        ),
         Index("ix_olts_group_status", "group", "status"),
     )
 

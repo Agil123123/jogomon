@@ -211,10 +211,10 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
                 duration=duration, error_msg=snap.error, onu_count=snap.onu_count,
             )
             if snap.reachable:
-                # A reachable SSH snapshot may still lack traffic counters.
+                # A reachable SSH/Telnet snapshot may still lack traffic counters.
                 # Let following SNMP collector supplement uplink traffic.
                 if not (
-                    collector.protocol is PollingProtocol.SSH
+                    collector.protocol in (PollingProtocol.SSH, PollingProtocol.TELNET)
                     and olt.snmp_enabled
                     and not (snap.traffic_in_mbps or snap.traffic_out_mbps)
                 ):
@@ -223,7 +223,7 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
         if snapshot is None or not snapshot.reachable:
             # Semua protokol gagal → OLT offline + satu alarm SEV-1.
             olt.status = DeviceStatus.OFFLINE
-            olt.last_error = last_error or "tidak merespons SSH maupun SNMP"
+            olt.last_error = last_error or "tidak merespons SSH/Telnet maupun SNMP"
             olt.last_poll = _now()
             await db.commit()
             await broadcast_event(
