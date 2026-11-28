@@ -17,7 +17,7 @@ const COLORS: Record<string, string> = {
 
 /** Glass tooltip, shared with the donut panel next to it. */
 const TOOLTIP_STYLE: React.CSSProperties = {
-  background: 'rgba(9,22,38,0.94)',
+  background: 'var(--color-surface-1)',
   border: '1px solid rgba(87,172,191,0.28)',
   borderRadius: '0.375rem',
   boxShadow: '0 18px 40px -22px rgba(87,172,191,0.55)',

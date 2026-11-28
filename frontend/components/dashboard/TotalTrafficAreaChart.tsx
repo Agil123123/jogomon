@@ -138,7 +138,7 @@ export function TotalTrafficAreaChart({ data, currentInGbps = 8.86, currentOutGb
                 const d = payload[0].payload as TrafficHistoryPoint;
                 return (
                   <div className="rounded-lg border border-noc-cyan/30 bg-surface-1 p-3 shadow-xl font-mono text-xs space-y-1.5 min-w-[170px]">
-                    <div className="text-text-muted border-b border-white/[0.08] pb-1 font-semibold flex items-center justify-between">
+                    <div className="text-text-muted border-b border-border pb-1 font-semibold flex items-center justify-between">
                       <span>{t.chartTime}: {label}</span>
                       <span className="text-[0.65rem] text-noc-cyan">WIB</span>
                     </div>
