@@ -1719,6 +1719,120 @@ body:has(.wallboard) .ambient-glow {
   }
 }
 
+/* Banner ONU terputus (mode TV). Strip ramping di ATAS layar — ganti modal
+   tengah yang menutupi panel monitoring. Tanpa backdrop (wallboard tetap
+   terlihat penuh); hanya strip ini yang menimpa baris header selama tampil.
+   z-200, dirender di luar .wallboard supaya aturan `.wallboard > *` z-index 1
+   tidak ikut. Type skala viewport supaya terbaca dari 3+ meter, tapi jauh
+   lebih kecil dari modal sebelumnya. */
+.wall-popup-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.55rem 1rem;
+  border-bottom: 2px solid var(--color-noc-rose);
+  border-left: 6px solid var(--color-noc-rose);
+  background: #102132;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
+  animation: wall-popup-in 0.25s ease-out;
+}
+
+@keyframes wall-popup-in {
+  from {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.wall-popup-banner-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.9rem;
+}
+
+.wall-popup-close {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wall-popup-close:hover {
+  color: var(--color-text-primary);
+}
+
+.wall-popup-kicker {
+  font-family: var(--font-mono);
+  font-size: clamp(0.75rem, 1.1vw, 1.05rem);
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: var(--color-noc-rose);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.wall-popup-name {
+  font-family: var(--font-mono);
+  font-size: clamp(1.05rem, 1.9vw, 1.7rem);
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.wall-popup-sub {
+  font-size: clamp(0.8rem, 1.2vw, 1.1rem);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.wall-popup-serial {
+  font-family: var(--font-mono);
+  font-size: clamp(0.65rem, 0.9vw, 0.85rem);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.wall-popup-meta {
+  font-family: var(--font-mono);
+  font-size: clamp(0.75rem, 1.1vw, 1rem);
+  color: var(--color-noc-amber);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.wall-popup-burst {
+  display: inline-block;
+  padding: 0.15rem 0.7rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-noc-rose) 16%, transparent);
+  color: var(--color-noc-rose);
+  font-family: var(--font-mono);
+  font-size: clamp(0.7rem, 1vw, 0.95rem);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wall-popup-banner {
+    animation: none;
+  }
+}
+
 /* Chrome (exit / fullscreen). Kept mono + muted so it recedes on a TV,
    but full-opacity so it still clears contrast (a11y: text-contrast). */
 .wall-control {

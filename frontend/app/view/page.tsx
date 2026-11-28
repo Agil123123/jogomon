@@ -12,7 +12,7 @@
  *   - Auto refresh sendiri (REFRESH_MS); operator tidak menekan apa pun.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -42,6 +42,61 @@ const FLEET_ROWS = 7;
 const FLEET_ROTATE_MS = 10_000;
 const ALARM_ROWS = 6;
 const TICKER_ITEMS = 12;
+
+/** Popup ONU terputus (mode TV): tampil 20 detik, cukup dibaca dari 3+ meter.
+ *  Kedatangan baru saat popup tampil MENGGANTI isi (tampilkan yang terbaru)
+ *  dan mengulang timer; penghitung burst memberitahu ada berapa ONU lain yang
+ *  ikut terputus selama popup ini tampil. Tanpa animasi berkedip — TV. */
+const POPUP_AUTO_DISMISS_MS = 20_000;
+
+/** Bentuk alarm live dari WebSocket (`event: 'alarm'`, lihat `_alarm_payload`
+ *  di backend) — dipakai juga untuk normalisasi hasil poll `fetchAlarms`. */
+type LiveAlarmEvent = {
+    alarm_id?: string;
+    severity?: string;
+    status?: string;
+    type?: string;
+    message?: string;
+    onu_name?: string | null;
+    onu_serial?: string | null;
+    olt_name?: string | null;
+    pon_label?: string | null;
+    rx_power?: number | null;
+    disconnect_reason?: string | null;
+};
+
+/** Satu popup ONU terputus yang tampil di layar TV. `at` = jam tampil
+ *  (WS tidak membawa created_at, jadi pakai jam terima; dari poll pakai
+ *  created_at alarm). */
+type WallPopupAlarm = {
+    key: string;
+    onuName: string;
+    onuSerial: string | null;
+    oltName: string;
+    ponLabel: string | null;
+    reason: string | null;
+    rxPower: number | null;
+    at: string;
+};
+
+function toWallPopupAlarm(
+    source: LiveAlarmEvent & { id?: string; created_at?: string },
+    atFallback: string,
+): WallPopupAlarm {
+    const onuName = source.onu_name || source.onu_serial || 'ONU tidak dikenal';
+    return {
+        key: `${source.alarm_id || source.id || onuName}-${Date.now()}`,
+        onuName,
+        onuSerial: source.onu_serial ?? null,
+        oltName: source.olt_name || 'OLT',
+        ponLabel: source.pon_label ?? null,
+        reason: source.disconnect_reason ?? null,
+        rxPower: source.rx_power ?? null,
+        at: source.created_at
+            ? new Date(source.created_at).toLocaleTimeString('id-ID', { hour12: false })
+            : atFallback,
+    };
+}
 
 type TileStatus = 'online' | 'warning' | 'critical' | 'muted';
 
@@ -97,7 +152,7 @@ function Panel({
 }
 
 export default function WallboardPage() {
-    const { isAuthenticated, hydrate } = useAuthStore();
+    const { isAuthenticated, hydrate, token } = useAuthStore();
     const { t } = useTranslation();
     const router = useRouter();
 
@@ -115,9 +170,50 @@ export default function WallboardPage() {
      *  refresh data 15 detik — hanya di-clamp kalau jumlah halaman menyusut. */
     const [fleetPage, setFleetPage] = useState(0);
 
+    /** Popup ONU terputus: satu popup tampil (yang terbaru), `popupCount` =
+     *  jumlah ONU berbeda yang terputus sejak popup ini muncul. `seenAlarmIds`
+     *  men-dedup: satu alarm_id hanya popup sekali (update WS yang sama tidak
+     *  memunculkan popup lagi). `baselineDone` menandai poll pertama sudah
+     *  mencatat LOS aktif yang sudah ada — popup hanya untuk disconnect BARU
+     *  setelah halaman dibuka, bukan untuk alarm lama. */
+    const [popup, setPopup] = useState<WallPopupAlarm | null>(null);
+    const [popupCount, setPopupCount] = useState(0);
+    const seenAlarmIds = useRef<Set<string>>(new Set());
+    const baselineDoneRef = useRef(false);
+    const popupTimerRef = useRef<number | null>(null);
+
     useEffect(() => {
         hydrate();
     }, [hydrate]);
+
+    /** Tutup popup (timer habis / tombol ×). Bersihkan juga penghitung burst. */
+    const dismissPopup = useCallback(() => {
+        if (popupTimerRef.current !== null) {
+            window.clearTimeout(popupTimerRef.current);
+            popupTimerRef.current = null;
+        }
+        setPopup(null);
+        setPopupCount(0);
+    }, []);
+
+    /** Tampilkan popup untuk SATU disconnect baru. `alarmId` dipakai dedup:
+     *  alarm yang sama (update WS / poll berikutnya) tidak popup lagi.
+     *  Kalau popup sedang tampil, ganti isinya dengan yang terbaru, naikkan
+     *  penghitung burst, dan ulang timer 20 detik. */
+    const showDisconnectPopup = useCallback((alarmId: string, item: WallPopupAlarm) => {
+        if (seenAlarmIds.current.has(alarmId)) return;
+        seenAlarmIds.current.add(alarmId);
+        setPopup(item);
+        setPopupCount((n) => (n === 0 ? 1 : n + 1));
+        if (popupTimerRef.current !== null) {
+            window.clearTimeout(popupTimerRef.current);
+        }
+        popupTimerRef.current = window.setTimeout(() => {
+            setPopup(null);
+            setPopupCount(0);
+            popupTimerRef.current = null;
+        }, POPUP_AUTO_DISMISS_MS);
+    }, []);
 
     const load = useCallback(async () => {
         try {
@@ -139,12 +235,40 @@ export default function WallboardPage() {
             setTraffic(th);
             // Jam dirender client-only supaya tidak mismatch saat hydrate
             setUpdatedAt(new Date().toLocaleTimeString('id-ID', { hour12: false }));
+            /** Jaring pengaman kalau WebSocket sempat putus: deteksi LOS baru
+             *  dari hasil poll 15 detik. Poll pertama hanya mencatat baseline
+             *  (LOS aktif yang sudah ada sebelum halaman dibuka tidak popup). */
+            const freshLos = a.filter((al) => al.type === 'los' && al.status !== 'closed');
+            if (!baselineDoneRef.current) {
+                freshLos.forEach((al) => seenAlarmIds.current.add(al.id));
+                baselineDoneRef.current = true;
+            } else {
+                const now = new Date().toLocaleTimeString('id-ID', { hour12: false });
+                freshLos.forEach((al) => {
+                    if (seenAlarmIds.current.has(al.id)) return;
+                    showDisconnectPopup(al.id, toWallPopupAlarm(
+                        {
+                            alarm_id: al.id,
+                            type: al.type,
+                            status: al.status,
+                            onu_name: al.onu_name ?? null,
+                            onu_serial: al.onu_serial ?? null,
+                            olt_name: al.olt_name,
+                            pon_label: al.pon_label ?? null,
+                            rx_power: al.rx_power,
+                            disconnect_reason: al.disconnect_reason ?? null,
+                            created_at: al.created_at,
+                        },
+                        now,
+                    ));
+                });
+            }
         } catch (error) {
             console.error('Wallboard refresh failed:', error);
         } finally {
             setLoading(false);
         }
-    }, []);
+    }, [showDisconnectPopup]);
 
     useEffect(() => {
         if (!isAuthenticated) {
@@ -155,6 +279,42 @@ export default function WallboardPage() {
         const id = setInterval(load, REFRESH_MS);
         return () => clearInterval(id);
     }, [isAuthenticated, router, load]);
+
+    /** WebSocket live: popup real-time saat ONU terputus (backend broadcast
+     *  `event: 'alarm'` tiap alarm LOS baru naik). /view standalone — tidak
+     *  pakai MainLayout — jadi buka koneksi sendiri, pola yang sama dengan
+     *  toast MainLayout. Hanya `type === 'los'` (ONU disconnect); alarm OLT
+     *  unreachable / high-attenuation tidak popup. */
+    useEffect(() => {
+        if (!isAuthenticated || !token || typeof window === 'undefined') return;
+        const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws?token=${token}`);
+        ws.onmessage = (event) => {
+            try {
+                const envelope = JSON.parse(event.data) as { event?: string; data?: LiveAlarmEvent };
+                const data = envelope.data;
+                if (envelope.event !== 'alarm' || !data) return;
+                if (data.type !== 'los' || data.status === 'closed') return;
+                const alarmId = data.alarm_id;
+                if (!alarmId) return;
+                showDisconnectPopup(
+                    alarmId,
+                    toWallPopupAlarm(data, new Date().toLocaleTimeString('id-ID', { hour12: false })),
+                );
+            } catch { /* ignore malformed WS frames */ }
+        };
+        return () => ws.close();
+    }, [isAuthenticated, token, showDisconnectPopup]);
+
+    // Bersihkan timer popup saat halaman ditinggal.
+    useEffect(() => {
+        return () => {
+            if (popupTimerRef.current !== null) {
+                window.clearTimeout(popupTimerRef.current);
+                popupTimerRef.current = null;
+            }
+        };
+    }, []);
 
     // Fullscreen state disinkronkan dari event, bukan dari klik: user bisa
     // keluar pakai Esc / F11 tanpa lewat tombol kita.
@@ -263,6 +423,7 @@ export default function WallboardPage() {
         : 0;
 
     return (
+        <>
         <main className="wallboard bg-transparent relative" aria-label={t.wallboardTitle}>
             {/* Earth-from-space layer — same as dashboard (MainLayout). /view is standalone, so it renders its own copy. */}
             {/* Header: identitas layar + chrome minimal. Chrome sengaja kecil dan
@@ -595,5 +756,49 @@ export default function WallboardPage() {
                 </div>
             </div>
         </main>
+
+            {/* Banner ONU terputus — strip ramping di ATAS layar, BUKAN modal
+              tengah (modal + backdrop menutupi panel monitoring). Tanpa
+              backdrop, jadi wallboard tetap terlihat penuh. Dirender di luar
+              .wallboard supaya aturan `.wallboard > *` z-index 1 tidak ikut. */}
+            {popup && (
+                <div
+                    className="wall-popup-banner"
+                    role="alert"
+                    aria-live="assertive"
+                    aria-label={`ONU terputus: ${popup.onuName}`}
+                >
+                    <div className="wall-popup-banner-body">
+                        <span className="wall-popup-kicker">⚠ ONU TERPUTUS</span>
+                        <span className="wall-popup-name">{popup.onuName}</span>
+                        <span className="wall-popup-sub">
+                            {popup.oltName}
+                            {popup.ponLabel ? ` · PON ${popup.ponLabel}` : ''}
+                        </span>
+                        <span className="wall-popup-meta">
+                            {popup.reason ? disconnectReasonLabel(popup.reason) : 'LOS'}
+                            {popup.rxPower !== null && ` · ${formatDbm(popup.rxPower)}`}
+                            {` · ${popup.at}`}
+                        </span>
+                        {popup.onuSerial && (
+                            <span className="wall-popup-serial">{popup.onuSerial}</span>
+                        )}
+                        {popupCount > 1 && (
+                            <span className="wall-popup-burst">
+                                +{popupCount - 1} ONU lain terputus
+                            </span>
+                        )}
+                    </div>
+                    <button
+                        type="button"
+                        onClick={dismissPopup}
+                        className="wall-popup-close"
+                        aria-label="Tutup notifikasi"
+                    >
+                        ×
+                    </button>
+                </div>
+            )}
+        </>
     );
 }
