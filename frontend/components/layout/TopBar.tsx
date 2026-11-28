@@ -6,6 +6,7 @@ import { useAuthStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
 import { useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
+import { ThemeSelect } from './ThemeSelect';
 
 
 interface TopBarProps {
@@ -43,7 +44,7 @@ export function TopBar({ onMenuClick, sidebarOpen = false }: TopBarProps) {
   };
 
   return (
-    <header className="relative z-10 flex h-12 items-center justify-between border-b border-white/[0.06] bg-surface-1 px-4">
+    <header className="relative z-10 flex h-12 items-center justify-between border-b border-border bg-surface-1 px-4">
       {/* Left: hamburger + live indicator */}
       <div className="flex items-center gap-3">
         <button
@@ -68,19 +69,23 @@ export function TopBar({ onMenuClick, sidebarOpen = false }: TopBarProps) {
           <span className="label-caps text-text-muted">{t.liveMonitoring}</span>
         </div>
         {timeStr && (
-          <span className="hidden sm:inline-block font-mono text-[0.7rem] text-text-muted bg-white/[0.03] px-2 py-0.5 rounded border border-white/[0.04]">
+          <span className="hidden sm:inline-block font-mono text-[0.7rem] text-text-muted bg-surface-2 px-2 py-0.5 rounded border border-border">
             {timeStr}
           </span>
         )}
       </div>
 
-      {/* Right: Wallboard entry + language switch + user info */}
+      {/* Right: tema + wallboard + language switch + user info */}
       <div className="flex items-center gap-4">
+        {/* Pemilih tema (dropdown) — sama seperti di header /view, tersimpan
+            di localStorage dan berlaku app-wide. */}
+        <ThemeSelect />
+
         {/* Wallboard entry — hidden below sm because /view is built for large
             displays, not phones */}
         <Link
           href="/view"
-          className="hidden sm:flex items-center gap-1.5 rounded border border-white/[0.06] bg-white/[0.04] px-2.5 py-1 font-mono text-[0.65rem] tracking-wider text-text-muted transition-colors hover:border-noc-cyan/30 hover:bg-noc-cyan/10 hover:text-noc-cyan [touch-action:manipulation]"
+          className="hidden sm:flex items-center gap-1.5 rounded border border-border bg-surface-2 px-2.5 py-1 font-mono text-[0.65rem] tracking-wider text-text-muted transition-colors hover:border-noc-cyan/30 hover:bg-noc-cyan/10 hover:text-noc-cyan [touch-action:manipulation]"
           aria-label={t.navWallboard}
         >
           <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -98,7 +103,7 @@ export function TopBar({ onMenuClick, sidebarOpen = false }: TopBarProps) {
         <div
           role="group"
           aria-label={t.languageSwitcher}
-          className="flex items-center bg-white/[0.04] p-0.5 rounded-md border border-white/[0.06]"
+          className="flex items-center bg-surface-2 p-0.5 rounded-md border border-border"
         >
           {(['id', 'en'] as const).map((lang) => {
             const isActive = language === lang;

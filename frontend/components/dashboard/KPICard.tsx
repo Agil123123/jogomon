@@ -26,10 +26,10 @@ interface KPICardProps {
 }
 
 const SPARK_COLOR: Record<KPIStatus, string> = {
-  online: '#4EDEA3',
-  warning: '#F59E0B',
-  critical: '#F43F5E',
-  offline: '#8b949e',
+  online: 'var(--color-noc-emerald)',
+  warning: 'var(--color-noc-amber)',
+  critical: 'var(--color-noc-rose)',
+  offline: 'var(--color-text-muted)',
 };
 
 function Sparkline({ data, color }: { data: number[]; color: string }) {
@@ -51,7 +51,7 @@ function Sparkline({ data, color }: { data: number[]; color: string }) {
 }
 
 export function KPICard({ title, value, subtitle, delta, status, icon, spark, sparkColor, details }: KPICardProps) {
-  const accent = sparkColor || (status ? SPARK_COLOR[status] : '#57ACBF');
+  const accent = sparkColor || (status ? SPARK_COLOR[status] : 'var(--color-noc-cyan)');
   return (
     <div className="metric-card flex flex-col p-4">
       <div className="metric-grid" aria-hidden="true" />

@@ -89,7 +89,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
 
       <div className="fixed right-4 top-4 z-[100] flex w-[min(92vw,400px)] flex-col gap-3" aria-live="assertive">
         {toasts.map((toast) => (
-          <div key={toast.key} className="rounded-lg border border-noc-rose/50 bg-surface-panel p-4 shadow-2xl shadow-black/40" role="alert">
+          <div key={toast.key} className="rounded-lg border border-noc-rose/50 bg-surface-1 p-4 shadow-2xl shadow-black/40" role="alert">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="font-mono text-xs font-bold uppercase tracking-wider text-noc-rose">ONU TERPUTUS</div>
@@ -105,7 +105,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
 
       <div className="fixed right-4 top-4 z-[100] flex w-[min(92vw,400px)] flex-col gap-3" aria-live="assertive">
         {toasts.map((toast) => (
-          <div key={toast.key} className="rounded-lg border border-noc-rose/50 bg-surface-panel p-4 shadow-2xl shadow-black/40" role="alert">
+          <div key={toast.key} className="rounded-lg border border-noc-rose/50 bg-surface-1 p-4 shadow-2xl shadow-black/40" role="alert">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="font-mono text-xs font-bold uppercase tracking-wider text-noc-rose">ONU TERPUTUS</div>

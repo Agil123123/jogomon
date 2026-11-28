@@ -81,7 +81,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
       className={cn(
         // visibility is in the transition list on purpose: it flips only at the
         // end when heading to hidden, so the slide-out still plays
-        'fixed inset-y-0 left-0 z-40 flex w-56 flex-col border-r border-white/[0.06] bg-surface-1 transition-[transform,visibility] duration-300 lg:static lg:visible lg:translate-x-0',
+        'fixed inset-y-0 left-0 z-40 flex w-56 flex-col border-r border-border bg-surface-1 transition-[transform,visibility] duration-300 lg:static lg:visible lg:translate-x-0',
         // visibility (not just translate) so an off-screen drawer stays out of
         // the tab order on mobile — hidden focusable content is a a11y trap.
         // Desktop is always visible via lg:visible above.
@@ -89,7 +89,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
       )}
     >
       {/* Brand */}
-      <div className="flex items-center gap-3 border-b border-white/[0.06] px-4 py-4">
+      <div className="flex items-center gap-3 border-b border-border px-4 py-4">
         <Image src="/logo.png" alt="" aria-hidden="true" width={36} height={36} className="rounded" />
         <div className="min-w-0 flex-1">
           <h1 className="text-sm font-bold tracking-wide text-text-primary">JOGO-MON</h1>
@@ -130,7 +130,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
                 'flex min-h-11 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors duration-200 [touch-action:manipulation]',
                 isActive
                   ? 'bg-noc-cyan/10 text-noc-cyan shadow-[inset_2px_0_0_0_var(--color-noc-cyan)]'
-                  : 'text-text-secondary hover:bg-white/[0.04] hover:text-text-primary'
+                  : 'text-text-secondary hover:bg-surface-2 hover:text-text-primary'
               )}
             >
               <span aria-hidden="true" className={cn(isActive ? 'text-noc-cyan' : 'text-text-muted')}>
@@ -143,7 +143,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
       </nav>
 
       {/* Footer */}
-      <div className="border-t border-white/[0.06] px-4 py-3">
+      <div className="border-t border-border px-4 py-3">
         {/* Polling health: beacon is decorative, the text is the real signal */}
         <div className="flex items-center gap-2" role="status">
           <div aria-hidden="true" className="beacon beacon-online" />
