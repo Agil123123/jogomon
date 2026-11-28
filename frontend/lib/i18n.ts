@@ -200,7 +200,6 @@ export interface Translations {
   labelPassword: string;
   btnLogin: string;
   loggingIn: string;
-  demoHint: string;
 
   // Relative time (dipakai util timeAgo)
   timeNever: string;
@@ -495,7 +494,6 @@ const idTranslations: Translations = {
   labelPassword: 'Password',
   btnLogin: 'Masuk',
   loggingIn: 'Memverifikasi...',
-  demoHint: 'Akun demo: admin / admin123 (akses Administrator)',
 
   // Relative time
   timeNever: 'Belum pernah',
@@ -789,7 +787,6 @@ const enTranslations: Translations = {
   labelPassword: 'Password',
   btnLogin: 'Sign In',
   loggingIn: 'Authenticating...',
-  demoHint: 'Demo account: admin / admin123 (Administrator access)',
 
   // Relative time
   timeNever: 'Never',

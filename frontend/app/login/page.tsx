@@ -146,12 +146,6 @@ export default function LoginPage() {
           </button>
         </form>
 
-        {/* Demo credentials info */}
-        <div className="mt-5 p-2.5 rounded bg-white/[0.05] border border-white/[0.08] text-center">
-          <p className="font-mono text-[0.65rem] text-text-muted">
-            {t.demoHint}
-          </p>
-        </div>
 
         {/* Footer hint */}
         <p className="text-center mt-6 font-mono text-[0.6rem] text-text-muted uppercase tracking-wider">
