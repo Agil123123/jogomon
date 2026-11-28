@@ -26,10 +26,10 @@ export function ONUStatusChart({ data, rxDistribution }: Props) {
   const { t } = useTranslation();
 
   const statusData = [
-    { key: 'normal', label: t.normal, color: '#4EDEA3' },
-    { key: 'warning', label: t.warning, color: '#F59E0B' },
-    { key: 'critical', label: t.critical, color: '#F43F5E' },
-    { key: 'very_critical', label: t.veryCritical, color: '#dc2626' },
+    { key: 'normal', label: t.normal, color: 'var(--color-noc-emerald)' },
+    { key: 'warning', label: t.warning, color: 'var(--color-noc-amber)' },
+    { key: 'critical', label: t.critical, color: 'var(--color-noc-rose)' },
+    { key: 'very_critical', label: t.veryCritical, color: 'var(--color-noc-red-deep)' },
   ];
 
   const chartData = statusData.map((s) => ({
@@ -60,7 +60,7 @@ export function ONUStatusChart({ data, rxDistribution }: Props) {
         <span
           className="chart-chip chart-chip-accent flex-shrink-0"
           style={{
-            color: healthyPct >= 90 ? '#4EDEA3' : healthyPct >= 75 ? '#F59E0B' : '#F43F5E',
+            color: healthyPct >= 90 ? 'var(--color-noc-emerald)' : healthyPct >= 75 ? 'var(--color-noc-amber)' : 'var(--color-noc-rose)',
           }}
         >
           {healthyPct.toFixed(1)}%
@@ -124,7 +124,7 @@ export function ONUStatusChart({ data, rxDistribution }: Props) {
                 <Tooltip
                   contentStyle={TOOLTIP_STYLE}
                   itemStyle={{
-                    color: '#d4e4fa',
+                    color: 'var(--color-text-primary)',
                     fontFamily: 'var(--font-jetbrains)',
                     fontSize: '0.75rem',
                     padding: 0,
@@ -185,7 +185,7 @@ export function ONUStatusChart({ data, rxDistribution }: Props) {
             (yang tadinya kosong ~40% karena kartu ketarik setinggi panel
             ALARM PER OLT di sebelahnya) terisi data asli. */}
         {rxDistribution && rxDistribution.length > 0 && (
-          <div className="w-full min-w-0 border-t border-white/[0.06] pt-3">
+          <div className="w-full min-w-0 border-t border-border pt-3">
             <p className="label-caps mb-2 text-text-muted">Sebaran Rx (dBm)</p>
             <ul className="flex flex-col gap-1.5 list-none">
               {rxDistribution.map((b) => {

@@ -167,12 +167,12 @@ export default function DashboardPage() {
               deviceCount={olts.length}
             />
             <div className="flex flex-shrink-0 items-center gap-2" role="status">
-              <span className="flex items-center gap-2 rounded-full border border-white/[0.06] bg-surface-2 px-3 py-1 font-mono text-[0.6875rem] font-medium tracking-wide text-text-secondary">
+              <span className="flex items-center gap-2 rounded-full border border-border bg-surface-2 px-3 py-1 font-mono text-[0.6875rem] font-medium tracking-wide text-text-secondary">
                 <span aria-hidden="true" className="h-2 w-2 rounded-full bg-noc-emerald animate-pulse" />
                 <span>{t.live} NOC JOGLONET</span>
               </span>
               {lastUpdated && (
-                <span className="rounded-full border border-white/[0.06] bg-surface-2 px-3 py-1 font-mono text-[0.6875rem] font-medium tracking-wide text-text-secondary">
+                <span className="rounded-full border border-border bg-surface-2 px-3 py-1 font-mono text-[0.6875rem] font-medium tracking-wide text-text-secondary">
                   Data per {lastUpdated.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                 </span>
               )}
@@ -254,7 +254,7 @@ export default function DashboardPage() {
             </div>
             <div className="grid gap-2 p-3 sm:grid-cols-2 lg:grid-cols-3">
               {alarms.filter(a => a.type === 'los' && a.status !== 'closed').slice(0, 6).map(alarm => (
-                <div key={alarm.id} className="rounded border border-white/[0.06] bg-surface-2 px-3 py-2">
+                <div key={alarm.id} className="rounded border border-border bg-surface-2 px-3 py-2">
                   <div className="break-words whitespace-normal text-xs font-semibold text-text-primary">{alarm.onu_name || alarm.onu_serial || 'ONU unknown'}</div>
                   <div className="mt-1 truncate font-mono text-[0.65rem] text-text-muted">{alarm.olt_name} · PON {alarm.pon_label || '—'}</div>
                   {alarm.onu_name && alarm.onu_serial && <div className="mt-0.5 truncate font-mono text-[0.6rem] text-text-muted">{alarm.onu_serial}</div>}

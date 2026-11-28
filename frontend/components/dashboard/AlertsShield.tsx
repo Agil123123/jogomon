@@ -36,7 +36,7 @@ export function AlertsShield({ onlineOnu, totalOnu, measuredOnu, sev1Count, acti
         <div className="relative h-28 w-28 flex-shrink-0">
           <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90" aria-hidden="true">
             <circle cx="60" cy="60" r={r} fill="none" stroke="rgba(148,163,184,0.12)" strokeWidth="10" />
-            <circle cx="60" cy="60" r={r} fill="none" stroke={pct >= 90 ? '#4EDEA3' : pct >= 75 ? '#F59E0B' : '#F43F5E'} strokeWidth="10" strokeLinecap="round" strokeDasharray={`${dash} ${circ}`} />
+            <circle cx="60" cy="60" r={r} fill="none" stroke={pct >= 90 ? 'var(--color-noc-emerald)' : pct >= 75 ? 'var(--color-noc-amber)' : 'var(--color-noc-rose)'} strokeWidth="10" strokeLinecap="round" strokeDasharray={`${dash} ${circ}`} />
           </svg>
           <div className="absolute inset-0 flex flex-col items-center justify-center">
             <span className="font-mono text-xl font-bold text-text-primary tabular-nums">{pct.toFixed(0)}%</span>
@@ -56,9 +56,9 @@ export function AlertsShield({ onlineOnu, totalOnu, measuredOnu, sev1Count, acti
           jangan klaim "butuh aksi sekarang" kalau SEV-1 = 0. */}
       <div className={`flex items-center gap-3 rounded-2xl border p-3 ${hasSev1 ? 'border-noc-rose/40 bg-noc-rose/[0.08]' : 'border-noc-emerald/40 bg-noc-emerald/[0.06]'}`}>
         <svg width="40" height="44" viewBox="0 0 24 26" fill="none" aria-hidden="true">
-          <path d="M12 1 L22 5 V13 C22 19 17.5 23.5 12 25 C6.5 23.5 2 19 2 13 V5 Z" stroke={hasSev1 ? '#F43F5E' : '#4EDEA3'} strokeWidth="1.6" fill={hasSev1 ? 'rgba(244,63,94,0.12)' : 'rgba(78,222,163,0.10)'} />
-          <path d="M12 7 V13" stroke={hasSev1 ? '#F43F5E' : '#4EDEA3'} strokeWidth="1.8" strokeLinecap="round" />
-          <circle cx="12" cy="17" r="1.1" fill={hasSev1 ? '#F43F5E' : '#4EDEA3'} />
+          <path d="M12 1 L22 5 V13 C22 19 17.5 23.5 12 25 C6.5 23.5 2 19 2 13 V5 Z" stroke={hasSev1 ? 'var(--color-noc-rose)' : 'var(--color-noc-emerald)'} strokeWidth="1.6" fill={hasSev1 ? 'rgba(244,63,94,0.12)' : 'rgba(78,222,163,0.10)'} />
+          <path d="M12 7 V13" stroke={hasSev1 ? 'var(--color-noc-rose)' : 'var(--color-noc-emerald)'} strokeWidth="1.8" strokeLinecap="round" />
+          <circle cx="12" cy="17" r="1.1" fill={hasSev1 ? 'var(--color-noc-rose)' : 'var(--color-noc-emerald)'} />
         </svg>
         <div className="min-w-0">
           <div className="flex items-baseline gap-2">

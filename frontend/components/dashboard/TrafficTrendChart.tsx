@@ -37,18 +37,18 @@ export function TrafficTrendChart({ data }: { data: TrafficHistoryPoint[] }) {
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={data} margin={{ top: 8, right: 24, bottom: 0, left: 0 }}>
               <CartesianGrid strokeDasharray="2 6" stroke="rgba(148,163,184,0.16)" vertical={false} />
-              <XAxis dataKey="time" tick={{ fill: '#a3aab3', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={{ stroke: 'rgba(87,172,191,0.35)' }} tickLine={false} interval={3} tickMargin={8} height={32} />
-              <YAxis tick={{ fill: '#a3aab3', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" domain={[0, domainMax]} tickFormatter={formatGbpsTick} width={60} />
+              <XAxis dataKey="time" tick={{ fill: 'var(--color-text-secondary)', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={{ stroke: 'rgba(87,172,191,0.35)' }} tickLine={false} interval={3} tickMargin={8} height={32} />
+              <YAxis tick={{ fill: 'var(--color-text-secondary)', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" domain={[0, domainMax]} tickFormatter={formatGbpsTick} width={60} />
               <Tooltip
                 contentStyle={{ background: 'rgba(2,2,2,0.94)', border: '1px solid rgba(87,172,191,0.35)', borderRadius: '0.5rem', backdropFilter: 'blur(10px)' }}
-                labelStyle={{ color: '#57ACBF', fontFamily: 'var(--font-jetbrains)', fontSize: '0.6875rem' }}
-                itemStyle={{ color: '#d4e4fa', fontFamily: 'var(--font-jetbrains)', fontSize: '0.75rem' }}
+                labelStyle={{ color: 'var(--color-noc-cyan)', fontFamily: 'var(--font-jetbrains)', fontSize: '0.6875rem' }}
+                itemStyle={{ color: 'var(--color-text-primary)', fontFamily: 'var(--font-jetbrains)', fontSize: '0.75rem' }}
                 formatter={(v) => `${Number(v).toFixed(2)} Gbps`}
               />
               <Legend wrapperStyle={{ fontFamily: 'var(--font-jetbrains)', fontSize: '0.6875rem' }} />
-              <Line type="monotone" dataKey="traffic_in_gbps" name="Down" stroke="#57ACBF" strokeWidth={3} dot={false} />
-              <Line type="monotone" dataKey="traffic_out_gbps" name="Up" stroke="#A3D0D8" strokeWidth={3} dot={false} />
-              <Line type="monotone" dataKey="total_gbps" name="Total" stroke="#ffffff" strokeWidth={2.5} strokeDasharray="4 3" dot={false} />
+              <Line type="monotone" dataKey="traffic_in_gbps" name="Down" stroke="var(--color-noc-cyan)" strokeWidth={3} dot={false} />
+              <Line type="monotone" dataKey="traffic_out_gbps" name="Up" stroke="var(--color-noc-cyan-soft)" strokeWidth={3} dot={false} />
+              <Line type="monotone" dataKey="total_gbps" name="Total" stroke="var(--color-text-primary)" strokeWidth={2.5} strokeDasharray="4 3" dot={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>

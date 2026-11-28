@@ -9,10 +9,10 @@ import { useTranslation } from '@/lib/i18n';
 import type { RxDistribution } from '@/lib/mock-data';
 
 const COLORS: Record<string, string> = {
-  normal: '#4EDEA3',
-  warning: '#F59E0B',
-  critical: '#F43F5E',
-  very_critical: '#dc2626',
+  normal: 'var(--color-noc-emerald)',
+  warning: 'var(--color-noc-amber)',
+  critical: 'var(--color-noc-rose)',
+  very_critical: 'var(--color-noc-red-deep)',
 };
 
 /** Glass tooltip, shared with the donut panel next to it. */
@@ -87,7 +87,7 @@ export function RxDistributionChart({ data }: Props) {
               <CartesianGrid strokeDasharray="2 6" stroke="rgba(148,163,184,0.08)" vertical={false} />
               <XAxis
                 dataKey="range"
-                tick={{ fill: '#7D8FA9', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }}
+                tick={{ fill: 'var(--color-text-muted)', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }}
                 axisLine={{ stroke: 'rgba(87,172,191,0.18)' }}
                 tickLine={false}
                 angle={-20}
@@ -95,14 +95,14 @@ export function RxDistributionChart({ data }: Props) {
                 height={38}
               />
               <YAxis
-                tick={{ fill: '#7D8FA9', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }}
+                tick={{ fill: 'var(--color-text-muted)', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }}
                 axisLine={false}
                 tickLine={false}
               />
               <Tooltip
                 contentStyle={TOOLTIP_STYLE}
                 labelStyle={{
-                  color: '#57ACBF',
+                  color: 'var(--color-noc-cyan)',
                   fontFamily: 'var(--font-jetbrains)',
                   fontSize: '0.6875rem',
                   letterSpacing: '0.06em',
@@ -110,7 +110,7 @@ export function RxDistributionChart({ data }: Props) {
                   marginBottom: '0.25rem',
                 }}
                 itemStyle={{
-                  color: '#d4e4fa',
+                  color: 'var(--color-text-primary)',
                   fontFamily: 'var(--font-jetbrains)',
                   fontSize: '0.75rem',
                   padding: 0,
@@ -129,7 +129,7 @@ export function RxDistributionChart({ data }: Props) {
                   label={{
                     value: t.rxThresholdLine,
                     position: 'insideTopRight',
-                    fill: '#F59E0B',
+                    fill: 'var(--color-noc-amber)',
                     fontSize: 9,
                     fontFamily: 'var(--font-jetbrains)',
                   }}
@@ -152,7 +152,7 @@ export function RxDistributionChart({ data }: Props) {
                   dataKey="count"
                   position="top"
                   offset={8}
-                  fill="#7D8FA9"
+                  fill="var(--color-text-muted)"
                   fontSize={10}
                   fontFamily="var(--font-jetbrains)"
                 />

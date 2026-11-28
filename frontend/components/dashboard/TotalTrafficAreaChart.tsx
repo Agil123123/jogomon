@@ -58,20 +58,20 @@ export function TotalTrafficAreaChart({ data, currentInGbps = 8.86, currentOutGb
           </div>
 
           {/* Live Outbound */}
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-[#A3D0D8]/10 border border-[#A3D0D8]/20 font-mono text-xs">
-            <span className="w-2 h-2 rounded-full bg-[#A3D0D8]" />
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-noc-cyan-soft/10 border border-noc-cyan-soft/20 font-mono text-xs">
+            <span className="w-2 h-2 rounded-full bg-noc-cyan-soft" />
             <span className="text-text-muted">{t.trafficUpload}:</span>
-            <span className="font-bold text-[#A3D0D8]">{currentOutGbps.toFixed(2)} Gbps</span>
+            <span className="font-bold text-noc-cyan-soft">{currentOutGbps.toFixed(2)} Gbps</span>
           </div>
 
           {/* Peak Total */}
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-white/[0.03] border border-white/[0.06] font-mono text-xs">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-white/[0.03] border border-border font-mono text-xs">
             <span className="text-text-muted">{t.metricTrafficPeak}:</span>
             <span className="font-bold text-noc-amber">{peakTotal.toFixed(2)} Gbps</span>
           </div>
 
           {/* Time range selector */}
-          <div className="flex bg-white/[0.04] p-0.5 rounded-md border border-white/[0.06]">
+          <div className="flex bg-white/[0.04] p-0.5 rounded-md border border-border">
             {(['6h', '12h', '24h'] as const).map((r) => (
               <button
                 key={r}
@@ -100,14 +100,14 @@ export function TotalTrafficAreaChart({ data, currentInGbps = 8.86, currentOutGb
             <defs>
               {/* Cyan gradient for Download / Inbound */}
               <linearGradient id="colorTrafficIn" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#57ACBF" stopOpacity={0.4} />
-                <stop offset="95%" stopColor="#57ACBF" stopOpacity={0.0} />
+                <stop offset="5%" stopColor="var(--color-noc-cyan)" stopOpacity={0.4} />
+                <stop offset="95%" stopColor="var(--color-noc-cyan)" stopOpacity={0.0} />
               </linearGradient>
 
               {/* Emerald gradient for Upload / Outbound */}
               <linearGradient id="colorTrafficOut" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#A3D0D8" stopOpacity={0.35} />
-                <stop offset="95%" stopColor="#A3D0D8" stopOpacity={0.0} />
+                <stop offset="5%" stopColor="var(--color-noc-cyan-soft)" stopOpacity={0.35} />
+                <stop offset="95%" stopColor="var(--color-noc-cyan-soft)" stopOpacity={0.0} />
               </linearGradient>
             </defs>
 
@@ -119,13 +119,13 @@ export function TotalTrafficAreaChart({ data, currentInGbps = 8.86, currentOutGb
 
             <XAxis
               dataKey="time"
-              tick={{ fill: '#94A3B8', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }}
+              tick={{ fill: 'var(--color-text-muted)', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }}
               axisLine={{ stroke: 'rgba(148,163,184,0.1)' }}
               tickLine={false}
             />
 
             <YAxis
-              tick={{ fill: '#94A3B8', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }}
+              tick={{ fill: 'var(--color-text-muted)', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }}
               axisLine={false}
               tickLine={false}
               unit=" G"
@@ -149,14 +149,14 @@ export function TotalTrafficAreaChart({ data, currentInGbps = 8.86, currentOutGb
                       </span>
                       <span className="font-bold">{d.traffic_in_gbps.toFixed(2)} Gbps</span>
                     </div>
-                    <div className="flex items-center justify-between text-[#A3D0D8]">
+                    <div className="flex items-center justify-between text-noc-cyan-soft">
                       <span className="flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-[#A3D0D8]" />
+                        <span className="w-2 h-2 rounded-full bg-noc-cyan-soft" />
                         <span>{t.trafficUpload}:</span>
                       </span>
                       <span className="font-bold">{d.traffic_out_gbps.toFixed(2)} Gbps</span>
                     </div>
-                    <div className="flex items-center justify-between text-text-primary pt-1 border-t border-white/[0.06] font-bold">
+                    <div className="flex items-center justify-between text-text-primary pt-1 border-t border-border font-bold">
                       <span>{t.chartTotal}:</span>
                       <span className="text-noc-amber">{d.total_gbps.toFixed(2)} Gbps</span>
                     </div>
@@ -169,7 +169,7 @@ export function TotalTrafficAreaChart({ data, currentInGbps = 8.86, currentOutGb
             <Area
               type="monotone"
               dataKey="traffic_in_gbps"
-              stroke="#57ACBF"
+              stroke="var(--color-noc-cyan)"
               strokeWidth={2.5}
               fillOpacity={1}
               fill="url(#colorTrafficIn)"
@@ -180,7 +180,7 @@ export function TotalTrafficAreaChart({ data, currentInGbps = 8.86, currentOutGb
             <Area
               type="monotone"
               dataKey="traffic_out_gbps"
-              stroke="#A3D0D8"
+              stroke="var(--color-noc-cyan-soft)"
               strokeWidth={2}
               fillOpacity={1}
               fill="url(#colorTrafficOut)"
@@ -198,7 +198,7 @@ export function TotalTrafficAreaChart({ data, currentInGbps = 8.86, currentOutGb
             <span>{t.trafficDownload} ({t.labelDown})</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="w-3 h-1 rounded bg-[#A3D0D8]" />
+            <span className="w-3 h-1 rounded bg-noc-cyan-soft" />
             <span>{t.trafficUpload} ({t.labelUp})</span>
           </div>
         </div>

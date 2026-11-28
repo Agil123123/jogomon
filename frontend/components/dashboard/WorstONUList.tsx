@@ -15,7 +15,7 @@ export function WorstONUList({ data }: Props) {
   return (
     <div className="noc-card overflow-hidden">
       {/* Card Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-border">
         <div className="flex flex-col items-start gap-1">
           <div className="w-2 h-2 rounded-full bg-noc-rose animate-pulse" />
           <h3 className="section-title">{t.worstOnuTitle}</h3>
@@ -42,7 +42,7 @@ export function WorstONUList({ data }: Props) {
             <div
               key={onu.id}
               className={cn(
-                'flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-white/[0.02]',
+                'flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-surface-2',
                 classification === 'very_critical' && 'border-l-2 border-noc-red-deep bg-noc-rose/[0.02]',
                 classification === 'critical' && 'border-l-2 border-noc-rose',
               )}

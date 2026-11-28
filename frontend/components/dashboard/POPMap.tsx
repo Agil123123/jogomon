@@ -33,10 +33,10 @@ export function POPMap({ olts, groups, selectedGroup, onSelectGroup }: Props) {
           <h3 className="section-title">Sebaran POP / OLT</h3>
           <p className="section-subtitle">Purworejo — Kebumen — Klaten · klik marker untuk filter grup</p>
         </div>
-        <span className="chart-chip" style={{ color: '#57ACBF' }}>{olts.length} OLT</span>
+        <span className="chart-chip" style={{ color: 'var(--color-noc-cyan)' }}>{olts.length} OLT</span>
       </div>
 
-      <div className="relative mt-3 h-64 overflow-hidden rounded-2xl border border-white/[0.06] bg-[#020202]/60">
+      <div className="relative mt-3 h-64 overflow-hidden rounded-2xl border border-border bg-surface-2">
         {/* schematic grid + backbone */}
         <div className="absolute inset-0" aria-hidden="true"
           style={{ backgroundImage: 'linear-gradient(rgba(87,172,191,0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(87,172,191,0.07) 1px, transparent 1px)', backgroundSize: '28px 28px' }} />
@@ -81,7 +81,7 @@ export function POPMap({ olts, groups, selectedGroup, onSelectGroup }: Props) {
               aria-pressed={active}
               className={cn(
                 'rounded-xl border p-2 text-left transition-colors',
-                active ? 'border-noc-cyan/50 bg-noc-cyan/10' : 'border-white/[0.06] bg-white/[0.02] hover:border-noc-cyan/25'
+                active ? 'border-noc-cyan/50 bg-noc-cyan/10' : 'border-border bg-surface-2 hover:border-noc-cyan/25'
               )}
             >
               <span className="block truncate font-mono text-[0.65rem] uppercase tracking-wider text-text-secondary">{g.group}</span>

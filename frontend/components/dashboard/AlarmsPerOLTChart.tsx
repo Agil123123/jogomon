@@ -16,7 +16,7 @@ export function AlarmsPerOLTChart({ data }: { data: OLTSummary[] }) {
           <h3 className="section-title">Alarm per OLT</h3>
           <p className="section-subtitle">Alarm aktif per perangkat</p>
         </div>
-        <span className="chart-chip" style={{ color: '#F43F5E' }}>{total} aktif</span>
+        <span className="chart-chip" style={{ color: 'var(--color-noc-rose)' }}>{total} aktif</span>
       </div>
       {/* List TINGGI TETAP 282px (~8 baris) + scroll internal, dipasangkan
           dengan histogram Sebaran Daya (~344px): 282 = 344 - header/padding
@@ -33,7 +33,7 @@ export function AlarmsPerOLTChart({ data }: { data: OLTSummary[] }) {
                 className="h-full rounded-full"
                 style={{
                   width: `${(olt.active_alarms / max) * 100}%`,
-                  background: olt.active_alarms > 0 ? '#F43F5E' : 'rgba(148,163,184,0.25)',
+                  background: olt.active_alarms > 0 ? 'var(--color-noc-rose)' : 'rgba(148,163,184,0.25)',
                 }}
               />
             </div>

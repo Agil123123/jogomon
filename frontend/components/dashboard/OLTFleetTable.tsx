@@ -53,7 +53,7 @@ export function OLTFleetTable({ data }: Props) {
 
   return (
     <div className="noc-card overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-border">
         <div className="flex items-center gap-2">
           <div className="beacon beacon-online" />
           <h3 className="section-title">{t.oltFleetTitle}</h3>
@@ -76,7 +76,7 @@ export function OLTFleetTable({ data }: Props) {
           </thead>
           <tbody>
             {sortedData.map((olt) => (
-              <tr key={olt.id} className="hover:bg-white/[0.02] transition-colors">
+              <tr key={olt.id} className="hover:bg-surface-2 transition-colors">
                 <td>
                   <div className="flex items-center gap-2">
                     <div className={getBeaconClass(olt.status)} />
@@ -134,11 +134,11 @@ export function OLTFleetTable({ data }: Props) {
                 <td>
                   {(() => {
                     const pct = olt.total_onu > 0 ? Math.round((olt.online_onu / olt.total_onu) * 100) : 0;
-                    const color = pct >= 95 ? '#4EDEA3' : pct >= 85 ? '#F59E0B' : '#F43F5E';
+                    const color = pct >= 95 ? 'var(--color-noc-emerald)' : pct >= 85 ? 'var(--color-noc-amber)' : 'var(--color-noc-rose)';
                     return (
                       <div className="flex min-w-24 items-center gap-2">
                         <span className="h-2 w-2 flex-shrink-0 rounded-full" style={{ background: color }} aria-hidden="true" />
-                        <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.08]">
+                        <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2">
                           <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: color }} />
                         </span>
                         <span className="font-mono text-xs font-semibold text-text-primary tabular-nums">{pct}%</span>
