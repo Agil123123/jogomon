@@ -653,6 +653,84 @@ def parse_jl04l3_onu_auth_info(text: str) -> dict[int, dict[int, str]]:
     return result
 
 
+# --------------------------------------------------------------------------
+# Dialek G02ID (HSGQ G02ID GPON, CLI Huawei-style)
+# --------------------------------------------------------------------------
+#
+# Tabel `show ont-info all` (per port, di subtree `interface gpon <port>`):
+#   PON/ONU  Serial  State  Run State  Config State  Match State
+#   Last Link down reason  ONT Name
+# Kolom dipisah ≥2 spasi; nama ONT boleh berisi spasi tunggal
+# ("MASJID AL MUKHAYAT NGANGKRUK") jadi split di \s{2,} aman. Alasan down
+# biasanya kosong (7 field); kalau ada, nama jadi field ke-8.
+# Status: Run State "Online" → ONLINE; State "Inactive" → OFFLINE;
+# sisanya (Active tapi Initial = masih ranging/auth) → UNKNOWN.
+# Nama ONT direkam apa adanya, termasuk placeholder "ONT01/002" (lapisan
+# audit yang menandai placeholder, bukan parser).
+#
+# Tabel `show ont-optical all` (hanya ONT online):
+#   PON/ONU  ONT-SN  Temp  Voltage  Bias  Tx power  Rx power  OLT Rx  ONT-Name
+# Tiga float terakhir dalam rentang dBm adalah (tx, rx, olt_rx) — Temp
+# bilangan bulat (tak tertangkap _FLOAT_RE), Voltage/Bias ikut tertangkap
+# tapi selalu mendahului ketiganya. Sama pola dengan parser optik EPON/JL04-L3.
+
+_G02ID_ONT_KEY_RE = re.compile(r"^\s*(\d{1,3})\s*/\s*(\d{1,3})\b")
+
+
+def parse_g02id_ont_info(port: int, text: str) -> dict[int, ONUData]:
+    """Peta onu_id → ONUData dari `show ont-info all` satu port GPON."""
+    result: dict[int, ONUData] = {}
+    for line in _clean_lines(text):
+        m = _G02ID_ONT_KEY_RE.match(line)
+        if not m or int(m.group(1)) != port:
+            continue
+        onu_id = int(m.group(2))
+        parts = [p for p in re.split(r"\s{2,}", line.strip()) if p]
+        if len(parts) < 7:
+            continue
+        serial = parts[1] if parts[1] else None
+        state = parts[2]
+        run_state = parts[3]
+        # Field ke-7 = nama bila alasan down kosong, field ke-8 bila ada.
+        name = parts[7] if len(parts) >= 8 else parts[6]
+        name = name.strip() or None
+
+        status = map_onu_status(run_state)
+        if state.lower() == "inactive":
+            status = DeviceStatus.OFFLINE
+
+        result[onu_id] = ONUData(
+            onu_id=onu_id,
+            serial_number=serial,
+            name=name,
+            status=status,
+        )
+    return result
+
+
+def parse_g02id_ont_optical(port: int, text: str) -> dict[int, OpticalReading]:
+    """Peta onu_id → OpticalReading dari `show ont-optical all` satu port.
+
+    Tiga float terakhir dalam rentang dBm = (tx, rx, olt_rx).
+    """
+    result: dict[int, OpticalReading] = {}
+    for line in _clean_lines(text):
+        m = _G02ID_ONT_KEY_RE.match(line)
+        if not m or int(m.group(1)) != port:
+            continue
+        onu_id = int(m.group(2))
+        floats = [
+            f
+            for f in map(float, _FLOAT_RE.findall(line))
+            if _OPTICAL_MIN <= f <= _OPTICAL_MAX
+        ]
+        tx = rx = olt_rx = None
+        if len(floats) >= 3:
+            tx, rx, olt_rx = floats[-3], floats[-2], floats[-1]
+        result[onu_id] = OpticalReading(rx=rx, tx=tx, olt_rx=olt_rx)
+    return result
+
+
 def _mac_address(line: str) -> str | None:
     m = re.search(r"\b([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\b", line)
     return m.group(1).lower() if m else None
@@ -800,4 +878,6 @@ __all__ = [
     "parse_epon_onu_info",
     "parse_epon_optical",
     "parse_alarm_history",
+    "parse_g02id_ont_info",
+    "parse_g02id_ont_optical",
 ]

@@ -133,6 +133,40 @@ CMD_JL04L3_VERSION = "show version"
 CMD_JL04L3_ONU_AUTH_INFO = "show onu auth-info all"
 
 # --------------------------------------------------------------------------
+# Dialek G02ID (HSGQ G02ID GPON, mis. firmware V1.1.4ID — CLI Huawei-style)
+# --------------------------------------------------------------------------
+#
+# Beda total dari dialek GPON/EPON/JL04-L3: perintah `show` global GPON maupun
+# EPON (`show pon state`, `show onu info`, `show pon-info`, `show onu-info`)
+# ditolak "Unknown command". Tabel ONT ada di subtree `interface gpon <port>`:
+#   `show ont-info all`    (PON/ONU, Serial, State, Run State, ONT Name)
+#   `show ont-optical all` (PON/ONU, ONT-SN, Temp, Voltage, Bias,
+#                            Tx power, Rx power, OLT Rx, ONT-Name)
+# `show ont-info` / `show ont-optical` tanpa argumen = "Command incomplete";
+# butuh `all` atau ID ONT (0-127). Port kosong menjawab
+# "In port N, the total of ONTs are: 0, online: 0" (ont-info) /
+# "Error, not found any online ont" (ont-optical).
+# Masuk mode config: bare "configure" ("configure terminal" → incomplete).
+# Kunci ONU-nya "<port>/<onu>" (mis. "1/0"), jadi slot dipatok 0 saat dipetakan
+# ke model (slot, port) — sama seperti EPON/JL04-L3.
+# Login SSH langsung ke prompt `>` (tanpa login CLI interaktif, seperti Mirit).
+# `show version` di enable mode memberi firmware (Software Version).
+
+# Masuk privileged + config mode. Wajib di G02ID; "configure terminal" incomplete.
+CMD_G02ID_ENTER: tuple[str, ...] = ("enable", "configure")
+CMD_G02ID_VERSION = "show version"
+CMD_G02ID_ONT_INFO = "show ont-info all"
+CMD_G02ID_ONT_OPTICAL = "show ont-optical all"
+
+# Jumlah maksimum port GPON pada chassis G02ID (model ini 2 port: gpon 1-2).
+G02ID_PON_PORT_MAX = 4
+
+
+def cmd_g02id_interface(port: int) -> str:
+    """Masuk subtree konfigurasi satu port GPON."""
+    return f"interface gpon {port}"
+
+# --------------------------------------------------------------------------
 # OID SNMP
 # --------------------------------------------------------------------------
 
@@ -351,4 +385,10 @@ __all__ = [
     "CMD_JL04L3_ONU_OPM",
     "CMD_JL04L3_VERSION",
     "CMD_JL04L3_ONU_AUTH_INFO",
+    "CMD_G02ID_ENTER",
+    "CMD_G02ID_VERSION",
+    "CMD_G02ID_ONT_INFO",
+    "CMD_G02ID_ONT_OPTICAL",
+    "G02ID_PON_PORT_MAX",
+    "cmd_g02id_interface",
 ]

@@ -172,6 +172,14 @@ class HSGQSshCollector:
                 outputs = {cmd: self._run(chan, cmd) for cmd in k.COLLECT_COMMANDS}
                 snap = self._build_snapshot(outputs)
 
+                # G02ID terdeteksi dini dari firmware: perintah GPON/EPON/JL04-L3
+                # semua ditolak device ini, jadi langsung ke dialeknya (hemat
+                # waktu — tanpa ini tiap poll membakar 3 jalur fallback dulu).
+                if snap.onu_count == 0 and snap.firmware and "G02ID" in snap.firmware.upper():
+                    g02id = self._collect_g02id(chan)
+                    if g02id.onu_count:
+                        snap = g02id
+
                 # Fallback dialek EPON: firmware EPON menolak perintah `show` global
                 # GPON, jadi jalur di atas tidak menemukan ONU (kadang malah memicu
                 # PON hantu dari teks error). Pemicunya jumlah ONU, bukan sekadar
@@ -184,6 +192,10 @@ class HSGQSshCollector:
                     jl04l3 = self._collect_jl04l3(chan)
                     if jl04l3.onu_count:
                         snap = jl04l3
+                if snap.onu_count == 0:
+                    g02id = self._collect_g02id(chan)
+                    if g02id.onu_count:
+                        snap = g02id
 
             try:
                 chan.close()
@@ -351,6 +363,75 @@ class HSGQSshCollector:
 
         logger.info(
             "SSH poll %s (JL04-L3): %d PON, %d ONU",
+            self._name,
+            len(snap.pons),
+            snap.onu_count,
+        )
+        return snap
+
+    def _collect_g02id(self, chan: paramiko.Channel) -> OLTSnapshot:
+        """Kumpulkan snapshot lewat dialek G02ID (HSGQ G02ID GPON, CLI Huawei).
+
+        `show version` di enable mode (firmware), lalu masuk configure dan
+        untuk tiap port GPON masuk subtree `interface gpon <port>`:
+        `show ont-info all` (status + serial + nama) + `show ont-optical all`
+        (Tx/Rx/OLT-Rx). Port yang tidak ada ditolak "Unknown command" saat
+        masuk subtree — dilewati. Port kosong (0 ONT) tetap dibuat PONData
+        OFFLINE 0 ONU supaya dashboard menampilkan portnya.
+        Jarak (distance) tidak ada di tabel ringkas; per-ONT `show ont-info
+        <id>` terlalu lambat untuk siklus poll, jadi dibiarkan None.
+        """
+        # `end` dulu: kalau jalur fallback sebelumnya meninggalkan sesi di
+        # mode configure, `enable`+`configure` dari sana bisa gagal.
+        self._run(chan, "end", wait=_SETUP_WAIT)
+        snap = OLTSnapshot(protocol=self.protocol, reachable=True)
+        version_raw = self._run(chan, k.CMD_G02ID_VERSION)
+        snap.firmware = parser.parse_firmware(version_raw)
+        snap.uptime = parser.parse_uptime_seconds(version_raw)
+
+        for cmd in k.CMD_G02ID_ENTER:
+            self._run(chan, cmd, wait=_SETUP_WAIT)
+        for cmd in k.CMD_DISABLE_PAGING:
+            self._run(chan, cmd, wait=_SETUP_WAIT)
+
+        for port in range(1, k.G02ID_PON_PORT_MAX + 1):
+            enter_raw = self._run(chan, k.cmd_g02id_interface(port), wait=_SETUP_WAIT)
+            low = enter_raw.lower()
+            if "unknown command" in low or "invalid" in low:
+                continue
+            ont_raw = self._run(chan, k.CMD_G02ID_ONT_INFO, idle=_EPON_CMD_IDLE)
+            onus = parser.parse_g02id_ont_info(port, ont_raw)
+            opt_raw = self._run(chan, k.CMD_G02ID_ONT_OPTICAL, idle=_EPON_CMD_IDLE)
+            optical = parser.parse_g02id_ont_optical(port, opt_raw)
+            for onu_id, reading in optical.items():
+                onu = onus.get(onu_id)
+                if onu is None:
+                    onu = ONUData(onu_id=onu_id, status=DeviceStatus.UNKNOWN)
+                    onus[onu_id] = onu
+                if reading.rx is not None:
+                    onu.rx_power = reading.rx
+                if reading.tx is not None:
+                    onu.tx_power = reading.tx
+                if reading.olt_rx is not None:
+                    onu.olt_rx_power = reading.olt_rx
+
+            status = (
+                PortStatus.ONLINE
+                if any(o.status is DeviceStatus.ONLINE for o in onus.values())
+                else PortStatus.OFFLINE
+            )
+            snap.pons.append(
+                PONData(
+                    slot=0,
+                    port=port,
+                    status=status,
+                    onus=[onus[i] for i in sorted(onus)],
+                )
+            )
+            self._run(chan, "exit", wait=_SETUP_WAIT)
+
+        logger.info(
+            "SSH poll %s (G02ID): %d PON, %d ONU",
             self._name,
             len(snap.pons),
             snap.onu_count,
