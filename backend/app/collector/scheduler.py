@@ -19,8 +19,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.websocket import broadcast_event
-from app.collector.adapters.hsgq import build_collectors
-from app.collector.base import CollectorError, OLTSnapshot, ONUData, PONData, UplinkData
+from app.collector.adapters.cdata import build_collectors as build_cdata_collectors
+from app.collector.adapters.hsgq import build_collectors as build_hsgq_collectors
+from app.collector.base import Collector, CollectorError, OLTSnapshot, ONUData, PONData, UplinkData
 from app.config import settings
 from app.database import async_session
 from app.models import (
@@ -144,13 +145,32 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _ordered_collectors(olt: OLT) -> list[Collector]:
+    """Semua collector aktif, urut preferensi: SSH -> Telnet -> Web -> SNMP.
+
+    SNMP selalu terakhir karena hanya suplemen trafik (lihat poll_olt).
+    HSGQ mengembalikan [SSH, Telnet, SNMP]; C-Data mengembalikan [Web].
+    Web disisipkan sebelum SNMP supaya OLT web+SNMP tetap dapat suplemen.
+    """
+    cols = build_hsgq_collectors(olt)
+    web = build_cdata_collectors(olt)
+    if not web:
+        return cols
+    snmp_idx = next(
+        (i for i, c in enumerate(cols) if c.protocol is PollingProtocol.SNMP), None
+    )
+    if snmp_idx is None:
+        return cols + web
+    return cols[:snmp_idx] + web + cols[snmp_idx:]
+
+
 async def poll_olt(olt_id: uuid.UUID) -> None:
-    """Poll satu OLT: SSH → SNMP, persist, evaluasi alarm, broadcast."""
+    """Poll satu OLT: SSH -> Telnet -> Web -> SNMP, persist, evaluasi alarm, broadcast."""
     async with async_session() as db:
         olt = await db.get(OLT, olt_id)
         if olt is None:
             return
-        collectors = build_collectors(olt)
+        collectors = _ordered_collectors(olt)
         if not collectors:
             logger.warning("OLT %s (%s) tidak punya protokol aktif", olt.name, olt.ip_address)
             return
@@ -214,7 +234,7 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
                 # A reachable SSH/Telnet snapshot may still lack traffic counters.
                 # Let following SNMP collector supplement uplink traffic.
                 if not (
-                    collector.protocol in (PollingProtocol.SSH, PollingProtocol.TELNET)
+                    collector.protocol in (PollingProtocol.SSH, PollingProtocol.TELNET, PollingProtocol.WEB)
                     and olt.snmp_enabled
                     and not (snap.traffic_in_mbps or snap.traffic_out_mbps)
                 ):
@@ -223,7 +243,7 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
         if snapshot is None or not snapshot.reachable:
             # Semua protokol gagal → OLT offline + satu alarm SEV-1.
             olt.status = DeviceStatus.OFFLINE
-            olt.last_error = last_error or "tidak merespons SSH/Telnet maupun SNMP"
+            olt.last_error = last_error or "tidak merespons SSH/Telnet/Web maupun SNMP"
             olt.last_poll = _now()
             await db.commit()
             await broadcast_event(

@@ -74,6 +74,7 @@ class PollingProtocol(str, enum.Enum):
     SSH = "ssh"
     SNMP = "snmp"
     TELNET = "telnet"
+    WEB = "web"
 
 
 class PollingStatus(str, enum.Enum):
@@ -153,6 +154,15 @@ class OLT(TimestampMixin, Base):
     telnet_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     telnet_port: Mapped[int] = mapped_column(Integer, default=23, nullable=False)
 
+    # --- Akses Web API (C-Data FD1604S, SSH tanpa shell) ---
+    # Kredensial web SENDIRI (web_username/web_password) — pada .38 factory
+    # default admin/admin, BERBEDA dari password SSH fleet.
+    web_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    web_port: Mapped[int] = mapped_column(Integer, default=80, nullable=False)
+    web_username: Mapped[str | None] = mapped_column(String(64))
+    # Ciphertext Fernet kalau CREDENTIAL_KEY diset; plain-text kalau tidak (dev only).
+    web_password: Mapped[str | None] = mapped_column(Text)
+
     # --- Akses SNMP ---
     snmp_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     snmp_version: Mapped[str] = mapped_column(String(10), default="v2c", nullable=False)
@@ -186,6 +196,7 @@ class OLT(TimestampMixin, Base):
         CheckConstraint(
             "telnet_port > 0 AND telnet_port <= 65535", name="ck_olt_telnet_port"
         ),
+        CheckConstraint("web_port > 0 AND web_port <= 65535", name="ck_olt_web_port"),
         Index("ix_olts_group_status", "group", "status"),
     )
 
