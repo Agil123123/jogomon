@@ -7,7 +7,7 @@
 
 
 /* --- Tailwind Theme Inline --- */
-@theme inline {
+@theme {
   /* Surface Architecture */
   --color-surface-base: #020202;
   --color-surface-dim: #0c0e10;
@@ -46,15 +46,15 @@
 .noc-card,
 .noc-card-glow,
 .noc-card-critical {
-  background: #191c1f;
+  background: var(--color-surface-1);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  border-color: #30353a;
+  border-color: var(--color-border);
   box-shadow: none;
 }
 
 .noc-card:hover {
-  border-color: #454c52;
+  border-color: var(--color-border-strong);
 }
 
 .ambient-glow {
@@ -63,10 +63,10 @@
 
 .metric-card,
 .chart-card {
-  background: #191c1f;
+  background: var(--color-surface-1);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  border-color: #30353a;
+  border-color: var(--color-border);
 }
 
 .metric-card::before,
@@ -82,7 +82,7 @@
 .metric-card:focus-within,
 .chart-card:hover,
 .chart-card:focus-within {
-  border-color: #454c52;
+  border-color: var(--color-border-strong);
   box-shadow: none;
   transform: none;
 }
@@ -95,7 +95,7 @@
 
 
 /* Neutral charcoal/slate surfaces; telemetry colors remain reserved for state. */
-@theme inline {
+@theme {
   --color-surface-base: #020202;
   --color-surface-dim: #0c0e10;
   --color-surface-1: #191c1f;
@@ -1681,7 +1681,7 @@ body:has(.wallboard) .ambient-glow {
   z-index: 1;
   flex-shrink: 0;
   padding-right: 0.75rem;
-  background: #102132;
+  background: var(--color-surface-1);
 }
 
 .wall-ticker-mask {
@@ -1719,6 +1719,23 @@ body:has(.wallboard) .ambient-glow {
   }
 }
 
+/* Switcher tema wallboard — 5 dot warna di header. Dot aktif diberi ring
+   cyan + border terang supaya ketahuan dari jauh. Warna dot = warna dasar
+   tiap tema (statis, bukan variabel — dot-nya sendiri yang mewakili tema). */
+.wall-theme-dot {
+  width: 1rem;
+  height: 1rem;
+  border-radius: 9999px;
+  border: 2px solid var(--color-border-strong);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.wall-theme-dot[data-active="true"] {
+  border-color: var(--color-text-primary);
+  box-shadow: 0 0 0 2px var(--color-noc-cyan);
+}
+
 /* Banner ONU terputus (mode TV). Strip ramping di ATAS layar — ganti modal
    tengah yang menutupi panel monitoring. Tanpa backdrop (wallboard tetap
    terlihat penuh); hanya strip ini yang menimpa baris header selama tampil.
@@ -1737,7 +1754,7 @@ body:has(.wallboard) .ambient-glow {
   padding: 0.55rem 1rem;
   border-bottom: 2px solid var(--color-noc-rose);
   border-left: 6px solid var(--color-noc-rose);
-  background: #102132;
+  background: var(--color-surface-1);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
   animation: wall-popup-in 0.25s ease-out;
 }
@@ -1881,7 +1898,7 @@ body:has(.wallboard) .ambient-glow {
 
 
 /* Neutral charcoal/slate theme overrides. */
-@theme inline {
+@theme {
   --color-surface-base: #020202;
   --color-surface-dim: #0c0e10;
   --color-surface-1: #191c1f;
@@ -1907,10 +1924,10 @@ body:has(.wallboard) .ambient-glow {
 .noc-card-critical,
 .metric-card,
 .chart-card {
-  background: #191c1f;
+  background: var(--color-surface-1);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  border-color: #30353a;
+  border-color: var(--color-border);
   box-shadow: none;
 }
 
@@ -1919,7 +1936,7 @@ body:has(.wallboard) .ambient-glow {
 .metric-card:focus-within,
 .chart-card:hover,
 .chart-card:focus-within {
-  border-color: #454c52;
+  border-color: var(--color-border-strong);
   box-shadow: none;
   transform: none;
 }
@@ -1943,10 +1960,10 @@ body:has(.wallboard) .ambient-glow {
 .noc-card-critical,
 .metric-card,
 .chart-card {
-  background: #191c1f;
+  background: var(--color-surface-1);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  border-color: #30353a;
+  border-color: var(--color-border);
   box-shadow: none;
 }
 
@@ -1955,7 +1972,7 @@ body:has(.wallboard) .ambient-glow {
 .metric-card:focus-within,
 .chart-card:hover,
 .chart-card:focus-within {
-  border-color: #454c52;
+  border-color: var(--color-border-strong);
   box-shadow: none;
   transform: none;
 }
@@ -2036,7 +2053,7 @@ body:has(.wallboard) .ambient-glow {
      red = critical, amber = warning, cyan = info, green = normal only.
    Secondary text floor stays #8b949e — never dimmer (a11y).
    ============================================================ */
-@theme inline {
+@theme {
   --color-surface-base: #020202;
   --color-surface-dim: #020202;
   --color-surface-1: rgba(16, 33, 50, 0.88);
@@ -2207,7 +2224,7 @@ body {
    Palette kept from the same family, now fully opaque:
    page #0A1622, panels #102132, borders #22405A, cyan #57ACBF.
    ============================================================ */
-@theme inline {
+@theme {
   --color-surface-base: #0A1622;
   --color-surface-dim: #0C1A28;
   --color-surface-1: #102132;
@@ -2225,6 +2242,9 @@ body {
   --color-text-primary: #eef4f6;
   --color-text-secondary: #a3aab3;
   --color-text-muted: #8b949e;
+  --color-border: #22405A;
+  --color-border-strong: #3E7A8C;
+  --color-noc-cyan-soft: #A3D0D8;
 }
 
 :root {
@@ -2235,7 +2255,7 @@ body {
 
 /* Plain solid page background — no gradient wash, no fixed layer. */
 body {
-  background-color: #0A1622;
+  background-color: var(--background);
   background-image: none;
   background-attachment: scroll;
 }
@@ -2255,23 +2275,23 @@ body {
 .metric-card,
 .chart-card,
 .panel {
-  background: #102132;
+  background: var(--color-surface-1);
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  border: 1px solid #22405A;
+  border: 1px solid var(--color-border);
   border-radius: 12px;
   box-shadow: none;
 }
 
-.noc-card-glow { border-color: #2E7D92; }
-.noc-card-critical { border-color: #F43F5E; }
+.noc-card-glow { border-color: var(--color-noc-cyan-dim); }
+.noc-card-critical { border-color: var(--color-noc-rose); }
 
 .noc-card:hover,
 .metric-card:hover,
 .metric-card:focus-within,
 .chart-card:hover,
 .chart-card:focus-within {
-  border-color: #3E7A8C;
+  border-color: var(--color-border-strong);
   box-shadow: none;
   transform: none;
 }
@@ -2285,7 +2305,7 @@ body {
 
 /* Sticky table headers: solid, no blur. */
 .noc-table thead th {
-  background: #0A1622;
+  background: var(--color-surface-base);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -2298,14 +2318,14 @@ body {
 .wall-panel,
 .wall-ticker,
 .wall-control {
-  background: #102132;
+  background: var(--color-surface-1);
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  border: 1px solid #22405A;
+  border: 1px solid var(--color-border);
 }
 
 .wall-tile { border-left: 3px solid var(--wall-accent); }
-.wall-control:hover { background: #1A3348; border-color: #3E7A8C; }
+.wall-control:hover { background: #1A3348; border-color: var(--color-border-strong); }
 
 .wall-row { background: #13273A; }
 .wall-row-critical { background: #2A1A22; }
@@ -2323,4 +2343,152 @@ body {
    berakhir di garis bawah yang sama — by construction. */
 .soc-cell > * {
   height: 100%;
+}
+
+/* ============================================================
+   WALLBOARD THEMES — 5 palet (Gelap, Terang, Hitam, Biru, Hijau)
+   Dipilih via [data-theme] di <html>, diset dari /view, tersimpan
+   di localStorage (`jogomon-wall-theme`). Tanpa data-theme = Gelap
+   (navy flat solid, nilai default di blok @theme terakhir).
+   Semua warna wallboard/kartu/banner/chart mengikuti variabel ini,
+   jadi ganti tema tidak perlu rebuild. Tanpa backdrop-blur (aturan TV).
+   Spesifisitas: html[data-theme] (0,1,1) menang atas :root (0,1,0).
+   ============================================================ */
+
+/* Gelap — sama dengan default (ditulis eksplisit supaya tombol "Gelap"
+   mengembalikan semua variabel ke nilai awal). */
+html[data-theme="dark"] {
+  --color-surface-base: #0A1622;
+  --color-surface-dim: #0C1A28;
+  --color-surface-1: #102132;
+  --color-surface-2: #142A3D;
+  --color-surface-interactive: #1A3348;
+  --color-surface-container: #102132;
+  --color-surface-container-low: #0D1C2A;
+  --color-noc-cyan: #57ACBF;
+  --color-noc-cyan-dim: #3E6C8B;
+  --color-noc-cyan-soft: #A3D0D8;
+  --color-noc-emerald: #4EDEA3;
+  --color-noc-emerald-bright: #10B981;
+  --color-noc-amber: #F59E0B;
+  --color-noc-rose: #F43F5E;
+  --color-noc-red-deep: #dc2626;
+  --color-text-primary: #eef4f6;
+  --color-text-secondary: #a3aab3;
+  --color-text-muted: #8b949e;
+  --color-border: #22405A;
+  --color-border-strong: #3E7A8C;
+  --background: #0A1622;
+  --foreground: #eef4f6;
+  --focus-ring: #57ACBF;
+}
+
+/* Terang (putih) — halaman abu-terang, panel putih, teks gelap.
+   Aksen dibuat lebih gelap supaya kontras di atas putih (AA). */
+html[data-theme="light"] {
+  --color-surface-base: #eef1f4;
+  --color-surface-dim: #e6ebef;
+  --color-surface-1: #ffffff;
+  --color-surface-2: #f1f4f7;
+  --color-surface-interactive: #e2e8ee;
+  --color-surface-container: #ffffff;
+  --color-surface-container-low: #f8fafc;
+  --color-noc-cyan: #0e7490;
+  --color-noc-cyan-dim: #155e75;
+  --color-noc-cyan-soft: #67a8bd;
+  --color-noc-emerald: #047857;
+  --color-noc-emerald-bright: #059669;
+  --color-noc-amber: #b45309;
+  --color-noc-rose: #be123c;
+  --color-noc-red-deep: #b91c1c;
+  --color-text-primary: #0f172a;
+  --color-text-secondary: #475569;
+  --color-text-muted: #64748b;
+  --color-border: #cbd5e1;
+  --color-border-strong: #94a3b8;
+  --background: #eef1f4;
+  --foreground: #0f172a;
+  --focus-ring: #0e7490;
+}
+
+/* Hitam pekat — hitam total, panel nyaris-hitam. Paling hemat mata
+   di ruangan NOC yang gelap. */
+html[data-theme="black"] {
+  --color-surface-base: #000000;
+  --color-surface-dim: #050505;
+  --color-surface-1: #0b0b0b;
+  --color-surface-2: #161616;
+  --color-surface-interactive: #222222;
+  --color-surface-container: #0b0b0b;
+  --color-surface-container-low: #050505;
+  --color-noc-cyan: #57ACBF;
+  --color-noc-cyan-dim: #3E6C8B;
+  --color-noc-cyan-soft: #A3D0D8;
+  --color-noc-emerald: #4EDEA3;
+  --color-noc-emerald-bright: #10B981;
+  --color-noc-amber: #F59E0B;
+  --color-noc-rose: #F43F5E;
+  --color-noc-red-deep: #dc2626;
+  --color-text-primary: #f5f5f5;
+  --color-text-secondary: #a3a3a3;
+  --color-text-muted: #737373;
+  --color-border: #262626;
+  --color-border-strong: #525252;
+  --background: #000000;
+  --foreground: #f5f5f5;
+  --focus-ring: #57ACBF;
+}
+
+/* Biru — gelap bernuansa biru laut, aksen sky-blue. */
+html[data-theme="blue"] {
+  --color-surface-base: #081226;
+  --color-surface-dim: #0a1830;
+  --color-surface-1: #0e2242;
+  --color-surface-2: #123058;
+  --color-surface-interactive: #1a3f6e;
+  --color-surface-container: #0e2242;
+  --color-surface-container-low: #0a1a33;
+  --color-noc-cyan: #38bdf8;
+  --color-noc-cyan-dim: #0284c7;
+  --color-noc-cyan-soft: #7dd3fc;
+  --color-noc-emerald: #34d399;
+  --color-noc-emerald-bright: #10b981;
+  --color-noc-amber: #fbbf24;
+  --color-noc-rose: #fb7185;
+  --color-noc-red-deep: #e11d48;
+  --color-text-primary: #e8f0fe;
+  --color-text-secondary: #9db4d0;
+  --color-text-muted: #7a93b5;
+  --color-border: #1e3a5f;
+  --color-border-strong: #2e5a8c;
+  --background: #081226;
+  --foreground: #e8f0fe;
+  --focus-ring: #38bdf8;
+}
+
+/* Hijau — gelap bernuansa hijau hutan, aksen teal/hijau terang. */
+html[data-theme="green"] {
+  --color-surface-base: #07130d;
+  --color-surface-dim: #0a1a10;
+  --color-surface-1: #0d2417;
+  --color-surface-2: #123322;
+  --color-surface-interactive: #1a4530;
+  --color-surface-container: #0d2417;
+  --color-surface-container-low: #0a1c12;
+  --color-noc-cyan: #2dd4bf;
+  --color-noc-cyan-dim: #0d9488;
+  --color-noc-cyan-soft: #5eead4;
+  --color-noc-emerald: #4ade80;
+  --color-noc-emerald-bright: #22c55e;
+  --color-noc-amber: #fbbf24;
+  --color-noc-rose: #fb7185;
+  --color-noc-red-deep: #e11d48;
+  --color-text-primary: #e6f4ec;
+  --color-text-secondary: #9db8a8;
+  --color-text-muted: #7a9784;
+  --color-border: #1c3a2a;
+  --color-border-strong: #2e5a44;
+  --background: #07130d;
+  --foreground: #e6f4ec;
+  --focus-ring: #2dd4bf;
 }

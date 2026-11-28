@@ -49,6 +49,19 @@ const TICKER_ITEMS = 12;
  *  ikut terputus selama popup ini tampil. Tanpa animasi berkedip — TV. */
 const POPUP_AUTO_DISMISS_MS = 20_000;
 
+/** Tema wallboard — 5 palet (Gelap, Terang, Hitam, Biru, Hijau). Disimpan
+ *  di localStorage, diterapkan ke <html data-theme> supaya semua variabel
+ *  warna di globals.css ikut ganti (kartu, banner, chart, body). */
+type WallTheme = 'dark' | 'light' | 'black' | 'blue' | 'green';
+const WALL_THEME_KEY = 'jogomon-wall-theme';
+const WALL_THEMES: { id: WallTheme; label: string; swatch: string }[] = [
+    { id: 'dark', label: 'Gelap', swatch: '#0A1622' },
+    { id: 'light', label: 'Terang', swatch: '#eef1f4' },
+    { id: 'black', label: 'Hitam', swatch: '#000000' },
+    { id: 'blue', label: 'Biru', swatch: '#081226' },
+    { id: 'green', label: 'Hijau', swatch: '#07130d' },
+];
+
 /** Bentuk alarm live dari WebSocket (`event: 'alarm'`, lihat `_alarm_payload`
  *  di backend) — dipakai juga untuk normalisasi hasil poll `fetchAlarms`. */
 type LiveAlarmEvent = {
@@ -181,6 +194,29 @@ export default function WallboardPage() {
     const seenAlarmIds = useRef<Set<string>>(new Set());
     const baselineDoneRef = useRef(false);
     const popupTimerRef = useRef<number | null>(null);
+
+    /** Tema wallboard: baca simpanan, terapkan ke <html>. Default Gelap. */
+    const [theme, setTheme] = useState<WallTheme>('dark');
+    useEffect(() => {
+        try {
+            const saved = window.localStorage.getItem(WALL_THEME_KEY);
+            if (saved === 'dark' || saved === 'light' || saved === 'black' || saved === 'blue' || saved === 'green') {
+                setTheme(saved);
+                document.documentElement.dataset.theme = saved;
+            }
+        } catch {
+            /* localStorage tidak tersedia — tetap Gelap. */
+        }
+    }, []);
+    const applyTheme = useCallback((id: WallTheme) => {
+        setTheme(id);
+        document.documentElement.dataset.theme = id;
+        try {
+            window.localStorage.setItem(WALL_THEME_KEY, id);
+        } catch {
+            /* abaikan — tema tetap diterapkan untuk sesi ini. */
+        }
+    }, []);
 
     useEffect(() => {
         hydrate();
@@ -443,6 +479,22 @@ export default function WallboardPage() {
                 </div>
 
                 <div className="flex flex-shrink-0 items-center gap-2">
+                    <div className="flex items-center gap-1.5" role="group" aria-label="Tema wallboard">
+                        <span className="wall-sub">Tema</span>
+                        {WALL_THEMES.map((th) => (
+                            <button
+                                key={th.id}
+                                type="button"
+                                onClick={() => applyTheme(th.id)}
+                                className="wall-theme-dot"
+                                style={{ background: th.swatch }}
+                                title={th.label}
+                                aria-label={`Tema ${th.label}`}
+                                aria-pressed={theme === th.id}
+                                data-active={theme === th.id}
+                            />
+                        ))}
+                    </div>
                     <button type="button" className="wall-control" onClick={toggleFullscreen}>
                         {isFullscreen ? t.wallFullscreenExit : t.wallFullscreen}
                     </button>
@@ -509,24 +561,24 @@ export default function WallboardPage() {
                             <AreaChart data={traffic} margin={{ top: 4, right: 24, bottom: 0, left: 0 }}>
                                 <defs>
                                     <linearGradient id="wallIn" x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="0%" stopColor="#57ACBF" stopOpacity={0.45} />
-                                        <stop offset="100%" stopColor="#57ACBF" stopOpacity={0.02} />
+                                        <stop offset="0%" stopColor="var(--color-noc-cyan)" stopOpacity={0.45} />
+                                        <stop offset="100%" stopColor="var(--color-noc-cyan)" stopOpacity={0.02} />
                                     </linearGradient>
                                     <linearGradient id="wallOut" x1="0" y1="0" x2="0" y2="1">
-                                        <stop offset="0%" stopColor="#A3D0D8" stopOpacity={0.35} />
-                                        <stop offset="100%" stopColor="#A3D0D8" stopOpacity={0.02} />
+                                        <stop offset="0%" stopColor="var(--color-noc-cyan-soft)" stopOpacity={0.35} />
+                                        <stop offset="100%" stopColor="var(--color-noc-cyan-soft)" stopOpacity={0.02} />
                                     </linearGradient>
                                 </defs>
                                 <CartesianGrid stroke="rgba(163,208,216,0.16)" vertical={false} />
                                 <XAxis
                                     dataKey="time"
-                                    tick={{ fill: '#a3aab3', fontSize: 11, fontFamily: 'var(--font-mono)' }}
+                                    tick={{ fill: 'var(--color-text-secondary)', fontSize: 11, fontFamily: 'var(--font-mono)' }}
                                     stroke="rgba(148,163,184,0.15)"
                                     interval="preserveStartEnd"
                                     minTickGap={48}
                                 />
                                 <YAxis
-                                    tick={{ fill: '#a3aab3', fontSize: 11, fontFamily: 'var(--font-mono)' }}
+                                    tick={{ fill: 'var(--color-text-secondary)', fontSize: 11, fontFamily: 'var(--font-mono)' }}
                                     stroke="rgba(148,163,184,0.15)"
                                     width={56}
                                     unit="G"
@@ -534,7 +586,7 @@ export default function WallboardPage() {
                                 <Area
                                     type="monotone"
                                     dataKey="traffic_in_gbps"
-                                    stroke="#57ACBF"
+                                    stroke="var(--color-noc-cyan)"
                                     strokeWidth={2.5}
                                     fill="url(#wallIn)"
                                     isAnimationActive={false}
@@ -542,7 +594,7 @@ export default function WallboardPage() {
                                 <Area
                                     type="monotone"
                                     dataKey="traffic_out_gbps"
-                                    stroke="#A3D0D8"
+                                    stroke="var(--color-noc-cyan-soft)"
                                     strokeWidth={2.5}
                                     fill="url(#wallOut)"
                                     isAnimationActive={false}
