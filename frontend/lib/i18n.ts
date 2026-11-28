@@ -173,6 +173,16 @@ export interface Translations {
   tabThresholds: string;
   tabPolling: string;
   tabTelegram: string;
+  tabPassword: string;
+  changePasswordTitle: string;
+  changePasswordSubtitle: string;
+  currentPassword: string;
+  newPassword: string;
+  confirmPassword: string;
+  passwordMinLength: string;
+  passwordMismatch: string;
+  passwordSameAsOld: string;
+  passwordChanged: string;
   telegramTitle: string;
   telegramSubtitle: string;
   telegramBotToken: string;
@@ -467,6 +477,16 @@ const idTranslations: Translations = {
   tabThresholds: 'Ambang Batas Optik',
   tabPolling: 'Interval Polling',
   tabTelegram: 'Notifikasi Telegram',
+  tabPassword: 'Ganti Password',
+  changePasswordTitle: 'Ganti Password',
+  changePasswordSubtitle: 'Ubah password akun yang sedang login. Setelah berhasil, Anda akan diminta login ulang.',
+  currentPassword: 'Password Saat Ini',
+  newPassword: 'Password Baru',
+  confirmPassword: 'Konfirmasi Password Baru',
+  passwordMinLength: 'Minimal 8 karakter',
+  passwordMismatch: 'Password baru dan konfirmasi tidak cocok',
+  passwordSameAsOld: 'Password baru harus berbeda dari password saat ini',
+  passwordChanged: 'Password berhasil diubah. Silakan login ulang dengan password baru.',
   telegramTitle: 'Integrasi Bot Telegram NOC',
   telegramSubtitle: 'Kirim notifikasi otomatis ke grup atau channel Telegram saat ada gangguan',
   telegramBotToken: 'Bot Token API',
@@ -760,6 +780,16 @@ const enTranslations: Translations = {
   tabThresholds: 'Optical Thresholds',
   tabPolling: 'Polling Intervals',
   tabTelegram: 'Telegram Notifications',
+  tabPassword: 'Change Password',
+  changePasswordTitle: 'Change Password',
+  changePasswordSubtitle: 'Change the password of the currently logged-in account. After success, you will be asked to log in again.',
+  currentPassword: 'Current Password',
+  newPassword: 'New Password',
+  confirmPassword: 'Confirm New Password',
+  passwordMinLength: 'Minimum 8 characters',
+  passwordMismatch: 'New password and confirmation do not match',
+  passwordSameAsOld: 'New password must differ from the current password',
+  passwordChanged: 'Password changed. Please log in again with the new password.',
   telegramTitle: 'NOC Telegram Bot Integration',
   telegramSubtitle: 'Send automatic alerts to a Telegram group or channel when incidents occur',
   telegramBotToken: 'Bot API Token',

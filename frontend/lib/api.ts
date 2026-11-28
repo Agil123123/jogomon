@@ -107,6 +107,15 @@ export async function apiLogin(username: string, password: string): Promise<{ id
   });
 }
 
+// Ganti password akun yang sedang login. Sukses -> cookie sesi dihapus
+// server; frontend wajib logout lokal + arahkan ke /login.
+export async function apiChangePassword(currentPassword: string, newPassword: string): Promise<{ success: boolean; message: string }> {
+  return apiFetch('/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+}
+
 // JM-06/07: logout menghapus cookie sesi di server (JS tidak bisa hapus
 // httpOnly cookie sendiri).
 export async function apiLogout(): Promise<void> {

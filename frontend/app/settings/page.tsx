@@ -9,12 +9,12 @@ import { cn } from '@/lib/utils';
 import {
   fetchThresholds, updateThresholds,
   fetchPollingInterval, updatePollingInterval,
-  createOLT, fetchOLTGroups,
+  createOLT, fetchOLTGroups, apiChangePassword,
 } from '@/lib/api';
 import { TelegramForm } from '@/components/settings/TelegramForm';
 import type { Threshold, PollingInterval } from '@/lib/mock-data';
 
-type Tab = 'add-olt' | 'thresholds' | 'polling' | 'telegram';
+type Tab = 'add-olt' | 'thresholds' | 'polling' | 'telegram' | 'password';
 
 export default function SettingsPage() {
   const { isAuthenticated, hasHydrated, hydrate, user } = useAuthStore();
@@ -58,6 +58,7 @@ export default function SettingsPage() {
             { key: 'thresholds', label: t.tabThresholds },
             { key: 'polling', label: t.tabPolling },
             { key: 'telegram', label: t.tabTelegram },
+            { key: 'password', label: t.tabPassword },
           ] as const).map((tab) => (
             <button
               key={tab.key}
@@ -75,9 +76,118 @@ export default function SettingsPage() {
           {activeTab === 'thresholds' && <ThresholdForm isAdmin={isAdmin} />}
           {activeTab === 'polling' && <PollingForm isAdmin={isAdmin} />}
           {activeTab === 'telegram' && <TelegramForm isAdmin={isAdmin} />}
+          {activeTab === 'password' && <ChangePasswordForm />}
         </div>
       </div>
     </MainLayout>
+  );
+}
+
+// --- Change Password Form ---
+function ChangePasswordForm() {
+  const { t } = useTranslation();
+  const { logout } = useAuthStore();
+  const router = useRouter();
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccess(false);
+    if (newPassword.length < 8) {
+      setError(t.passwordMinLength);
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError(t.passwordMismatch);
+      return;
+    }
+    if (newPassword === currentPassword) {
+      setError(t.passwordSameAsOld);
+      return;
+    }
+    setSaving(true);
+    try {
+      await apiChangePassword(currentPassword, newPassword);
+      setSuccess(true);
+      // Cookie sesi sudah dihapus server; logout lokal lalu ke /login.
+      setTimeout(() => {
+        logout();
+        router.push('/login');
+      }, 1500);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengubah password');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-6 max-w-md">
+      <div>
+        <h2 className="text-base font-semibold text-text-primary">{t.changePasswordTitle}</h2>
+        <p className="text-sm text-text-muted mt-0.5">{t.changePasswordSubtitle}</p>
+      </div>
+
+      <div className="space-y-4">
+        <div>
+          <label className="block text-xs font-mono text-text-muted mb-1">{t.currentPassword}</label>
+          <input
+            className="noc-input"
+            type="password"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            required
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-mono text-text-muted mb-1">{t.newPassword}</label>
+          <input
+            className="noc-input"
+            type="password"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            required
+          />
+          <p className="font-mono text-xs text-text-muted mt-1">{t.passwordMinLength}</p>
+        </div>
+        <div>
+          <label className="block text-xs font-mono text-text-muted mb-1">{t.confirmPassword}</label>
+          <input
+            className="noc-input"
+            type="password"
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            required
+          />
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded bg-noc-rose/10 border border-noc-rose/20 px-4 py-3">
+          <span className="font-mono text-xs text-noc-rose">{error}</span>
+        </div>
+      )}
+
+      {success && (
+        <div className="flex items-center gap-2 rounded bg-noc-emerald/10 border border-noc-emerald/20 px-4 py-3">
+          <span className="beacon beacon-online" />
+          <span className="font-mono text-xs text-noc-emerald">{t.passwordChanged}</span>
+        </div>
+      )}
+
+      <button type="submit" disabled={saving || success} className="btn-primary !h-10 !px-8 disabled:opacity-50">
+        {saving ? t.saving : t.changePasswordTitle}
+      </button>
+    </form>
   );
 }
 

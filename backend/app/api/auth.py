@@ -14,12 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.config import settings
-from app.schemas import LoginRequest, UserOut
+from app.schemas import ChangePasswordRequest, LoginRequest, UserOut
 from app.services.auth import (
     AUTH_COOKIE_NAME,
     CurrentUser,
     authenticate_user,
     create_access_token,
+    hash_password,
+    verify_password,
 )
 
 logger = logging.getLogger(__name__)
@@ -74,6 +76,35 @@ async def logout(response: Response) -> dict:
         key=AUTH_COOKIE_NAME, path="/", httponly=True, secure=True, samesite="lax"
     )
     return {"success": True, "message": "Logout berhasil"}
+
+
+@router.post("/change-password")
+async def change_password(
+    payload: ChangePasswordRequest, db: DB, response: Response, user: CurrentUser
+) -> dict:
+    """Ganti password akun yang sedang login.
+
+    Verifikasi password lama dulu, lalu simpan hash password baru.
+    Cookie sesi dihapus supaya pengguna login ulang dengan password baru
+    (token JWT lama yang masih berlaku ikut tidak terpakai di browser ini).
+    """
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password saat ini salah",
+        )
+    if payload.current_password == payload.new_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Password baru harus berbeda dari password saat ini",
+        )
+    user.password_hash = hash_password(payload.new_password)
+    await db.commit()
+    logger.info("Password diubah untuk username=%s", user.username)
+    response.delete_cookie(
+        key=AUTH_COOKIE_NAME, path="/", httponly=True, secure=True, samesite="lax"
+    )
+    return {"success": True, "message": "Password berhasil diubah"}
 
 
 @router.get("/me", response_model=UserOut)
