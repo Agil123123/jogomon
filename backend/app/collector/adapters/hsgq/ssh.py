@@ -85,6 +85,11 @@ class HSGQSshCollector:
         # Terminator baris perintah; LF untuk semua OLT normal, CRLF hanya
         # untuk firmware lama yang meminta login CLI (lihat _collect_blocking).
         self._line_end = "\n"
+        # Phase logging: _t0 = awal poll (monotonic), _last_phase = fase
+        # terakhir yang dimulai. Dipakai _phase() + handler timeout di
+        # collect() supaya timeout berikutnya ketahuan macet di fase apa.
+        self._t0: float | None = None
+        self._last_phase = "init"
 
     async def collect(self) -> OLTSnapshot:
         if not self._username:
@@ -94,18 +99,41 @@ class HSGQSshCollector:
                 asyncio.to_thread(self._collect_blocking), timeout=_TOTAL_BUDGET
             )
         except asyncio.TimeoutError as exc:
+            logger.warning(
+                "SSH phase %s: timeout, fase terakhir: %s [%.1fs]",
+                self._name, self._last_phase, self._elapsed(),
+            )
             raise CollectorError(f"{self._name}: SSH timeout (>{_TOTAL_BUDGET:.0f}s)") from exc
         except CollectorError:
             raise
         except Exception as exc:  # noqa: BLE001 — dinormalkan jadi CollectorError
+            logger.warning(
+                "SSH phase %s: error tak terduga (%s), fase terakhir: %s [%.1fs]",
+                self._name, type(exc).__name__, self._last_phase, self._elapsed(),
+            )
             raise CollectorError(f"{self._name}: SSH error tak terduga: {exc}") from exc
 
     # -- sesi (blocking, dijalankan di thread) -----------------------------
 
+    def _elapsed(self) -> float:
+        """Detik sejak awal poll (monotonic). 0.0 kalau poll belum mulai."""
+        return time.monotonic() - self._t0 if self._t0 is not None else 0.0
+
+    def _phase(self, stage: str) -> None:
+        """Log satu baris fase (info) + catat sebagai fase terakhir.
+
+        Dipakai supaya timeout berikutnya ketahuan macet di fase apa: jurnal
+        menunjukkan baris fase terakhir yang dimulai tanpa baris selesai
+        berikutnya. Tidak pernah raise (logging saja)."""
+        self._last_phase = stage
+        logger.info("SSH phase %s: %s [%.1fs]", self._name, stage, self._elapsed())
+
     def _collect_blocking(self) -> OLTSnapshot:
+        self._t0 = time.monotonic()
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         try:
+            self._phase("connect start")
             try:
                 client.connect(
                     hostname=self._host,
@@ -122,7 +150,9 @@ class HSGQSshCollector:
                 raise CollectorError(f"{self._name}: SSH auth ditolak") from exc
             except (paramiko.SSHException, OSError) as exc:
                 raise CollectorError(f"{self._name}: SSH connect gagal: {exc}") from exc
+            self._phase("connect ok")
 
+            self._phase("banner start")
             chan = client.invoke_shell(width=512, height=2000)
             chan.settimeout(_CHANNEL_TIMEOUT)
             # Baca banner pasca-connect sampai muncul prompt login CLI
@@ -130,6 +160,24 @@ class HSGQSshCollector:
             # _read, karena banner yang datang terpotong/lambat bisa membuat
             # "login:" terlewat dan sesi dikira sudah di prompt.
             banner = self._read_login_banner(chan)
+            banner_low = banner.lower()
+            if "login:" in banner_low:
+                banner_kind = "login:"
+            elif "username:" in banner_low:
+                banner_kind = "username:"
+            elif banner and _tail_is_prompt([banner]):
+                banner_kind = "shell prompt"
+            else:
+                banner_kind = "kosong/timeout"
+            prompt_line = ""
+            for line in banner.replace("\r", "\n").split("\n"):
+                if line.strip():
+                    prompt_line = line.strip()
+            detail = f"banner ok ({banner_kind}"
+            if prompt_line:
+                detail += f"; prompt: {prompt_line[:40]}"
+            detail += ")"
+            self._phase(detail)
             # Firmware lama (mis. HSGQ-E04R V3.2): SSHD menerima auth protokol
             # tapi shell masih meminta login CLI sendiri (username: -> password:),
             # dan baris perintahnya hanya disubmit oleh CR (\r), bukan LF.
@@ -138,6 +186,7 @@ class HSGQSshCollector:
             # menampilkan prompt itu, jadi jalur ini tidak mengubah perilaku
             # mereka.
             if "username:" in banner.lower():
+                self._phase("cli login (username:) start")
                 self._line_end = "\r\n"
                 try:
                     chan.sendall(self._username + self._line_end)
@@ -150,7 +199,9 @@ class HSGQSshCollector:
                     except OSError as exc:
                         raise CollectorError(f"{self._name}: koneksi SSH putus saat login CLI") from exc
                     self._read(chan, _BANNER_IDLE, deadline=_BANNER_DEADLINE)
+                self._phase("cli login ok")
             elif "login:" in banner.lower():
+                self._phase("cli login (login:) start")
                 # JL04-L3: prompt "Login:" (bukan "username:") dan baris perintah
                 # HANYA disubmit CR (\r) — "\r\n" mengirim LF sebagai Enter
                 # kosong dan menggagalkan login. Set CR-only untuk sesi ini.
@@ -166,9 +217,12 @@ class HSGQSshCollector:
                     except OSError as exc:
                         raise CollectorError(f"{self._name}: koneksi SSH putus saat login CLI") from exc
                     self._read(chan, _BANNER_IDLE, deadline=_BANNER_DEADLINE)
+                self._phase("cli login ok")
 
+            self._phase("setup start")
             for cmd in k.CMD_DISABLE_PAGING:
                 self._run(chan, cmd, wait=_SETUP_WAIT)
+            self._phase("setup ok")
 
             # JL04-L3 terdeteksi dari banner ("Login:"): langsung ke dialeknya.
             # Perintah GPON/EPON ditolak device ini tapi kadang lambat dijawab,
@@ -176,6 +230,7 @@ class HSGQSshCollector:
             # flapping (terjadi di Ngabean .26). HSGQ biasa tidak punya "Login:"
             # di banner, jadi jalur mereka tidak berubah.
             if "login:" in banner.lower():
+                self._phase("collect JL04-L3 start")
                 snap = self._collect_jl04l3(chan)
             elif self._probe_is_jl04l3(chan):
                 # Identity probe: perangkat sudah di shell prompt tanpa
@@ -184,8 +239,10 @@ class HSGQSshCollector:
                 # pernah terpicu untuknya). Langsung ke dialeknya tanpa
                 # membuang budget di GPON/EPON dulu. Sesi sudah di config
                 # mode (probe yang masuk), jadi lewati ENTER.
+                self._phase("collect JL04-L3 start")
                 snap = self._collect_jl04l3(chan, already_entered=True)
             else:
+                self._phase("collect GPON start")
                 outputs = {cmd: self._run(chan, cmd) for cmd in k.COLLECT_COMMANDS}
                 snap = self._build_snapshot(outputs)
 
@@ -193,6 +250,7 @@ class HSGQSshCollector:
                 # semua ditolak device ini, jadi langsung ke dialeknya (hemat
                 # waktu — tanpa ini tiap poll membakar 3 jalur fallback dulu).
                 if snap.onu_count == 0 and snap.firmware and "G02ID" in snap.firmware.upper():
+                    self._phase("collect G02ID start")
                     g02id = self._collect_g02id(chan)
                     if g02id.onu_count:
                         snap = g02id
@@ -202,14 +260,17 @@ class HSGQSshCollector:
                 # PON hantu dari teks error). Pemicunya jumlah ONU, bukan sekadar
                 # ada/tidaknya PON.
                 if snap.onu_count == 0:
+                    self._phase("collect EPON start")
                     epon = self._collect_epon(chan)
                     if epon.onu_count:
                         snap = epon
                 if snap.onu_count == 0:
+                    self._phase("collect JL04-L3 start")
                     jl04l3 = self._collect_jl04l3(chan)
                     if jl04l3.onu_count:
                         snap = jl04l3
                 if snap.onu_count == 0:
+                    self._phase("collect G02ID start")
                     g02id = self._collect_g02id(chan)
                     if g02id.onu_count:
                         snap = g02id
@@ -307,10 +368,11 @@ class HSGQSshCollector:
                 logger.warning("Gagal baca alarm-history %s: %s", self._name, exc)
 
         logger.info(
-            "SSH poll %s (EPON): %d PON, %d ONU",
+            "SSH poll %s (EPON): %d PON, %d ONU [%.1fs]",
             self._name,
             len(snap.pons),
             snap.onu_count,
+            self._elapsed(),
         )
         return snap
 
@@ -382,10 +444,11 @@ class HSGQSshCollector:
             )
 
         logger.info(
-            "SSH poll %s (JL04-L3): %d PON, %d ONU",
+            "SSH poll %s (JL04-L3): %d PON, %d ONU [%.1fs]",
             self._name,
             len(snap.pons),
             snap.onu_count,
+            self._elapsed(),
         )
         return snap
 
@@ -451,10 +514,11 @@ class HSGQSshCollector:
             self._run(chan, "exit", wait=_SETUP_WAIT)
 
         logger.info(
-            "SSH poll %s (G02ID): %d PON, %d ONU",
+            "SSH poll %s (G02ID): %d PON, %d ONU [%.1fs]",
             self._name,
             len(snap.pons),
             snap.onu_count,
+            self._elapsed(),
         )
         return snap
 
@@ -552,6 +616,7 @@ class HSGQSshCollector:
         JL04-L3 atau probe gagal/tidak meyakinkan; pemanggil jatuh ke rantai
         fallback yang sudah ada (perilaku lama, aman).
         """
+        self._phase("probe start")
         try:
             # Langkah 1: `show version` di prompt saat ini. HSGQ menjawabnya
             # di sini (firmware "HSGQ-..."); JL04-L3 menjawab
@@ -560,6 +625,10 @@ class HSGQSshCollector:
             ver = self._run(chan, k.CMD_JL04L3_VERSION, wait=_SETUP_WAIT)
             fw = parser.parse_firmware(ver)
             if fw and fw.upper().startswith("HSGQ"):
+                logger.info(
+                    "Identity probe %s: bukan JL04-L3 (firmware %s) [%.1fs]",
+                    self._name, fw, self._elapsed(),
+                )
                 return False
             # Langkah 2: konfirmasi di config mode. `enable` bisa meminta
             # password (JL04-L3) atau tidak (HSGQ); jawab kalau diminta.
@@ -575,8 +644,8 @@ class HSGQSshCollector:
             model = _jl04l3_model(ver2)
             if model and _JL04L3_MODEL_RE.match(model):
                 logger.info(
-                    "Identity probe %s: JL04-L3 terdeteksi (model %s)",
-                    self._name, model,
+                    "Identity probe %s: JL04-L3 terdeteksi (model %s) [%.1fs]",
+                    self._name, model, self._elapsed(),
                 )
                 return True
             # Bukan JL04-L3: keluar dari config mode sebelum fallback, supaya
@@ -585,9 +654,16 @@ class HSGQSshCollector:
                 self._run(chan, "end", wait=_SETUP_WAIT)
             except Exception:
                 pass
+            logger.info(
+                "Identity probe %s: bukan JL04-L3 [%.1fs]",
+                self._name, self._elapsed(),
+            )
             return False
         except Exception as exc:  # noqa: BLE001 — probe best-effort
-            logger.warning("Identity probe gagal %s: %s", self._name, exc)
+            logger.warning(
+                "Identity probe gagal %s: %s [%.1fs]",
+                self._name, exc, self._elapsed(),
+            )
             return False
 
     # -- perakitan snapshot ------------------------------------------------
@@ -621,11 +697,12 @@ class HSGQSshCollector:
         snap.uplinks = parser.parse_uplink(out.get(k.CMD_UPLINK, ""))
 
         logger.info(
-            "SSH poll %s: %d PON, %d ONU, %d uplink",
+            "SSH poll %s: %d PON, %d ONU, %d uplink [%.1fs]",
             self._name,
             len(snap.pons),
             snap.onu_count,
             len(snap.uplinks),
+            self._elapsed(),
         )
         return snap
 
