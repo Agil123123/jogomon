@@ -50,8 +50,11 @@ How the matching works (proven pipeline, not reinvented)
   Fallback when it 404s: CLI ``show mac-address epon all`` via SSH.
   JL04-L3: web ``macinfo.html`` (HTTPS, form login). Wanglu V1600D-MINI
   (.42): WAN MAC = registration MAC + 5 in the last octet (validated
-  by the LCI T1 check). G02ID and C-Data expose NO WAN MAC anywhere —
-  those OLTs are skipped (cannot match).
+  by the LCI T1 check). HIOSO: web ``GET /oltMacFdb.asp`` (Basic Auth)
+  — the learned-MAC (FDB) table, ``ONU_<pon>:<onu>`` -> MACs, NNI rows
+  excluded (proven 30 Nov 2026: 19/25 learned MACs match live PPPoE
+  caller-ids; T1 19/0, LCI trusted). G02ID and C-Data expose NO WAN MAC
+  anywhere — those OLTs are skipped (cannot match).
 - PPPoE source: MikroTik RouterOS API ``/ppp/active`` (caller-id = WAN
   MAC) and ``/ppp/secret`` (comment -> name = part before the first
   ``/``). The backend (user ``jogomon``) CANNOT read the router
@@ -85,6 +88,12 @@ Platform styles
 - HSGQ: name UPPERCASE, cap 26 chars; onu_desc UPPERCASE, cap 64.
 - JL04-L3: single-word underscore form, cap 32; no parentheses, no
   HTML entities, no quotes/backslashes/control chars (CLI rejects them).
+- HIOSO: name UPPERCASE, cap 30 chars, spaces OK (proven); HTML
+  entities are decoded first ("MUH RO&#039;IL" -> "MUH RO IL"); the
+  chars ``' " \\ / < > , . ; #`` are stripped (replaced by a space)
+  because the UI validator rejects them (server-side rejection
+  unprobed); parenthetical groups are dropped ("WIDODO (KETUA RW)" ->
+  "WIDODO"), like the queue-name cleaner.
 - Ngawen (10.0.1.6): keeps its old truncate-16 style. The poller only
   ever touches placeholders there, so already-named ONUs are untouched.
 
@@ -108,6 +117,10 @@ environment — dry-run mode always works.
 Env vars
 --------
 - AUTO_NAMING_ENABLED (default ``false``) — live renames need ``true``.
+- AUTO_NAMING_HIOSO_ENABLED (default ``false``) — HIOSO live renames
+  need ``true`` as well (separate pilot gate; the loop inherits the
+  backend environment, so set it in the systemd drop-in to enable the
+  HIOSO pilot). Dry-run always shows HIOSO candidates regardless.
 - AUTO_NAMING_INTERVAL_MINUTES (default ``60``)
 - AUTO_NAMING_MAX_PER_OLT (default ``5``)
 - AUTO_NAMING_EXCLUDE_IPS (default ``""``) — comma-separated extra IPs
@@ -123,6 +136,7 @@ from __future__ import annotations
 import base64
 import gzip
 import hashlib
+import html
 import http.cookiejar
 import json
 import logging
@@ -157,6 +171,9 @@ logger = logging.getLogger(__name__)
 @dataclass
 class AutoNamingSettings:
     enabled: bool = False
+    # HIOSO live renames need their own opt-in (pilot gate). Dry-run
+    # always shows HIOSO candidates regardless of this flag.
+    hioso_enabled: bool = False
     interval_minutes: int = 60
     max_per_olt: int = 5
     exclude_ips: set[str] = field(default_factory=set)
@@ -177,6 +194,10 @@ def get_settings() -> AutoNamingSettings:
     }
     return AutoNamingSettings(
         enabled=os.environ.get("AUTO_NAMING_ENABLED", "false").strip().lower()
+        in ("1", "true", "yes", "on"),
+        hioso_enabled=os.environ.get(
+            "AUTO_NAMING_HIOSO_ENABLED", "false"
+        ).strip().lower()
         in ("1", "true", "yes", "on"),
         interval_minutes=int(os.environ.get("AUTO_NAMING_INTERVAL_MINUTES", "60")),
         max_per_olt=int(os.environ.get("AUTO_NAMING_MAX_PER_OLT", "5")),
@@ -225,6 +246,10 @@ REGION_BY_PREFIX: dict[str, tuple[str, str, str]] = {
     "10.0.1.": ("klaten", "ppp-klaten.json", "RO.DIST-CCR-Klaten"),
     "10.1.1.": ("kalikotes", "ppp-kalikotes.json", "RO.KALIKOTES"),
     "10.2.1.": ("gantiwarno", "ppp-gantiwarno.json", "RO.GANTIWARNO"),
+    # 192.168.5.x is the Klaten management subnet (Pemuda area; the HIOSO
+    # HA7304 at 192.168.5.6 sits there). Its customers' PPPoE sessions are
+    # on the Klaten router, so it maps to the klaten snapshots.
+    "192.168.5.": ("klaten", "ppp-klaten.json", "RO.DIST-CCR-Klaten"),
 }
 
 MAC_RE = re.compile(r"^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$")
@@ -242,6 +267,12 @@ HSGQ_NAME_CAP = 26
 HSGQ_DESC_CAP = 64
 JL04L3_NAME_CAP = 32
 NGAWEN_NAME_CAP = 16
+HIOSO_NAME_CAP = 30
+# Chars the HIOSO UI validator (isValidString, jslib/util.js) rejects in
+# a name. The poller replaces them with a space (then collapses).
+# Server-side rejection of these chars was NOT probed — clean them
+# poller-side and never send them.
+HIOSO_UNSAFE_RE = re.compile(r"""['"\\/<>,.;#]""")
 
 
 # ---------------------------------------------------------------------------
@@ -260,6 +291,10 @@ def is_placeholder(name: str | None) -> bool:
         return True
     n = name.strip()
     if not n:
+        return True
+    # HIOSO uses "NA" for an unset name (the collector maps it to NULL,
+    # but a literal "NA" in the DB is still unnamed).
+    if n == "NA":
         return True
     if n.startswith("ONU") and "/" in n:
         return True
@@ -347,15 +382,49 @@ def is_jl04l3_mini(firmware: str | None) -> bool:
     return "V1600D" in (firmware or "").upper()
 
 
+def is_hioso(firmware: str | None, vendor: str | None) -> bool:
+    """True for HIOSO HA7304 OLTs (web-only, FDB WAN MACs, setOnu rename).
+
+    The vendor field is authoritative (set at onboarding). The firmware
+    check covers the proven model string "HA7304 V2.2.81 (20250623)".
+    Other HA73xx models share the same web UI family and would match
+    via the vendor field.
+    """
+    vendor_u = (vendor or "").upper()
+    fw = (firmware or "").upper()
+    return vendor_u == "HIOSO" or "HA7304" in fw
+
+
 def target_for_customer(customer: str, platform: str) -> tuple[str, str, bool]:
     """(target_name, target_desc, truncated) for a subscriber name.
 
-    platform: "hsgq" | "jl04l3" | "ngawen".
+    platform: "hsgq" | "jl04l3" | "ngawen" | "hioso".
     - hsgq: UPPERCASE, name cap 26, desc cap 64.
     - jl04l3: single-word underscore form, cap 32 (name == desc).
     - ngawen: old style, name cap 16 (desc keeps comment case, cap 64).
+    - hioso: UPPERCASE, cap 30, spaces OK (proven); HTML entities are
+      decoded first ("MUH RO&#039;IL" -> "MUH RO IL"); parenthetical
+      groups are dropped ("WIDODO (KETUA RW)" -> "WIDODO"); the chars
+      the UI validator rejects (' " \\ / < > , . ; #) are replaced by a
+      space and whitespace is collapsed (name == desc; setOnu has no desc).
     """
     cust_u = customer.upper()
+    if platform == "hioso":
+        # Decode HTML entities FIRST (PPPoE comments can carry them, e.g.
+        # "MUH RO&#039;IL" -> "MUH RO'IL"). Without this, the entity's
+        # digits and "&" survive the cleaner and garble the name
+        # ("MUH RO& 039 IL"). Then drop parenthetical groups (e.g.
+        # "WIDODO (KETUA RW)" -> "WIDODO"), like the queue-name cleaner.
+        # Then replace the UI-rejected chars with a space, collapse
+        # whitespace, UPPERCASE, cap 30 (name == desc; setOnu has no desc).
+        t = html.unescape(cust_u)
+        t = QUEUE_PAREN_RE.sub(" ", t)
+        t = " ".join(HIOSO_UNSAFE_RE.sub(" ", t).split())
+        return (
+            t[:HIOSO_NAME_CAP].rstrip(),
+            t[:HIOSO_NAME_CAP].rstrip(),
+            len(t) > HIOSO_NAME_CAP,
+        )
     if platform == "jl04l3":
         t = cust_u.replace(" ", "_")[:JL04L3_NAME_CAP].rstrip("_")
         return t, t, len(cust_u.replace(" ", "_")) > JL04L3_NAME_CAP
@@ -988,6 +1057,12 @@ def compute_matches(
             rec["status"] = "skip-unsafe-chars"
             results.append(rec)
             continue
+        if not t_name:
+            # The platform cleaner stripped every char (e.g. a HIOSO
+            # name made only of rejected chars) — nothing safe to send.
+            rec["status"] = "skip-empty-name"
+            results.append(rec)
+            continue
         if not is_ascii(t_name) or not is_ascii(t_desc):
             rec["status"] = "non-ascii"
             results.append(rec)
@@ -1043,6 +1118,10 @@ def compute_matches(
                     t_name, t_desc, trunc = target_for_customer(cust, platform)
                     if platform == "jl04l3" and JL04L3_UNSAFE_RE.search(t_name):
                         r["lci"] = "unsafe-chars"
+                        lci_unresolved += 1
+                        continue
+                    if not t_name:
+                        r["lci"] = "empty-name"
                         lci_unresolved += 1
                         continue
                     if not is_ascii(t_name) or not is_ascii(t_desc):
@@ -1153,6 +1232,10 @@ def compute_matches(
             t_name, t_desc, trunc = target_for_customer(cust, platform)
             if platform == "jl04l3" and JL04L3_UNSAFE_RE.search(t_name):
                 r["static"] = "unsafe-chars"
+                static_unresolved += 1
+                continue
+            if not t_name:
+                r["static"] = "empty-name"
                 static_unresolved += 1
                 continue
             if not is_ascii(t_name) or not is_ascii(t_desc):
@@ -1305,6 +1388,189 @@ def save_hsgq(web: HsgqWeb) -> tuple[int | None, str]:
     code = js.get("code") if isinstance(js, dict) else None
     msg = js.get("message", "") if isinstance(js, dict) else ""
     return code, str(msg)
+
+
+# ---------------------------------------------------------------------------
+# HIOSO web API client (proven by hioso-rename-test.py, 30 Nov 2026)
+# ---------------------------------------------------------------------------
+
+
+class HiosoWeb:
+    """HIOSO web API session: Basic Auth + form-urlencoded goform calls.
+
+    Stateless (Basic Auth sent preemptively on every request, no cookies
+    or session). One instance per OLT per batch. Proven by the rename
+    test: POST /goform/setOnu renames one ONU, GET
+    /goform/saveConfiguration?savecfg= saves once per batch.
+    """
+
+    def __init__(self, host: str, port: int, user: str, pw: str):
+        self.base = "http://%s:%d" % (host, port)
+        self.host = host
+        self.port = port
+        self.user = user
+        self.pw = pw
+        token = base64.b64encode(("%s:%s" % (user, pw)).encode()).decode()
+        self._auth = {"Authorization": "Basic " + token}
+
+    def _req(
+        self, path: str, method: str = "GET", body: dict | None = None,
+        headers: dict | None = None, timeout: int = 30,
+    ) -> tuple[int | None, str, str]:
+        """One request; returns (status, final_url, body_text).
+
+        Never logs or returns credentials.
+        """
+        hdrs = dict(self._auth)
+        if headers:
+            hdrs.update(headers)
+        data = None
+        if body is not None:
+            data = urllib.parse.urlencode(body).encode()
+            hdrs.setdefault(
+                "Content-Type", "application/x-www-form-urlencoded"
+            )
+        req = urllib.request.Request(
+            self.base + path, data=data, headers=hdrs, method=method
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return (
+                    resp.status,
+                    resp.geturl(),
+                    resp.read().decode("utf-8", "replace"),
+                )
+        except urllib.error.HTTPError as e:
+            return (
+                e.code,
+                e.geturl(),
+                e.read().decode("utf-8", "replace"),
+            )
+        except Exception as e:  # noqa: BLE001 — connection errors are data
+            return None, "", "ERROR %s: %s" % (type(e).__name__, e)
+
+    def get_onu_names(self) -> tuple[dict, str | None]:
+        """GET onuAllPonOnuList.asp -> {(port, onu): name} + error.
+
+        Parses the 22-field onutable array (Name is field [1], Id is
+        field [0] like "0/3:1"). This is the same page the collector
+        reads, so verifying against it verifies what JOGO-MON will see.
+        """
+        status, _url, raw = self._req("/onuAllPonOnuList.asp", timeout=30)
+        if status != 200:
+            return {}, "onuAll fetch failed: HTTP %s" % status
+        m = re.search(
+            r"var\s+onutable\s*=\s*new Array\((.*?)\);\s*$", raw, re.S | re.M
+        )
+        if not m:
+            m = re.search(r"var\s+onutable\s*=\s*new Array\((.*)\);", raw, re.S)
+        if not m:
+            return {}, "onutable array not found in page"
+        toks = re.findall(r"'([^']*)'", m.group(1))
+        out: dict[tuple[int, int], str] = {}
+        for i in range(0, len(toks) - 21, 22):
+            mm = re.match(r"(\d+)/(\d+):(\d+)", toks[i])
+            if mm:
+                out[(int(mm.group(2)), int(mm.group(3)))] = toks[i + 1]
+        return out, None
+
+
+def fetch_wan_macs_hioso(hioso: HiosoWeb) -> tuple[dict, str | None]:
+    """HIOSO FDB (oltMacFdb.asp) -> {(port, onu): [learned MACs]}.
+
+    The FDB is the learned-MAC table — the HIOSO equivalent of HSGQ's
+    /pon_mac_table. Rows are 5 fields: ObjectId (``ONU_<pon>:<onu>`` or
+    ``NNI_<pon>``), LearnType (0=Dynamic), Vid, Aging, MacAddress. NNI
+    (uplink) rows are excluded. Proven 30 Nov 2026: 25/30 ONUs have FDB
+    entries; 19/25 learned MACs match live PPPoE caller-ids; T1 19/0
+    (LCI trusted). An ONU with no FDB entry (MAC aged out, or offline)
+    is simply absent — the poller skips it that cycle.
+    """
+    status, _url, raw = hioso._req("/oltMacFdb.asp", timeout=30)
+    if status != 200:
+        return {}, "FDB fetch failed: HTTP %s" % status
+    m = re.search(
+        r"var\s+olt_fdb\s*=\s*new Array\((.*?)\);\s*$", raw, re.S | re.M
+    )
+    if not m:
+        m = re.search(r"var\s+olt_fdb\s*=\s*new Array\((.*)\);", raw, re.S)
+    if not m:
+        return {}, "olt_fdb array not found in page"
+    toks = re.findall(r"'([^']*)'", m.group(1))
+    out: dict[tuple[int, int], list[str]] = {}
+    for i in range(0, len(toks) - 4, 5):
+        obj = toks[i]
+        mac = toks[i + 4]
+        if obj.startswith("NNI_"):
+            continue
+        mm = re.match(r"ONU_(\d+)/(\d+):(\d+)", obj)
+        if not mm:
+            continue
+        if not MAC_RE.match(mac):
+            continue
+        out.setdefault((int(mm.group(2)), int(mm.group(3))), []).append(mac)
+    if not out:
+        return {}, "FDB empty (no ONU entries)"
+    return out, None
+
+
+def rename_hioso(
+    hioso: HiosoWeb, slot: int, port: int, onu: int, target_name: str
+) -> tuple[str, str]:
+    """Rename one ONU via POST /goform/setOnu. Returns (result, detail).
+
+    Steps (proven by hioso-rename-test.py): pre-check via the ONU list
+    (already-correct -> skipped) -> POST setOnu (onuId, onuName,
+    onuOperation=nonOp — nonOp is MANDATORY; other values are reboot /
+    factory / activate / deactivate) -> verify via re-GET of the ONU
+    list (Name field [1] == target). A successful POST returns HTTP 200
+    with a redirect to message.asp?msg=21 ("Configure Success!").
+    """
+    onu_id = "%d/%d:%d" % (slot, port, onu)
+    pon = "%d/%d" % (slot, port)
+    names, err = hioso.get_onu_names()
+    if err:
+        return "FAILED-verify", "list fetch failed: %s" % err
+    if names.get((port, onu)) == target_name:
+        return "skipped-already-correct", ""
+    status, _url, _body = hioso._req(
+        "/goform/setOnu",
+        method="POST",
+        body={
+            "onuId": onu_id,
+            "onuName": target_name,
+            "onuOperation": "nonOp",
+        },
+        headers={
+            "Referer": "%s/onuConfig.asp?onuno=%s&oltponno=%s"
+            % (hioso.base, onu_id, pon)
+        },
+        timeout=30,
+    )
+    if status != 200:
+        return "FAILED-post", "HTTP %s" % status
+    names2, err2 = hioso.get_onu_names()
+    if err2:
+        return "FAILED-verify", "list fetch failed after POST: %s" % err2
+    if names2.get((port, onu)) == target_name:
+        return "renamed", ""
+    return "FAILED-verify", "after Name=%r" % (names2.get((port, onu)),)
+
+
+def save_hioso(hioso: HiosoWeb) -> tuple[int | None, str]:
+    """Persist HIOSO names: single GET /goform/saveConfiguration?savecfg=.
+
+    Returns (code, message). code 21 = "Configure Success!" (saved).
+    Anything else = save failed -> the OLT is auto-disabled (rule 6).
+    """
+    status, url, body = hioso._req(
+        "/goform/saveConfiguration?savecfg=", timeout=60
+    )
+    if status != 200:
+        return None, "HTTP %s" % status
+    if "msg=21" in url or "Configure Success" in body:
+        return 21, "Configure Success!"
+    return None, "no msg=21 in save response (url=%s)" % url
 
 
 class Jl04l3Ssh:
@@ -1704,6 +1970,7 @@ async def _load_olts() -> list[dict]:
                     "ssh_password": decrypt(o.ssh_password),
                     "web_username": o.web_username or "",
                     "web_password": decrypt(o.web_password) if o.web_password else "",
+                    "web_port": o.web_port or 80,
                 }
             )
         return out
@@ -1739,10 +2006,17 @@ def _fetch_wan_macs_for_olt(
 ) -> tuple[dict, str | None, str]:
     """Pick the WAN MAC source for this OLT. Returns (mapping, error, source).
 
-    source: "web" | "cli" | "macinfo" | "regmac+5".
+    source: "web" | "cli" | "macinfo" | "regmac+5" | "fdb".
     """
     fw = olt["firmware"]
     ip = olt["ip_address"]
+    if is_hioso(fw, olt["vendor"]):
+        hioso = HiosoWeb(
+            ip, olt.get("web_port") or 8863,
+            olt["web_username"], olt["web_password"],
+        )
+        mapping, err = fetch_wan_macs_hioso(hioso)
+        return mapping, err, "fdb"
     if is_jl04l3(fw, olt["vendor"]):
         mapping, err = fetch_wan_macs_jl04l3(
             ip, olt["ssh_username"], olt["ssh_password"]
@@ -1904,11 +2178,14 @@ async def run_auto_naming_cycle(
             totals["error"] += 1
             continue
 
-        platform = (
-            "ngawen"
-            if ip == NGAWEN_IP
-            else ("jl04l3" if is_jl04l3(fw, olt["vendor"]) else "hsgq")
-        )
+        if ip == NGAWEN_IP:
+            platform = "ngawen"
+        elif is_hioso(fw, olt["vendor"]):
+            platform = "hioso"
+        elif is_jl04l3(fw, olt["vendor"]):
+            platform = "jl04l3"
+        else:
+            platform = "hsgq"
         entry["platform"] = platform
 
         # WAN MACs (read-only fetches from the OLT).
@@ -2084,6 +2361,54 @@ async def run_auto_naming_cycle(
                         )
                         consec_fail += 1
                     time.sleep(cfg.pace_seconds)
+            elif platform == "hioso":
+                # HIOSO: one web session per OLT. Live renames are gated
+                # by AUTO_NAMING_HIOSO_ENABLED (separate pilot opt-in) —
+                # the dry-run above still shows candidates when gated.
+                if not cfg.hioso_enabled:
+                    entry["live_skipped"] = (
+                        "HIOSO live renames gated "
+                        "(AUTO_NAMING_HIOSO_ENABLED not set — "
+                        "pilot not approved)"
+                    )
+                    logger.warning(
+                        "auto-naming: %s (%s) live rename SKIPPED: %s",
+                        ip, name, entry["live_skipped"],
+                    )
+                    targets = []
+                else:
+                    hioso = HiosoWeb(
+                        ip, olt.get("web_port") or 8863,
+                        olt["web_username"], olt["web_password"],
+                    )
+                    for r in targets:
+                        if consec_fail >= 3:
+                            stopped_early = True
+                            break
+                        res, detail = rename_hioso(
+                            hioso, r.get("slot", 0), r["port_id"],
+                            r["onu_id"], r["target_name"],
+                        )
+                        audit_outcomes.append(
+                            {"rec": r, "result": res, "detail": detail}
+                        )
+                        if res == "renamed":
+                            renamed.append(
+                                {"port": r["port_id"], "onu": r["onu_id"],
+                                 "target": r["target_name"]}
+                            )
+                            consec_fail = 0
+                        elif res == "skipped-already-correct":
+                            skipped_correct += 1
+                            consec_fail = 0
+                        else:
+                            failed.append(
+                                {"port": r["port_id"], "onu": r["onu_id"],
+                                 "target": r["target_name"], "result": res,
+                                 "detail": detail}
+                            )
+                            consec_fail += 1
+                        time.sleep(cfg.pace_seconds)
             else:
                 # JL04-L3: one CLI session per OLT.
                 if olt["telnet_enabled"] and not olt["ssh_enabled"]:
@@ -2155,6 +2480,29 @@ async def run_auto_naming_cycle(
                             "auto-naming: %s (%s) SAVE FAILED code=%s msg=%r — "
                             "auto-naming DISABLED for this OLT (no retry). "
                             "Escalate to HSGQ support if code is 1013.",
+                            ip, name, code, msg,
+                        )
+                elif platform == "hioso":
+                    # HIOSO: one save per batch (msg 21 = success).
+                    hioso2 = HiosoWeb(
+                        ip, olt.get("web_port") or 8863,
+                        olt["web_username"], olt["web_password"],
+                    )
+                    code, msg = save_hioso(hioso2)
+                    entry["save"] = {"code": code, "message": msg}
+                    if code == 21:
+                        entry["save_ok"] = True
+                        logger.info(
+                            "auto-naming: %s (%s) SAVE OK (msg 21, %d renamed)",
+                            ip, name, len(renamed),
+                        )
+                    else:
+                        # SAFETY rule 6: save failed -> disable this OLT.
+                        entry["save_ok"] = False
+                        save_broken.add(ip)
+                        logger.error(
+                            "auto-naming: %s (%s) SAVE FAILED code=%s msg=%r — "
+                            "auto-naming DISABLED for this OLT (no retry).",
                             ip, name, code, msg,
                         )
                 else:
