@@ -56,6 +56,21 @@ class UserOut(ORMModel):
     role: RoleStr
 
 
+class UserCreate(BaseModel):
+    """Buat pengguna baru (admin only)."""
+
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=8, max_length=200)
+    role: RoleStr = "viewer"
+
+
+class UserListOut(UserOut):
+    """Baris daftar pengguna — tanpa hash password."""
+
+    is_active: bool
+    created_at: datetime
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
@@ -435,6 +450,8 @@ class WSEvent(BaseModel):
 __all__ = [
     "LoginRequest",
     "UserOut",
+    "UserCreate",
+    "UserListOut",
     "TokenResponse",
     "KPIOut",
     "OpticalSummaryOut",

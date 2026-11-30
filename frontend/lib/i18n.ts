@@ -183,6 +183,22 @@ export interface Translations {
   passwordMismatch: string;
   passwordSameAsOld: string;
   passwordChanged: string;
+  tabUsers: string;
+  userManagementTitle: string;
+  userManagementSubtitle: string;
+  userListTitle: string;
+  userAddTitle: string;
+  userUsername: string;
+  userRole: string;
+  userRoleAdmin: string;
+  userRoleViewer: string;
+  userCreatedAt: string;
+  userDelete: string;
+  userYou: string;
+  userDeleteConfirm: string;
+  userAdded: string;
+  userDeleted: string;
+  userUsernameRequired: string;
   telegramTitle: string;
   telegramSubtitle: string;
   telegramBotToken: string;
@@ -487,6 +503,22 @@ const idTranslations: Translations = {
   passwordMismatch: 'Password baru dan konfirmasi tidak cocok',
   passwordSameAsOld: 'Password baru harus berbeda dari password saat ini',
   passwordChanged: 'Password berhasil diubah. Silakan login ulang dengan password baru.',
+  tabUsers: 'Pengguna',
+  userManagementTitle: 'Kelola Pengguna',
+  userManagementSubtitle: 'Tambah atau hapus akun yang bisa login ke JOGO-MON. Hanya admin yang bisa mengelola pengguna.',
+  userListTitle: 'Pengguna Saat Ini',
+  userAddTitle: 'Tambah Pengguna',
+  userUsername: 'Username',
+  userRole: 'Peran',
+  userRoleAdmin: 'Administrator',
+  userRoleViewer: 'Viewer (hanya lihat)',
+  userCreatedAt: 'Dibuat',
+  userDelete: 'Hapus',
+  userYou: '(Anda)',
+  userDeleteConfirm: 'Yakin ingin menghapus pengguna',
+  userAdded: 'Pengguna berhasil ditambahkan.',
+  userDeleted: 'Pengguna berhasil dihapus.',
+  userUsernameRequired: 'Username wajib diisi',
   telegramTitle: 'Integrasi Bot Telegram NOC',
   telegramSubtitle: 'Kirim notifikasi otomatis ke grup atau channel Telegram saat ada gangguan',
   telegramBotToken: 'Bot Token API',
@@ -790,6 +822,22 @@ const enTranslations: Translations = {
   passwordMismatch: 'New password and confirmation do not match',
   passwordSameAsOld: 'New password must differ from the current password',
   passwordChanged: 'Password changed. Please log in again with the new password.',
+  tabUsers: 'Users',
+  userManagementTitle: 'Manage Users',
+  userManagementSubtitle: 'Add or remove accounts that can log in to JOGO-MON. Only admins can manage users.',
+  userListTitle: 'Current Users',
+  userAddTitle: 'Add User',
+  userUsername: 'Username',
+  userRole: 'Role',
+  userRoleAdmin: 'Administrator',
+  userRoleViewer: 'Viewer (read-only)',
+  userCreatedAt: 'Created',
+  userDelete: 'Delete',
+  userYou: '(You)',
+  userDeleteConfirm: 'Are you sure you want to delete user',
+  userAdded: 'User added successfully.',
+  userDeleted: 'User deleted successfully.',
+  userUsernameRequired: 'Username is required',
   telegramTitle: 'NOC Telegram Bot Integration',
   telegramSubtitle: 'Send automatic alerts to a Telegram group or channel when incidents occur',
   telegramBotToken: 'Bot API Token',

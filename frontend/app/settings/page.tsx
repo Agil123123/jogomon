@@ -10,11 +10,12 @@ import {
   fetchThresholds, updateThresholds,
   fetchPollingInterval, updatePollingInterval,
   createOLT, fetchOLTGroups, apiChangePassword,
+  apiListUsers, apiCreateUser, apiDeleteUser, type AppUser,
 } from '@/lib/api';
 import { TelegramForm } from '@/components/settings/TelegramForm';
 import type { Threshold, PollingInterval } from '@/lib/mock-data';
 
-type Tab = 'add-olt' | 'thresholds' | 'polling' | 'telegram' | 'password';
+type Tab = 'add-olt' | 'thresholds' | 'polling' | 'telegram' | 'password' | 'users';
 
 export default function SettingsPage() {
   const { isAuthenticated, hasHydrated, hydrate, user } = useAuthStore();
@@ -59,6 +60,7 @@ export default function SettingsPage() {
             { key: 'polling', label: t.tabPolling },
             { key: 'telegram', label: t.tabTelegram },
             { key: 'password', label: t.tabPassword },
+            { key: 'users', label: t.tabUsers },
           ] as const).map((tab) => (
             <button
               key={tab.key}
@@ -77,6 +79,7 @@ export default function SettingsPage() {
           {activeTab === 'polling' && <PollingForm isAdmin={isAdmin} />}
           {activeTab === 'telegram' && <TelegramForm isAdmin={isAdmin} />}
           {activeTab === 'password' && <ChangePasswordForm />}
+          {activeTab === 'users' && <UserManagementForm isAdmin={isAdmin} />}
         </div>
       </div>
     </MainLayout>
@@ -188,6 +191,186 @@ function ChangePasswordForm() {
         {saving ? t.saving : t.changePasswordTitle}
       </button>
     </form>
+  );
+}
+
+
+// --- User Management Form (Fase 1) ---
+function UserManagementForm({ isAdmin }: { isAdmin: boolean }) {
+  const { t } = useTranslation();
+  const { user } = useAuthStore();
+  const [users, setUsers] = useState<AppUser[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [role, setRole] = useState<'admin' | 'viewer'>('viewer');
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const reload = async () => {
+    try {
+      setUsers(await apiListUsers());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat pengguna');
+    }
+  };
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    apiListUsers()
+      .then((list) => { if (!cancelled) setUsers(list); })
+      .catch((err) => { if (!cancelled) setError(err instanceof Error ? err.message : 'Gagal memuat pengguna'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [isAdmin]);
+
+  if (!isAdmin) {
+    return <p className="font-mono text-xs text-noc-amber mt-2">{t.adminNotice}</p>;
+  }
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccess(null);
+    if (!username.trim()) {
+      setError(t.userUsernameRequired);
+      return;
+    }
+    if (password.length < 8) {
+      setError(t.passwordMinLength);
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError(t.passwordMismatch);
+      return;
+    }
+    setSaving(true);
+    try {
+      await apiCreateUser(username.trim(), password, role);
+      setUsername('');
+      setPassword('');
+      setConfirmPassword('');
+      setRole('viewer');
+      setSuccess(t.userAdded);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menambah pengguna');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (target: AppUser) => {
+    if (!window.confirm(`${t.userDeleteConfirm} ${target.username}?`)) return;
+    setDeletingId(target.id);
+    setError(null);
+    setSuccess(null);
+    try {
+      await apiDeleteUser(target.id);
+      setSuccess(t.userDeleted);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menghapus pengguna');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-base font-semibold text-text-primary">{t.userManagementTitle}</h2>
+        <p className="text-sm text-text-muted mt-0.5">{t.userManagementSubtitle}</p>
+      </div>
+
+      {loading ? (
+        <div className="flex items-center justify-center py-12"><div className="w-6 h-6 border-2 border-noc-cyan/30 border-t-noc-cyan rounded-full animate-spin" /></div>
+      ) : (
+        <div className="noc-card p-6 space-y-4">
+          <h3 className="label-caps text-noc-cyan mb-2">{t.userListTitle}</h3>
+          {users.length === 0 ? (
+            <p className="text-sm text-text-muted">—</p>
+          ) : (
+            <div className="space-y-2">
+              {users.map((u) => (
+                <div key={u.id} className="flex items-center justify-between gap-3 rounded border border-border px-3 py-2">
+                  <div className="min-w-0">
+                    <span className="font-mono text-sm text-text-primary">{u.username}</span>
+                    {u.id === user?.id && <span className="ml-2 font-mono text-[0.6875rem] text-text-muted">{t.userYou}</span>}
+                    <span className="block font-mono text-[0.6875rem] text-text-muted">
+                      {t.userCreatedAt}: {new Date(u.created_at).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className={cn('rounded px-2 py-0.5 font-mono text-[0.6875rem]', u.role === 'admin' ? 'bg-noc-cyan/15 text-noc-cyan' : 'bg-surface-2 text-text-secondary')}>
+                      {u.role === 'admin' ? t.userRoleAdmin : t.userRoleViewer}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(u)}
+                      disabled={deletingId === u.id || u.id === user?.id}
+                      className="rounded border border-noc-rose/30 px-2 py-1 font-mono text-xs text-noc-rose hover:bg-noc-rose/10 disabled:opacity-50"
+                    >
+                      {t.userDelete}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <form onSubmit={handleAdd} className="noc-card p-6 space-y-4">
+        <h3 className="label-caps text-noc-cyan mb-2">{t.userAddTitle}</h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="label-caps block mb-1.5">{t.userUsername}</label>
+            <input className="noc-input" value={username} onChange={(e) => setUsername(e.target.value)} required />
+          </div>
+          <div>
+            <label className="label-caps block mb-1.5">{t.userRole}</label>
+            <select className="noc-select" value={role} onChange={(e) => setRole(e.target.value as 'admin' | 'viewer')}>
+              <option value="viewer">{t.userRoleViewer}</option>
+              <option value="admin">{t.userRoleAdmin}</option>
+            </select>
+          </div>
+          <div>
+            <label className="label-caps block mb-1.5">{t.newPassword}</label>
+            <input className="noc-input" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+            <p className="font-mono text-xs text-text-muted mt-1">{t.passwordMinLength}</p>
+          </div>
+          <div>
+            <label className="label-caps block mb-1.5">{t.confirmPassword}</label>
+            <input className="noc-input" type="password" autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required />
+          </div>
+        </div>
+
+        {error && (
+          <div className="rounded bg-noc-rose/10 border border-noc-rose/20 px-4 py-3">
+            <span className="font-mono text-xs text-noc-rose">{error}</span>
+          </div>
+        )}
+        {success && (
+          <div className="flex items-center gap-2 rounded bg-noc-emerald/10 border border-noc-emerald/20 px-4 py-3">
+            <span className="beacon beacon-online" />
+            <span className="font-mono text-xs text-noc-emerald">{success}</span>
+          </div>
+        )}
+
+        <button type="submit" disabled={saving} className="btn-primary !h-10 !px-8 disabled:opacity-50">
+          {saving ? t.saving : t.userAddTitle}
+        </button>
+      </form>
+    </div>
   );
 }
 

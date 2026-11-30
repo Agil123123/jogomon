@@ -116,6 +116,30 @@ export async function apiChangePassword(currentPassword: string, newPassword: st
   });
 }
 
+// --- User Management (Fase 1) ---
+export type AppUser = {
+  id: string;
+  username: string;
+  role: 'admin' | 'viewer';
+  is_active: boolean;
+  created_at: string;
+};
+
+export async function apiListUsers(): Promise<AppUser[]> {
+  return apiFetch('/users');
+}
+
+export async function apiCreateUser(username: string, password: string, role: 'admin' | 'viewer'): Promise<AppUser> {
+  return apiFetch('/users', {
+    method: 'POST',
+    body: JSON.stringify({ username, password, role }),
+  });
+}
+
+export async function apiDeleteUser(id: string): Promise<{ success: boolean; message: string }> {
+  return apiFetch(`/users/${id}`, { method: 'DELETE' });
+}
+
 // JM-06/07: logout menghapus cookie sesi di server (JS tidak bisa hapus
 // httpOnly cookie sendiri).
 export async function apiLogout(): Promise<void> {

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api import alarms, auth, dashboard, olts, settings
+from app.api import alarms, audit, auth, dashboard, olts, settings, users
 
 api_router = APIRouter(prefix="/api")
 
@@ -17,6 +17,8 @@ api_router.include_router(auth.router)
 api_router.include_router(dashboard.router)
 api_router.include_router(olts.router)
 api_router.include_router(alarms.router)
+api_router.include_router(audit.router)
 api_router.include_router(settings.router)
+api_router.include_router(users.router)
 
 __all__ = ["api_router"]
