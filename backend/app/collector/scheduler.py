@@ -114,7 +114,16 @@ async def stop_polling() -> None:
 # tidak pernah tertunda oleh siklus ini.
 _AUTO_NAMING_CHECK_SECONDS = 60.0
 _AUTO_NAMING_SUBPROCESS_TIMEOUT = 1800.0
-_AUTO_NAMING_REPORT_DIR = "/tmp/olt-probe"
+# Dir report siklus auto-naming. WAJIB di luar /tmp: backend berjalan dengan
+# PrivateTmp=true sehingga /tmp-nya adalah tmpfs kosong yang tidak bisa
+# dilihat subprocess — report yang ditulis ke /tmp/olt-probe hilang dan
+# loop mencatat "report tidak ditemukan" (insiden 30 Nov 2026, siklus live
+# pertama: 35 rename berhasil tapi summary kehilangan detail per-OLT).
+# Diambil dari env (drop-in systemd menyetel AUTO_NAMING_REPORT_DIR ke
+# /var/lib/jogomon/snapshots); default-nya dir bersama yang sama.
+_AUTO_NAMING_REPORT_DIR = os.environ.get(
+    "AUTO_NAMING_REPORT_DIR", "/var/lib/jogomon/snapshots"
+)
 
 _auto_stop = asyncio.Event()
 
@@ -186,6 +195,8 @@ def _auto_naming_due(cfg: dict) -> bool:
 async def _run_auto_naming_subprocess(cfg: dict) -> dict:
     """Jalankan satu siklus live lewat subprocess. Tidak pernah raise —
     selalu mengembalikan ringkasan (atau error) dan menyimpannya ke DB."""
+    # Defensif: pastikan dir report ada sebelum subprocess menulis ke sana.
+    os.makedirs(_AUTO_NAMING_REPORT_DIR, exist_ok=True)
     report_path = os.path.join(
         _AUTO_NAMING_REPORT_DIR,
         "auto-naming-live-%s.json"
