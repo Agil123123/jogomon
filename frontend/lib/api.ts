@@ -165,6 +165,27 @@ export async function fetchPollingAudit(filters: { protocol?: string; status?: s
   return apiFetch(`/audit/polling?${params.toString()}`);
 }
 
+// --- Audit Penamaan Otomatis ONU ---
+// Satu baris per percobaan rename (nama lama -> nama baru) yang dilakukan
+// poller auto-naming, plus backfill pilot + siklus 1 (reconstructed=true).
+export type AutoNamingAudit = {
+  id: string; cycle_started_at: string; olt_id: string | null; olt_name: string;
+  olt_ip: string; pon_label: string; onu_id: string; onu_serial: string | null;
+  old_name: string | null; new_name: string; source: 'pppoe' | 'lci' | 'static-ip';
+  status: 'renamed' | 'failed' | 'save_failed'; save_ok: boolean | null;
+  save_code: number | null; error: string | null; reconstructed: boolean;
+  created_at: string;
+};
+
+export async function fetchAutoNamingAudit(filters: { olt_id?: string; source?: string; status?: string; limit?: number } = {}): Promise<AutoNamingAudit[]> {
+  const params = new URLSearchParams();
+  if (filters.olt_id) params.set('olt_id', filters.olt_id);
+  if (filters.source) params.set('source', filters.source);
+  if (filters.status) params.set('status', filters.status);
+  params.set('limit', String(filters.limit ?? 200));
+  return apiFetch(`/audit/auto-naming?${params.toString()}`);
+}
+
 // --- Dashboard ---
 export async function fetchKPI(group?: string): Promise<KPI> {
   if (USE_MOCK) return getMockKPI(group);

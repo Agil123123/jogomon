@@ -138,6 +138,28 @@ class PollingLogOut(ORMModel):
     created_at: datetime
 
 
+class AutoNamingAuditOut(ORMModel):
+    """One auto-naming rename attempt (see app/models.AutoNamingAudit)."""
+
+    id: uuid.UUID
+    cycle_started_at: datetime
+    olt_id: uuid.UUID | None = None
+    olt_name: str
+    olt_ip: str
+    pon_label: str
+    onu_id: str
+    onu_serial: str | None = None
+    old_name: str | None = None
+    new_name: str
+    source: str
+    status: str
+    save_ok: bool | None = None
+    save_code: int | None = None
+    error: str | None = None
+    reconstructed: bool
+    created_at: datetime
+
+
 class TrafficHistoryPointOut(BaseModel):
     """Titik grafik trafik. Satuan Gbps (chart frontend memakai Gbps)."""
 

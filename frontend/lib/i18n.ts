@@ -375,6 +375,29 @@ export interface Translations {
   wallOpticalTitle: string;
   wallWorstRxLabel: string;
   wallAllClear: string;
+
+  // Audit — Penamaan Otomatis ONU (tab baru di halaman Audit)
+  auditPollingTab: string;
+  auditAutoNamingTab: string;
+  auditAutoNamingTitle: string;
+  auditAutoNamingSubtitle: string;
+  auditNamingShown: string;
+  auditNamingRenamed: string;
+  auditNamingFailed: string;
+  auditNamingSaveFailed: string;
+  auditNamingReconstructed: string;
+  auditNamingSource: string;
+  auditNamingAllSources: string;
+  auditNamingAllStatuses: string;
+  auditNamingSearch: string;
+  auditNamingSearchPlaceholder: string;
+  auditNamingOldName: string;
+  auditNamingNewName: string;
+  auditNamingPonOnu: string;
+  auditNamingSave: string;
+  auditNamingNoRows: string;
+  auditNamingLoading: string;
+  auditNamingLoadError: string;
 }
 
 
@@ -745,6 +768,29 @@ const idTranslations: Translations = {
   wallOpticalTitle: 'Kesehatan Optik',
   wallWorstRxLabel: 'RX TERLEMAH',
   wallAllClear: 'Semua normal — tidak ada alarm aktif',
+
+  // Audit — Penamaan Otomatis ONU
+  auditPollingTab: 'Polling',
+  auditAutoNamingTab: 'Penamaan Otomatis',
+  auditAutoNamingTitle: 'Audit Penamaan Otomatis',
+  auditAutoNamingSubtitle: 'Riwayat ONU yang di-rename otomatis (nama lama → nama baru)',
+  auditNamingShown: 'Rename tampil',
+  auditNamingRenamed: 'Berhasil',
+  auditNamingFailed: 'Gagal',
+  auditNamingSaveFailed: 'Save gagal',
+  auditNamingReconstructed: 'Rekonstruksi',
+  auditNamingSource: 'Sumber',
+  auditNamingAllSources: 'Semua sumber',
+  auditNamingAllStatuses: 'Semua status',
+  auditNamingSearch: 'Cari OLT / nama ONU',
+  auditNamingSearchPlaceholder: 'Mis. GANTIWARNO atau ANDRI…',
+  auditNamingOldName: 'Nama lama',
+  auditNamingNewName: 'Nama baru',
+  auditNamingPonOnu: 'PON / ONU',
+  auditNamingSave: 'Save',
+  auditNamingNoRows: 'Belum ada rename yang cocok.',
+  auditNamingLoading: 'Memuat audit penamaan…',
+  auditNamingLoadError: 'Gagal memuat audit penamaan',
 };
 
 
@@ -1113,6 +1159,29 @@ const enTranslations: Translations = {
   wallOpticalTitle: 'Optical Health',
   wallWorstRxLabel: 'WEAKEST RX',
   wallAllClear: 'All clear — no active alarms',
+
+  // Audit — ONU Auto-Naming
+  auditPollingTab: 'Polling',
+  auditAutoNamingTab: 'Auto-Naming',
+  auditAutoNamingTitle: 'Auto-Naming Audit',
+  auditAutoNamingSubtitle: 'History of automatically renamed ONUs (old name → new name)',
+  auditNamingShown: 'Renames shown',
+  auditNamingRenamed: 'Renamed',
+  auditNamingFailed: 'Failed',
+  auditNamingSaveFailed: 'Save failed',
+  auditNamingReconstructed: 'Reconstructed',
+  auditNamingSource: 'Source',
+  auditNamingAllSources: 'All sources',
+  auditNamingAllStatuses: 'All statuses',
+  auditNamingSearch: 'Search OLT / ONU name',
+  auditNamingSearchPlaceholder: 'E.g. GANTIWARNO or ANDRI…',
+  auditNamingOldName: 'Old name',
+  auditNamingNewName: 'New name',
+  auditNamingPonOnu: 'PON / ONU',
+  auditNamingSave: 'Save',
+  auditNamingNoRows: 'No matching renames yet.',
+  auditNamingLoading: 'Loading naming audit…',
+  auditNamingLoadError: 'Failed to load naming audit',
 };
 
 

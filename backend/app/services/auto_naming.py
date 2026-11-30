@@ -134,6 +134,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -143,7 +144,7 @@ import paramiko
 from sqlalchemy import select
 
 from app.database import async_session
-from app.models import OLT, ONU, PON
+from app.models import OLT, ONU, PON, AutoNamingAudit
 from app.services.crypto import decrypt
 
 logger = logging.getLogger(__name__)
@@ -941,6 +942,7 @@ def compute_matches(
         rec: dict[str, Any] = {
             "port_id": p,
             "onu_id": o,
+            "slot": dbrec.get("slot", 0),
             "db_name": dbrec.get("name"),
             "db_status": status_str(dbrec.get("status")),
             "serial_number": dbrec.get("serial_number"),
@@ -1632,6 +1634,56 @@ def _save_state(state_path: str, state: dict) -> None:
         logger.warning("auto-naming: cannot write state file %s: %s", state_path, e)
 
 
+# Audit trail: candidate status -> audit `source` value.
+_AUDIT_SOURCE_MAP = {
+    "candidate": "pppoe",
+    "candidate-lci": "lci",
+    "candidate-static": "static-ip",
+}
+
+
+async def _log_audit_rows(rows: list[dict]) -> None:
+    """Insert auto-naming audit rows (best-effort; NEVER raises).
+
+    The audit trail must never break a rename/save or a cycle: any DB
+    failure is logged as a warning and swallowed. Rows carry the cycle
+    start, OLT identity (denormalized name/IP), PON/ONU, old -> new name,
+    source, status, save result, and an optional error. The caller passes
+    ``cycle_started_at`` as a datetime and ``olt_id`` as str/UUID.
+    """
+    if not rows:
+        return
+    try:
+        async with async_session() as db:
+            for r in rows:
+                db.add(
+                    AutoNamingAudit(
+                        cycle_started_at=r["cycle_started_at"],
+                        olt_id=(
+                            uuid.UUID(r["olt_id"])
+                            if isinstance(r["olt_id"], str)
+                            else r["olt_id"]
+                        ),
+                        olt_name=r["olt_name"],
+                        olt_ip=r["olt_ip"],
+                        pon_label=r["pon_label"],
+                        onu_id=str(r["onu_id"]),
+                        onu_serial=r.get("onu_serial"),
+                        old_name=r.get("old_name"),
+                        new_name=r["new_name"],
+                        source=r["source"],
+                        status=r["status"],
+                        save_ok=r.get("save_ok"),
+                        save_code=r.get("save_code"),
+                        error=r.get("error"),
+                        reconstructed=bool(r.get("reconstructed", False)),
+                    )
+                )
+            await db.commit()
+    except Exception as e:  # noqa: BLE001 — audit must never break the cycle
+        logger.warning("auto-naming: audit insert failed (best-effort): %s", e)
+
+
 async def _load_olts() -> list[dict]:
     """All OLT rows (id, name, vendor, firmware, ip, creds) — one query."""
     async with async_session() as db:
@@ -1732,6 +1784,8 @@ async def run_auto_naming_cycle(
     cfg = settings or get_settings()
     limit = max_per_olt if max_per_olt is not None else cfg.max_per_olt
     started = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+    # Datetime twin of `started` — used as cycle_started_at on audit rows.
+    started_dt = datetime.now(timezone.utc)
     logger.info(
         "auto-naming cycle start dry_run=%s max_per_olt=%d", dry_run, limit
     )
@@ -1987,6 +2041,9 @@ async def run_auto_naming_cycle(
         consec_fail = 0
         stopped_early = False
         jl_session = None
+        # Full context per rename attempt, for the audit trail (written
+        # after the save, so the save result can be attached to each row).
+        audit_outcomes: list[dict] = []
         try:
             if platform in ("hsgq", "ngawen"):
                 if web is None:
@@ -2006,6 +2063,9 @@ async def run_auto_naming_cycle(
                     res, detail = rename_hsgq(
                         web, r["port_id"], r["onu_id"],
                         r["target_name"], r["target_desc"],
+                    )
+                    audit_outcomes.append(
+                        {"rec": r, "result": res, "detail": detail}
                     )
                     if res == "renamed":
                         renamed.append(
@@ -2041,6 +2101,9 @@ async def run_auto_naming_cycle(
                         break
                     res, detail = jl_session.rename(
                         r["port_id"], r["onu_id"], r["target_name"]
+                    )
+                    audit_outcomes.append(
+                        {"rec": r, "result": res, "detail": detail}
                     )
                     if res == "renamed":
                         renamed.append(
@@ -2134,6 +2197,67 @@ async def run_auto_naming_cycle(
                 "auto-naming: %s (%s) save SKIPPED (batch stopped early)",
                 ip, name,
             )
+
+        # Audit trail (best-effort): one row per rename attempt, written
+        # AFTER the save so the save result can be attached. Dry-run never
+        # reaches here (it `continue`s above), so dry-runs log nothing.
+        # `skipped-already-correct` is not a rename — no row for it.
+        if audit_outcomes:
+            _save = entry.get("save") or {}
+            _save_ok = entry.get("save_ok")
+            _save_code = _save.get("code") if isinstance(_save, dict) else None
+            _save_msg = None
+            if isinstance(_save, dict):
+                _save_msg = _save.get("message") or _save.get("tail")
+            _rows: list[dict] = []
+            for _ao in audit_outcomes:
+                _r = _ao["rec"]
+                _res = _ao["result"]
+                _det = _ao["detail"]
+                if _res == "skipped-already-correct":
+                    continue
+                if _res == "renamed":
+                    if _save_ok is True:
+                        _st, _err = "renamed", None
+                    elif isinstance(_save, dict) and _save.get("skipped"):
+                        _st = "save_failed"
+                        _err = "save skipped: %s" % _save["skipped"]
+                    else:
+                        _st = "save_failed"
+                        _err = (
+                            ("save failed: %s" % _save_msg)
+                            if _save_msg
+                            else "save did not succeed"
+                        )
+                else:
+                    _st = "failed"
+                    _err = (
+                        ("%s: %s" % (_res, _det)) if _det else str(_res)
+                    )
+                _rows.append(
+                    {
+                        "cycle_started_at": started_dt,
+                        "olt_id": olt["id"],
+                        "olt_name": name,
+                        "olt_ip": ip,
+                        "pon_label": "%s/%s" % (_r.get("slot", 0), _r["port_id"]),
+                        "onu_id": _r["onu_id"],
+                        "onu_serial": _r.get("serial_number"),
+                        "old_name": _r.get("db_name"),
+                        "new_name": _r["target_name"],
+                        "source": _AUDIT_SOURCE_MAP.get(
+                            _r["status"], _r["status"]
+                        ),
+                        "status": _st,
+                        "save_ok": _save_ok,
+                        "save_code": _save_code,
+                        "error": _err,
+                        "reconstructed": False,
+                    }
+                )
+            if _rows:
+                await _log_audit_rows(_rows)
+                entry["audit_rows"] = len(_rows)
         summary["olts"].append(entry)
 
     # Persist the extended WAN MAC cache (best-effort, never fatal).

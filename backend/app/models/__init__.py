@@ -454,6 +454,52 @@ class PollingLog(Base):
     __table_args__ = (Index("ix_polling_logs_olt_created", "olt_id", "created_at"),)
 
 
+class AutoNamingAudit(Base):
+    """Audit trail for ONU auto-naming renames — one row per rename attempt.
+
+    Written best-effort by the poller (app/services/auto_naming.py) after
+    each OLT save. ``olt_name`` / ``olt_ip`` are denormalized so rows
+    survive OLT deletion (the FK is ON DELETE SET NULL).
+    ``reconstructed`` is true only for rows backfilled from a lost cycle
+    report (cycle 1, 30 Nov 2026); the pilot rows are authoritative.
+    """
+
+    __tablename__ = "auto_naming_audit"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    cycle_started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    olt_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("olts.id", ondelete="SET NULL")
+    )
+    olt_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    olt_ip: Mapped[str] = mapped_column(String(64), nullable=False)
+    pon_label: Mapped[str] = mapped_column(String(16), nullable=False)
+    onu_id: Mapped[str] = mapped_column(String(16), nullable=False)
+    onu_serial: Mapped[str | None] = mapped_column(String(64))
+    old_name: Mapped[str | None] = mapped_column(Text)
+    new_name: Mapped[str] = mapped_column(Text, nullable=False)
+    # 'pppoe' | 'lci' | 'static-ip'
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    # 'renamed' | 'failed' | 'save_failed'
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    save_ok: Mapped[bool | None] = mapped_column(Boolean)
+    save_code: Mapped[int | None] = mapped_column(Integer)
+    error: Mapped[str | None] = mapped_column(Text)
+    reconstructed: Mapped[bool] = mapped_column(
+        Boolean, server_default=text("false"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        Index("ix_auto_naming_audit_created_at", "created_at"),
+        Index("ix_auto_naming_audit_olt_created", "olt_id", "created_at"),
+    )
+
+
 # --------------------------------------------------------------------------
 # Settings (singleton) & user
 # --------------------------------------------------------------------------
