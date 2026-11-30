@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.websocket import broadcast_event
 from app.collector.adapters.cdata import build_collectors as build_cdata_collectors
+from app.collector.adapters.hioso import build_collectors as build_hioso_collectors
 from app.collector.adapters.hsgq import build_collectors as build_hsgq_collectors
 from app.collector.base import Collector, CollectorError, OLTSnapshot, ONUData, PONData, UplinkData
 from app.config import settings
@@ -346,11 +347,14 @@ def _ordered_collectors(olt: OLT) -> list[Collector]:
     """Semua collector aktif, urut preferensi: SSH -> Telnet -> Web -> SNMP.
 
     SNMP selalu terakhir karena hanya suplemen trafik (lihat poll_olt).
-    HSGQ mengembalikan [SSH, Telnet, SNMP]; C-Data mengembalikan [Web].
-    Web disisipkan sebelum SNMP supaya OLT web+SNMP tetap dapat suplemen.
+    HSGQ mengembalikan [SSH, Telnet, SNMP]; C-Data mengembalikan [Web];
+    HIOSO mengembalikan [Web]. Web disisipkan sebelum SNMP supaya OLT
+    web+SNMP tetap dapat suplemen. Pemilihan kolektor web berdasarkan
+    vendor supaya OLT HIOSO tidak mendapat kolektor C-Data (API web-nya
+    berbeda) dan sebaliknya.
     """
     cols = build_hsgq_collectors(olt)
-    web = build_cdata_collectors(olt)
+    web = build_hioso_collectors(olt) or build_cdata_collectors(olt)
     if not web:
         return cols
     snmp_idx = next(

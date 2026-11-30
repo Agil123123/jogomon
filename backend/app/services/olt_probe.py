@@ -6,9 +6,9 @@ menyimpan apa pun ke database.
 
 Hanya perintah baca yang dipakai:
 - SSH/Telnet: `show version` (+ `show system-info` best-effort).
-- Web: login C-Data + baca `sys_version_info` / `sys_dev_info`; kalau bukan
-  C-Data, hanya GET `/` untuk melihat apakah ada server web + petunjuk
-  vendor dari judul/header.
+- Web: login C-Data + baca `sys_version_info` / `sys_dev_info`; login HIOSO
+  (Basic Auth + `system.asp`); kalau bukan keduanya, hanya GET `/` untuk
+  melihat apakah ada server web + petunjuk vendor dari judul/header.
 - SNMP: GET sysDescr / sysName / sysObjectID (read-only).
 
 Kredensial hanya dipakai di memori selama probe dan tidak pernah di-log
@@ -22,6 +22,7 @@ async pysnmp secara langsung.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
@@ -66,8 +67,8 @@ def detect_vendor(text: str) -> tuple[str, str | None, bool]:
 
     Mengembalikan (vendor_hint, model_hint, collector_supported).
     `collector_supported` True hanya untuk vendor yang sudah punya kolektor
-    (HSGQ semua dialek + C-Data). Vendor lain terdeteksi tapi belum bisa
-    dipantau — UI wizard menampilkan itu sebagai peringatan, bukan gagal
+    (HSGQ semua dialek + C-Data + HIOSO). Vendor lain terdeteksi tapi belum
+    bisa dipantau — UI wizard menampilkan itu sebagai peringatan, bukan gagal
     diam-diam.
 
     Urutan penting: pola spesifik dulu (G02ID/JL04-L3) sebelum pola umum
@@ -89,6 +90,12 @@ def detect_vendor(text: str) -> tuple[str, str | None, bool]:
         return ("HSGQ-E04MID", "E04MID", True)
     if "C-DATA" in t or "CDATA" in t or "FD1604" in t:
         return ("C-Data-FD1604S", "FD1604S", True)
+    # HIOSO HA7304/HA7302/HA7301/HA7104 (EPON, web ASP + Basic Auth).
+    for _model in ("HA7304", "HA7302", "HA7301", "HA7104"):
+        if _model in t:
+            return ("HIOSO", _model, True)
+    if "HIOSO" in t:
+        return ("HIOSO", None, True)
     if "HUAWEI" in t or "MA5600" in t or "MA5800" in t or "SMARTAX" in t or "QUIDWAY" in t or "VRP" in t:
         return ("Huawei", None, False)
     if "ZTE" in t or "ZXAN" in t:
@@ -324,9 +331,36 @@ def _http_json(url: str, *, method: str = "GET", body: dict | None = None,
             return None
 
 
+def _http_text_basic(url: str, username: str, password: str) -> tuple[int | None, str]:
+    """GET teks dengan HTTP Basic Auth; kembalikan (status, body).
+
+    Status None kalau host tak terjangkau sama sekali. HTTPError (401/404/
+    dsb.) tetap mengembalikan status + body-nya supaya pemanggil bisa
+    membedakan "kredensial ditolak" dari "halaman tidak ada".
+    """
+    auth = "Basic " + base64.b64encode(
+        ("%s:%s" % (username, password)).encode()
+    ).decode()
+    req = urllib.request.Request(
+        url, headers={"Authorization": auth, "User-Agent": "Mozilla/5.0"}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read().decode("utf-8", "replace")
+        except Exception:
+            body = ""
+        return exc.code, body
+    except (OSError, TimeoutError):
+        return None, ""
+
+
 def probe_web(host: str, port: int, username: str, password: str) -> dict:
-    """Identifikasi via Web: coba login C-Data; kalau bukan C-Data, laporkan
-    server web yang merespons + petunjuk vendor dari judul/header."""
+    """Identifikasi via Web: coba login C-Data; coba login HIOSO (Basic Auth
+    + `system.asp`); kalau bukan keduanya, laporkan server web yang
+    merespons + petunjuk vendor dari judul/header."""
     base = "http://%s:%d" % (host, port)
     # 1) Apakah ada server HTTP sama sekali?
     try:
@@ -385,7 +419,40 @@ def probe_web(host: str, port: int, username: str, password: str) -> dict:
     if isinstance(login, dict) and login.get("code") == 13:
         raise ProbeError("username/password Web ditolak perangkat (C-Data)")
 
-    # 3) Server web merespons tapi bukan API C-Data — deteksi dari judul.
+    # 2b) Coba login HIOSO: Basic Auth + GET /system.asp, parse sysInfo.
+    # /system.asp yang dilindungi Basic Auth adalah ciri khas HIOSO
+    # (GoAhead-Webs, realm "Epon-System"); perangkat lain mengembalikan
+    # 404 di sini dan jatuh ke deteksi judul di bawah.
+    status, sys_page = _http_text_basic(base + "/system.asp", username, password)
+    if status == 401:
+        raise ProbeError("username/password Web ditolak perangkat (HIOSO)")
+    if status == 200 and "sysInfo" in sys_page:
+        m = re.search(
+            r"var\s+sysInfo\s*=\s*new\s+Array\((.*?)\);", sys_page, re.DOTALL
+        )
+        fields = re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1)) if m else []
+        if len(fields) >= 14:
+            model = fields[3] or None
+            firmware = fields[4] or None
+            revision = fields[5] or ""
+            fw = " ".join(p for p in (model, firmware) if p)
+            if revision:
+                fw = "%s (%s)" % (fw, revision) if fw else revision
+            vendor, _m, supported = detect_vendor(
+                "HIOSO " + (model or "") + " " + (firmware or "")
+            )
+            return {
+                "reachable": True,
+                "protocol": "web",
+                "vendor_hint": vendor,
+                "firmware": fw or None,
+                "model": model,
+                "collector_supported": supported,
+                "error": None,
+                "_debug_text": "",
+            }
+
+    # 3) Server web merespons tapi bukan API C-Data/HIOSO — deteksi dari judul.
     title = ""
     m = re.search(r"<title[^>]*>(.*?)</title>", page or "", re.IGNORECASE | re.DOTALL)
     if m:
