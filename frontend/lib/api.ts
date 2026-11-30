@@ -294,6 +294,36 @@ export async function updatePollingInterval(data: Partial<PollingInterval>): Pro
   return apiFetch('/settings/polling', { method: 'PUT', body: JSON.stringify(data) });
 }
 
+// --- Penamaan Otomatis ONU ---
+export interface AutoNamingSnapshot {
+  region: string;
+  fresh: boolean;
+  error: string | null;
+  secrets: number;
+  active: number;
+  age_seconds: number | null;
+  fetched_at: string | null;
+}
+
+export interface AutoNamingConfig {
+  id: string;
+  enabled: boolean;
+  interval_minutes: number;
+  max_per_olt: number;
+  last_run_at: string | null;
+  last_run_summary: Record<string, unknown> | null;
+  snapshots: AutoNamingSnapshot[] | null;
+  save_broken_ips: string[] | null;
+}
+
+export async function fetchAutoNamingConfig(): Promise<AutoNamingConfig> {
+  return apiFetch('/settings/auto-naming');
+}
+
+export async function updateAutoNamingConfig(data: Partial<AutoNamingConfig>): Promise<AutoNamingConfig> {
+  return apiFetch('/settings/auto-naming', { method: 'PUT', body: JSON.stringify(data) });
+}
+
 export async function createOLT(data: Record<string, unknown>): Promise<OLTSummary> {
   if (USE_MOCK) {
     await new Promise(r => setTimeout(r, 500));

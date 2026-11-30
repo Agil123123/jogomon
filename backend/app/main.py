@@ -40,9 +40,25 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     else:
         logger.info("Scheduler polling dimatikan (POLLING_ENABLED=false)")
 
+    # Loop penamaan otomatis ONU — selalu jalan, tapi idle kalau saklar di
+    # Settings mati (default). Siklus live berjalan sebagai subprocess.
+    from app.collector.scheduler import run_auto_naming_loop
+
+    auto_naming_task = asyncio.create_task(
+        run_auto_naming_loop(), name="auto-naming-loop"
+    )
+    logger.info("Loop auto-naming dinyalakan")
+
     try:
         yield
     finally:
+        if auto_naming_task is not None:
+            from app.collector.scheduler import stop_auto_naming
+
+            await stop_auto_naming()
+            auto_naming_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await auto_naming_task
         if polling_task is not None:
             from app.collector.scheduler import stop_polling
 

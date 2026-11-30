@@ -23,6 +23,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -511,6 +512,32 @@ class TelegramConfig(TimestampMixin, Base):
     last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class AutoNamingConfig(TimestampMixin, Base):
+    """Konfigurasi poller penamaan otomatis ONU. Singleton (satu baris).
+
+    `enabled` adalah saklar utama (default mati — live rename butuh
+    persetujuan eksplisit). `last_run_at`/`last_run_summary` diisi oleh
+    scheduler loop setiap kali satu siklus selesai (atau gagal).
+    """
+
+    __tablename__ = "auto_naming_config"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    interval_minutes: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    max_per_olt: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_run_summary: Mapped[dict | None] = mapped_column(JSON)
+
+    __table_args__ = (
+        CheckConstraint(
+            "interval_minutes >= 15 AND interval_minutes <= 1440 "
+            "AND max_per_olt >= 1 AND max_per_olt <= 20",
+            name="ck_auto_naming_limits",
+        ),
+    )
+
+
 class User(TimestampMixin, Base):
     __tablename__ = "users"
 
@@ -540,6 +567,7 @@ __all__ = [
     "Threshold",
     "PollingInterval",
     "TelegramConfig",
+    "AutoNamingConfig",
     "User",
     "DeviceStatus",
     "PortStatus",

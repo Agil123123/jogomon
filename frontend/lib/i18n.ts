@@ -191,6 +191,20 @@ export interface Translations {
   passwordSameAsOld: string;
   passwordChanged: string;
   tabUsers: string;
+  tabAutoNaming: string;
+  autoNamingTitle: string;
+  autoNamingSubtitle: string;
+  autoNamingEnabled: string;
+  autoNamingEnabledHint: string;
+  autoNamingInterval: string;
+  autoNamingMaxPerOlt: string;
+  autoNamingLastRun: string;
+  autoNamingNeverRun: string;
+  autoNamingSnapshots: string;
+  autoNamingSnapshotFresh: string;
+  autoNamingSnapshotStale: string;
+  autoNamingSaveBroken: string;
+  autoNamingWarning: string;
   userManagementTitle: string;
   userManagementSubtitle: string;
   userListTitle: string;
@@ -548,6 +562,20 @@ const idTranslations: Translations = {
   passwordSameAsOld: 'Password baru harus berbeda dari password saat ini',
   passwordChanged: 'Password berhasil diubah. Silakan login ulang dengan password baru.',
   tabUsers: 'Pengguna',
+  tabAutoNaming: 'Penamaan Otomatis',
+  autoNamingTitle: 'Penamaan Otomatis ONU',
+  autoNamingSubtitle: 'Poller otomatis yang menamai ONU placeholder dari data PPPoE. Hanya nama placeholder/kosong yang disentuh, hanya ONU online, hanya match yang yakin.',
+  autoNamingEnabled: 'Aktifkan penamaan otomatis',
+  autoNamingEnabledHint: 'Kalau aktif, poller akan me-rename ONU placeholder secara otomatis setiap interval. Nonaktifkan untuk menghentikan.',
+  autoNamingInterval: 'Interval antar siklus',
+  autoNamingMaxPerOlt: 'Maks. rename per OLT per siklus',
+  autoNamingLastRun: 'Siklus terakhir',
+  autoNamingNeverRun: 'Belum pernah jalan',
+  autoNamingSnapshots: 'Snapshot PPPoE',
+  autoNamingSnapshotFresh: 'Segar',
+  autoNamingSnapshotStale: 'Basi/hilang',
+  autoNamingSaveBroken: 'OLT yang save-nya gagal (penamaan otomatis dimatikan untuk OLT ini)',
+  autoNamingWarning: 'Perhatian: mengaktifkan fitur ini akan mengubah nama ONU di OLT secara otomatis. Jalankan pilot di satu OLT dulu dan periksa hasilnya sebelum mengaktifkan untuk seluruh fleet.',
   userManagementTitle: 'Kelola Pengguna',
   userManagementSubtitle: 'Tambah atau hapus akun yang bisa login ke {app}. Hanya admin yang bisa mengelola pengguna.',
   userListTitle: 'Pengguna Saat Ini',
@@ -902,6 +930,20 @@ const enTranslations: Translations = {
   passwordSameAsOld: 'New password must differ from the current password',
   passwordChanged: 'Password changed. Please log in again with the new password.',
   tabUsers: 'Users',
+  tabAutoNaming: 'Auto-Naming',
+  autoNamingTitle: 'Automatic ONU Naming',
+  autoNamingSubtitle: 'Automatic poller that names placeholder ONUs from PPPoE data. Only placeholder/empty names are touched, only online ONUs, only confident matches.',
+  autoNamingEnabled: 'Enable automatic naming',
+  autoNamingEnabledHint: 'When enabled, the poller will automatically rename placeholder ONUs every interval. Disable to stop it.',
+  autoNamingInterval: 'Interval between cycles',
+  autoNamingMaxPerOlt: 'Max renames per OLT per cycle',
+  autoNamingLastRun: 'Last cycle',
+  autoNamingNeverRun: 'Never ran',
+  autoNamingSnapshots: 'PPPoE snapshots',
+  autoNamingSnapshotFresh: 'Fresh',
+  autoNamingSnapshotStale: 'Stale/missing',
+  autoNamingSaveBroken: 'OLTs whose save failed (auto-naming disabled for these OLTs)',
+  autoNamingWarning: 'Warning: enabling this will automatically change ONU names on the OLTs. Pilot it on one OLT first and review the results before enabling it fleet-wide.',
   userManagementTitle: 'Manage Users',
   userManagementSubtitle: 'Add or remove accounts that can log in to {app}. Only admins can manage users.',
   userListTitle: 'Current Users',

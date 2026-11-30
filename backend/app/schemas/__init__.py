@@ -485,6 +485,42 @@ class TelegramConfigUpdate(BaseModel):
         return v
 
 
+class AutoNamingSnapshotOut(BaseModel):
+    """Satu region PPPoE: kesegaran snapshot (dibaca dari file, bukan DB)."""
+
+    region: str
+    fresh: bool
+    error: str | None = None
+    secrets: int = 0
+    active: int = 0
+    age_seconds: int | None = None
+    fetched_at: str | None = None
+
+
+class AutoNamingConfigOut(ORMModel):
+    """Konfigurasi + status poller penamaan otomatis ONU.
+
+    `snapshots` dan `save_broken_ips` dihitung saat request (bukan kolom DB),
+    jadi endpoint membangun schema ini secara manual, bukan model_validate.
+    """
+
+    id: uuid.UUID
+    enabled: bool
+    interval_minutes: int
+    max_per_olt: int
+    last_run_at: datetime | None = None
+    last_run_summary: dict[str, Any] | None = None
+    snapshots: list[AutoNamingSnapshotOut] | None = None
+    save_broken_ips: list[str] | None = None
+
+
+class AutoNamingConfigUpdate(BaseModel):
+    enabled: bool | None = None
+    # Interval 15 mnt–24 jam; di bawah 15 mnt siklus (7-8 mnt) akan tumpang tindih.
+    interval_minutes: int | None = Field(default=None, ge=15, le=1440)
+    max_per_olt: int | None = Field(default=None, ge=1, le=20)
+
+
 # --------------------------------------------------------------------------
 # WebSocket events
 # --------------------------------------------------------------------------

@@ -18,6 +18,8 @@ from app.database import get_db
 from app.models import PollingInterval
 from app.schemas import (
     ActionResult,
+    AutoNamingConfigOut,
+    AutoNamingConfigUpdate,
     PollingIntervalOut,
     PollingIntervalUpdate,
     TelegramConfigOut,
@@ -26,6 +28,11 @@ from app.schemas import (
     ThresholdUpdate,
 )
 from app.services.auth import AdminUser, CurrentUser
+from app.services.auto_naming_config import (
+    get_or_create_config,
+    save_broken_ips,
+    snapshot_status,
+)
 from app.services.crypto import encrypt, mask
 from app.services.optical import get_threshold_row, invalidate_threshold_cache
 from app.services.telegram import get_config, send_test
@@ -156,3 +163,41 @@ async def test_telegram(db: DB, _: AdminUser) -> ActionResult:
     if ok:
         return ActionResult(success=True, message="Pesan pengujian berhasil dikirim.")
     return ActionResult(success=False, message=f"Gagal mengirim pesan uji: {err}")
+
+
+# --------------------------------------------------------------------------
+# Penamaan otomatis ONU
+# --------------------------------------------------------------------------
+
+
+def _auto_naming_out(row) -> AutoNamingConfigOut:
+    """Bangun response: kolom DB + status snapshot/save-broken (filesystem)."""
+    return AutoNamingConfigOut(
+        id=row.id,
+        enabled=row.enabled,
+        interval_minutes=row.interval_minutes,
+        max_per_olt=row.max_per_olt,
+        last_run_at=row.last_run_at,
+        last_run_summary=row.last_run_summary,
+        snapshots=snapshot_status(),
+        save_broken_ips=save_broken_ips(),
+    )
+
+
+@router.get("/auto-naming", response_model=AutoNamingConfigOut)
+async def read_auto_naming(db: DB, _: CurrentUser) -> AutoNamingConfigOut:
+    return _auto_naming_out(await get_or_create_config(db))
+
+
+@router.put("/auto-naming", response_model=AutoNamingConfigOut)
+async def update_auto_naming(
+    db: DB, _: AdminUser, payload: AutoNamingConfigUpdate
+) -> AutoNamingConfigOut:
+    row = await get_or_create_config(db)
+    data = payload.model_dump(exclude_unset=True)
+    for field, value in data.items():
+        setattr(row, field, value)
+    await db.commit()
+    await db.refresh(row)
+    logger.info("Konfigurasi auto-naming diperbarui: %s", data)
+    return _auto_naming_out(row)

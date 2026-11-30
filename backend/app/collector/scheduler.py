@@ -9,7 +9,10 @@ macet tidak boleh menggagalkan siklus atau OLT lain.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
+import sys
 import time
 import uuid
 from datetime import datetime, timezone
@@ -44,6 +47,10 @@ from app.schemas import (
     WS_OLT_STATUS,
 )
 from app.services.alarms import evaluate_olt_tree
+from app.services.auto_naming_config import (
+    get_effective_config,
+    get_or_create_config,
+)
 from app.services.optical import Thresholds, get_thresholds, is_degraded
 from app.services.telegram import notify_alarm, notify_recovery
 
@@ -92,6 +99,185 @@ async def run_polling_loop() -> None:
 
 async def stop_polling() -> None:
     _stop.set()
+
+
+# --------------------------------------------------------------------------
+# Penamaan otomatis ONU
+# --------------------------------------------------------------------------
+# Loop terpisah dari polling. Satu siklus auto-naming melakukan I/O blocking
+# ke perangkat (~7-8 mnt) dan TIDAK BOLEH dijalankan di event loop utama.
+# asyncio.to_thread + asyncio.run dengan engine async yang sama TERBUKTI
+# GAGAL ("Future attached to a different loop", test 30 Nov 2026) — karena
+# itu siklus dijalankan sebagai SUBPROCESS (python -m app.services.auto_naming
+# --live) dengan env var dari konfigurasi DB. Parent hanya menunggu proses
+# selesai (non-blocking) lalu menyimpan report JSON ke DB. Polling 60 dtk
+# tidak pernah tertunda oleh siklus ini.
+_AUTO_NAMING_CHECK_SECONDS = 60.0
+_AUTO_NAMING_SUBPROCESS_TIMEOUT = 1800.0
+_AUTO_NAMING_REPORT_DIR = "/tmp/olt-probe"
+
+_auto_stop = asyncio.Event()
+
+
+async def run_auto_naming_loop() -> None:
+    """Loop penamaan otomatis ONU. Berjalan sampai `stop_auto_naming()`.
+
+    Membaca konfigurasi efektif dari DB setiap 60 detik (saklar di Settings
+    langsung berlaku, tanpa restart). Kalau nonaktif, loop idle. Kalau aktif
+    dan interval sudah lewat sejak last_run_at, jalankan satu siklus live
+    lewat subprocess. Kegagalan apa pun dicatat dan loop lanjut — tidak
+    pernah membunuh backend atau polling.
+    """
+    logger.info("Auto-naming loop dimulai (cek konfigurasi tiap 60 dtk)")
+    was_enabled: bool | None = None
+    while not _auto_stop.is_set():
+        cfg: dict | None = None
+        try:
+            async with async_session() as db:
+                cfg = await get_effective_config(db)
+        except Exception:  # noqa: BLE001 — DB belum siap, coba lagi 60 dtk
+            logger.exception("Auto-naming: gagal membaca konfigurasi")
+        if cfg is not None:
+            if not cfg["enabled"]:
+                if was_enabled is not False:
+                    logger.info(
+                        "Auto-naming NONAKTIF — loop idle (aktifkan lewat Settings)"
+                    )
+                was_enabled = False
+            else:
+                if was_enabled is not True:
+                    logger.info(
+                        "Auto-naming AKTIF (interval %d mnt, maks %d/OLT)",
+                        cfg["interval_minutes"],
+                        cfg["max_per_olt"],
+                    )
+                was_enabled = True
+                if _auto_naming_due(cfg):
+                    await _run_auto_naming_subprocess(cfg)
+                else:
+                    logger.debug(
+                        "Auto-naming aktif; siklus berikutnya belum jatuh tempo"
+                    )
+        try:
+            await asyncio.wait_for(
+                _auto_stop.wait(), timeout=_AUTO_NAMING_CHECK_SECONDS
+            )
+        except asyncio.TimeoutError:
+            pass
+    logger.info("Auto-naming loop berhenti")
+
+
+async def stop_auto_naming() -> None:
+    _auto_stop.set()
+
+
+def _auto_naming_due(cfg: dict) -> bool:
+    """Siklus jatuh tempo kalau belum pernah jalan, atau interval sudah lewat
+    sejak last_run_at (DB — tahan restart)."""
+    last = cfg.get("last_run_at")
+    if last is None:
+        return True
+    if last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+    elapsed = (datetime.now(timezone.utc) - last).total_seconds()
+    return elapsed >= cfg["interval_minutes"] * 60
+
+
+async def _run_auto_naming_subprocess(cfg: dict) -> dict:
+    """Jalankan satu siklus live lewat subprocess. Tidak pernah raise —
+    selalu mengembalikan ringkasan (atau error) dan menyimpannya ke DB."""
+    report_path = os.path.join(
+        _AUTO_NAMING_REPORT_DIR,
+        "auto-naming-live-%s.json"
+        % time.strftime("%Y%m%d-%H%M%S", time.localtime()),
+    )
+    cmd = [
+        sys.executable,
+        "-m",
+        "app.services.auto_naming",
+        "--live",
+        "--report",
+        report_path,
+    ]
+    env = dict(os.environ)
+    env["AUTO_NAMING_ENABLED"] = "true"
+    env["AUTO_NAMING_INTERVAL_MINUTES"] = str(cfg["interval_minutes"])
+    env["AUTO_NAMING_MAX_PER_OLT"] = str(cfg["max_per_olt"])
+    started = datetime.now(timezone.utc)
+    logger.info("Auto-naming: siklus live dimulai (subprocess, timeout 1800 dtk)")
+    summary: dict = {
+        "started_at": started.isoformat(),
+        "dry_run": False,
+        "error": None,
+    }
+    returncode: int | None = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            cwd="/opt/jogomon/backend",
+            env=env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                proc.communicate(), timeout=_AUTO_NAMING_SUBPROCESS_TIMEOUT
+            )
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            summary["error"] = "subprocess melewati 1800 dtk, dibatalkan"
+            logger.error("Auto-naming: %s", summary["error"])
+            stdout, stderr = b"", b""
+        returncode = proc.returncode
+        out_tail = (stdout or b"").decode(errors="replace")[-2000:]
+        err_tail = (stderr or b"").decode(errors="replace")[-2000:]
+        if out_tail:
+            logger.info("Auto-naming: output subprocess:\n%s", out_tail)
+        if err_tail:
+            logger.warning("Auto-naming: stderr subprocess:\n%s", err_tail)
+        if returncode not in (0, None) and not summary.get("error"):
+            summary["error"] = "subprocess exit code %s" % returncode
+    except Exception as e:  # noqa: BLE001 — kegagalan spawn tidak membunuh loop
+        summary["error"] = "%s: %s" % (type(e).__name__, e)
+        logger.exception("Auto-naming: gagal menjalankan subprocess")
+    # Baca report JSON (ditulis main() kalau berhasil) lalu simpan ke DB.
+    try:
+        with open(report_path) as f:
+            report = json.load(f)
+        if isinstance(report, dict):
+            report.setdefault("error", summary.get("error"))
+            summary = report
+    except FileNotFoundError:
+        logger.warning("Auto-naming: report %s tidak ditemukan", report_path)
+        summary["error"] = summary.get("error") or "report tidak ditemukan"
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Auto-naming: report rusak: %s", e)
+        summary["error"] = "report rusak: %s" % e
+    summary["finished_at"] = datetime.now(timezone.utc).isoformat()
+    summary["returncode"] = returncode
+    # Persist ke DB (last_run_at + summary) — backoff satu interval penuh
+    # bahkan kalau siklus gagal, supaya tidak retry membabi buta.
+    try:
+        async with async_session() as db:
+            row = await get_or_create_config(db)
+            row.last_run_at = datetime.now(timezone.utc)
+            row.last_run_summary = summary
+            await db.commit()
+    except Exception:  # noqa: BLE001
+        logger.exception("Auto-naming: gagal menyimpan hasil siklus ke DB")
+    renamed = 0
+    try:
+        totals = summary.get("totals") or {}
+        renamed = int(totals.get("renamed", 0) or 0)
+    except Exception:  # noqa: BLE001
+        pass
+    logger.info(
+        "Auto-naming: siklus selesai (renamed=%d, error=%s)",
+        renamed,
+        summary.get("error"),
+    )
+    return summary
 
 
 async def _cycle_interval() -> int:

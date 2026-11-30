@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils';
 import {
   fetchThresholds, updateThresholds,
   fetchPollingInterval, updatePollingInterval,
+  fetchAutoNamingConfig, updateAutoNamingConfig, type AutoNamingConfig,
   createOLT, fetchOLTGroups, apiChangePassword, apiTestOltConnection,
   type OltTestProtocol, type OltTestResult,
   apiListUsers, apiCreateUser, apiDeleteUser, type AppUser,
@@ -16,7 +17,7 @@ import {
 import { TelegramForm } from '@/components/settings/TelegramForm';
 import type { Threshold, PollingInterval } from '@/lib/mock-data';
 
-type Tab = 'add-olt' | 'thresholds' | 'polling' | 'telegram' | 'password' | 'users';
+type Tab = 'add-olt' | 'thresholds' | 'polling' | 'telegram' | 'password' | 'users' | 'auto-naming';
 
 export default function SettingsPage() {
   const { isAuthenticated, hasHydrated, hydrate, user } = useAuthStore();
@@ -62,6 +63,7 @@ export default function SettingsPage() {
             { key: 'telegram', label: t.tabTelegram },
             { key: 'password', label: t.tabPassword },
             { key: 'users', label: t.tabUsers },
+            { key: 'auto-naming', label: t.tabAutoNaming },
           ] as const).map((tab) => (
             <button
               key={tab.key}
@@ -81,6 +83,7 @@ export default function SettingsPage() {
           {activeTab === 'telegram' && <TelegramForm isAdmin={isAdmin} />}
           {activeTab === 'password' && <ChangePasswordForm />}
           {activeTab === 'users' && <UserManagementForm isAdmin={isAdmin} />}
+          {activeTab === 'auto-naming' && <AutoNamingForm isAdmin={isAdmin} />}
         </div>
       </div>
     </MainLayout>
@@ -973,6 +976,172 @@ function PollingForm({ isAdmin }: { isAdmin: boolean }) {
           ))}
         </div>
       </div>
+
+      {success && (
+        <div className="flex items-center gap-2 rounded bg-noc-emerald/10 border border-noc-emerald/20 px-4 py-3">
+          <span className="beacon beacon-online" />
+          <span className="font-mono text-xs text-noc-emerald">{t.savedSuccess}</span>
+        </div>
+      )}
+
+      <button type="submit" disabled={!isAdmin || saving} className="btn-primary !h-10 !px-8 disabled:opacity-50">
+        {saving ? t.saving : t.saveSettings}
+      </button>
+      {!isAdmin && <p className="font-mono text-xs text-noc-amber mt-2">{t.adminNotice}</p>}
+    </form>
+  );
+}
+
+// --- Penamaan Otomatis ONU ---
+function AutoNamingForm({ isAdmin }: { isAdmin: boolean }) {
+  const { t } = useTranslation();
+  const [cfg, setCfg] = useState<AutoNamingConfig | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [success, setSuccess] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchAutoNamingConfig().then(setCfg).catch(() => setCfg(null));
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cfg) return;
+    setSaving(true);
+    setSuccess(false);
+    setError(null);
+    try {
+      const updated = await updateAutoNamingConfig({
+        enabled: cfg.enabled,
+        interval_minutes: cfg.interval_minutes,
+        max_per_olt: cfg.max_per_olt,
+      });
+      setCfg(updated);
+      setSuccess(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan.');
+    }
+    setSaving(false);
+  };
+
+  if (!cfg) return <div className="flex items-center justify-center py-12"><div className="w-6 h-6 border-2 border-noc-cyan/30 border-t-noc-cyan rounded-full animate-spin" /></div>;
+
+  const summary = (cfg.last_run_summary ?? {}) as Record<string, unknown>;
+  const totals = (summary.totals ?? {}) as Record<string, number>;
+  const lastRunAt = cfg.last_run_at ? new Date(cfg.last_run_at) : null;
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-6">
+      <div className="noc-card p-6 space-y-4">
+        <h3 className="label-caps text-noc-cyan mb-2">{t.autoNamingTitle}</h3>
+        <p className="text-xs text-text-muted mb-4">{t.autoNamingSubtitle}</p>
+
+        <label className="flex items-start gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 accent-[#57ACBF]"
+            checked={cfg.enabled}
+            onChange={(e) => setCfg({ ...cfg, enabled: e.target.checked })}
+            disabled={!isAdmin}
+          />
+          <span>
+            <span className="block text-sm font-medium text-text-primary">{t.autoNamingEnabled}</span>
+            <span className="block text-xs text-text-muted mt-0.5">{t.autoNamingEnabledHint}</span>
+          </span>
+        </label>
+
+        {cfg.enabled && (
+          <div className="rounded border border-noc-amber/30 bg-noc-amber/10 px-4 py-3">
+            <p className="font-mono text-xs text-noc-amber">{t.autoNamingWarning}</p>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="label-caps block mb-1.5">{t.autoNamingInterval}</label>
+            <div className="flex items-center gap-2">
+              <input
+                className="noc-input font-mono"
+                type="number"
+                min="15"
+                max="1440"
+                value={cfg.interval_minutes}
+                onChange={(e) => setCfg({ ...cfg, interval_minutes: parseInt(e.target.value) || 60 })}
+                disabled={!isAdmin}
+              />
+              <span className="font-mono text-xs text-text-muted whitespace-nowrap">menit</span>
+            </div>
+          </div>
+          <div>
+            <label className="label-caps block mb-1.5">{t.autoNamingMaxPerOlt}</label>
+            <div className="flex items-center gap-2">
+              <input
+                className="noc-input font-mono"
+                type="number"
+                min="1"
+                max="20"
+                value={cfg.max_per_olt}
+                onChange={(e) => setCfg({ ...cfg, max_per_olt: parseInt(e.target.value) || 5 })}
+                disabled={!isAdmin}
+              />
+              <span className="font-mono text-xs text-text-muted whitespace-nowrap">ONU</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="noc-card p-6 space-y-3">
+        <h3 className="label-caps text-noc-cyan">{t.autoNamingLastRun}</h3>
+        {!lastRunAt ? (
+          <p className="font-mono text-xs text-text-muted">{t.autoNamingNeverRun}</p>
+        ) : (
+          <div className="font-mono text-xs text-text-secondary space-y-1">
+            <p>{lastRunAt.toLocaleString()}</p>
+            <p>
+              eligible {totals.eligible ?? 0}
+              {' · '}renamed {totals.renamed ?? totals.would_rename ?? 0}
+              {' · '}gagal {totals.failed ?? totals.error ?? 0}
+              {' · '}Sraten dikecualikan {totals['excluded-sraten'] ?? 0}
+              {' · '}tanpa WAN MAC {totals['skipped-no-wan-mac'] ?? 0}
+            </p>
+            {typeof summary.error === 'string' && summary.error && (
+              <p className="text-noc-rose">{summary.error}</p>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="noc-card p-6 space-y-3">
+        <h3 className="label-caps text-noc-cyan">{t.autoNamingSnapshots}</h3>
+        {(cfg.snapshots ?? []).length === 0 ? (
+          <p className="font-mono text-xs text-text-muted">—</p>
+        ) : (
+          <div className="space-y-1.5">
+            {(cfg.snapshots ?? []).map((s) => (
+              <div key={s.region} className="flex items-center justify-between font-mono text-xs">
+                <span className="text-text-primary">{s.region}</span>
+                <span className={s.fresh ? 'text-noc-emerald' : 'text-noc-rose'}>
+                  {s.fresh
+                    ? `${t.autoNamingSnapshotFresh} · ${s.age_seconds ?? '?'} dtk · ${s.secrets} secrets / ${s.active} aktif`
+                    : `${t.autoNamingSnapshotStale}${s.error ? ` · ${s.error}` : ''}`}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        {(cfg.save_broken_ips ?? []).length > 0 && (
+          <div className="rounded border border-noc-rose/30 bg-noc-rose/10 px-4 py-3 mt-3">
+            <p className="font-mono text-xs text-noc-rose">{t.autoNamingSaveBroken}</p>
+            <p className="font-mono text-xs text-text-secondary mt-1">{(cfg.save_broken_ips ?? []).join(', ')}</p>
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <div className="rounded border border-noc-rose/30 bg-noc-rose/10 px-4 py-3">
+          <p className="font-mono text-xs text-noc-rose">{error}</p>
+        </div>
+      )}
 
       {success && (
         <div className="flex items-center gap-2 rounded bg-noc-emerald/10 border border-noc-emerald/20 px-4 py-3">
