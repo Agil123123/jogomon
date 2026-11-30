@@ -206,6 +206,41 @@ export interface Translations {
   userAdded: string;
   userDeleted: string;
   userUsernameRequired: string;
+  wizTitle: string;
+  wizSubtitle: string;
+  wizStepBasic: string;
+  wizStepAccess: string;
+  wizStepResult: string;
+  wizStepReview: string;
+  wizName: string;
+  wizIp: string;
+  wizProtocol: string;
+  wizPort: string;
+  wizUsername: string;
+  wizPassword: string;
+  wizCommunity: string;
+  wizSnmpSupplement: string;
+  wizSnmpSupplementHint: string;
+  wizTestBtn: string;
+  wizTesting: string;
+  wizReachable: string;
+  wizUnreachable: string;
+  wizVendor: string;
+  wizFirmware: string;
+  wizModel: string;
+  wizSupported: string;
+  wizUnsupported: string;
+  wizUnsupportedNote: string;
+  wizBack: string;
+  wizNext: string;
+  wizSave: string;
+  wizSaving: string;
+  wizSuccess: string;
+  wizViewOlt: string;
+  wizInvalidIp: string;
+  wizRequired: string;
+  wizTestFirst: string;
+  wizVendorManual: string;
   telegramTitle: string;
   telegramSubtitle: string;
   telegramBotToken: string;
@@ -528,6 +563,41 @@ const idTranslations: Translations = {
   userAdded: 'Pengguna berhasil ditambahkan.',
   userDeleted: 'Pengguna berhasil dihapus.',
   userUsernameRequired: 'Username wajib diisi',
+  wizTitle: 'Tambah OLT — Wizard',
+  wizSubtitle: 'Daftarkan OLT baru ke {app} dalam 4 langkah: info dasar, tes koneksi, hasil, simpan.',
+  wizStepBasic: 'Info Dasar',
+  wizStepAccess: 'Akses & Tes',
+  wizStepResult: 'Hasil Tes',
+  wizStepReview: 'Simpan',
+  wizName: 'Nama OLT',
+  wizIp: 'Alamat IP',
+  wizProtocol: 'Protokol Akses',
+  wizPort: 'Port',
+  wizUsername: 'Username',
+  wizPassword: 'Password',
+  wizCommunity: 'Community String',
+  wizSnmpSupplement: 'Tambah SNMP sebagai pelengkap',
+  wizSnmpSupplementHint: 'SNMP dipakai untuk info tambahan (uplink, trafik) saat polling.',
+  wizTestBtn: 'Tes Koneksi',
+  wizTesting: 'Menguji koneksi...',
+  wizReachable: 'Terjangkau',
+  wizUnreachable: 'Tidak Terjangkau',
+  wizVendor: 'Vendor Terdeteksi',
+  wizFirmware: 'Firmware',
+  wizModel: 'Model',
+  wizSupported: 'Didukung — OLT ini bisa dipantau.',
+  wizUnsupported: 'Vendor belum didukung',
+  wizUnsupportedNote: 'Vendor terdeteksi tapi kolektornya belum tersedia. OLT tetap bisa didaftarkan; polling akan aktif setelah kolektor vendor ini ditambahkan.',
+  wizBack: 'Kembali',
+  wizNext: 'Lanjutkan',
+  wizSave: 'Simpan OLT',
+  wizSaving: 'Menyimpan...',
+  wizSuccess: 'OLT berhasil didaftarkan! Polling dimulai otomatis pada siklus berikutnya.',
+  wizViewOlt: 'Lihat OLT',
+  wizInvalidIp: 'Alamat IP tidak valid',
+  wizRequired: 'Wajib diisi',
+  wizTestFirst: 'Tes koneksi dulu sebelum menyimpan.',
+  wizVendorManual: 'Vendor (terdeteksi otomatis, bisa diubah)',
   telegramTitle: 'Integrasi Bot Telegram NOC',
   telegramSubtitle: 'Kirim notifikasi otomatis ke grup atau channel Telegram saat ada gangguan',
   telegramBotToken: 'Bot Token API',
@@ -847,6 +917,41 @@ const enTranslations: Translations = {
   userAdded: 'User added successfully.',
   userDeleted: 'User deleted successfully.',
   userUsernameRequired: 'Username is required',
+  wizTitle: 'Add OLT — Wizard',
+  wizSubtitle: 'Register a new OLT in {app} in 4 steps: basics, connection test, result, save.',
+  wizStepBasic: 'Basics',
+  wizStepAccess: 'Access & Test',
+  wizStepResult: 'Test Result',
+  wizStepReview: 'Save',
+  wizName: 'OLT Name',
+  wizIp: 'IP Address',
+  wizProtocol: 'Access Protocol',
+  wizPort: 'Port',
+  wizUsername: 'Username',
+  wizPassword: 'Password',
+  wizCommunity: 'Community String',
+  wizSnmpSupplement: 'Add SNMP as a supplement',
+  wizSnmpSupplementHint: 'SNMP is used for extra info (uplinks, traffic) during polling.',
+  wizTestBtn: 'Test Connection',
+  wizTesting: 'Testing connection...',
+  wizReachable: 'Reachable',
+  wizUnreachable: 'Unreachable',
+  wizVendor: 'Detected Vendor',
+  wizFirmware: 'Firmware',
+  wizModel: 'Model',
+  wizSupported: 'Supported — this OLT can be monitored.',
+  wizUnsupported: 'Vendor not yet supported',
+  wizUnsupportedNote: 'The vendor was detected but no collector exists for it yet. You can still register the OLT; polling will start once a collector for this vendor is added.',
+  wizBack: 'Back',
+  wizNext: 'Continue',
+  wizSave: 'Save OLT',
+  wizSaving: 'Saving...',
+  wizSuccess: 'OLT registered! Polling starts automatically on the next cycle.',
+  wizViewOlt: 'View OLT',
+  wizInvalidIp: 'Invalid IP address',
+  wizRequired: 'Required',
+  wizTestFirst: 'Test the connection before saving.',
+  wizVendorManual: 'Vendor (auto-detected, editable)',
   telegramTitle: 'NOC Telegram Bot Integration',
   telegramSubtitle: 'Send automatic alerts to a Telegram group or channel when incidents occur',
   telegramBotToken: 'Bot API Token',

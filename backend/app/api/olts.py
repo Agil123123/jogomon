@@ -30,6 +30,8 @@ from app.models import (
 )
 from app.schemas import (
     ActionResult,
+    OltTestConnectionRequest,
+    OltTestConnectionResult,
     ONUDetailOut,
     ONUHistoryOut,
     OLTCreate,
@@ -41,6 +43,7 @@ from app.schemas import (
 )
 from app.services.auth import AdminUser, CurrentUser
 from app.services.crypto import encrypt
+from app.services.olt_probe import run_probe
 
 logger = logging.getLogger(__name__)
 
@@ -165,15 +168,37 @@ async def create_olt(payload: OLTCreate, db: DB, _: AdminUser) -> OLTSummaryOut:
         raise HTTPException(status.HTTP_409_CONFLICT, "Nama atau IP OLT sudah terdaftar")
 
     olt = OLT(
-        **payload.model_dump(exclude={"ssh_password", "snmp_community"}),
+        **payload.model_dump(exclude={"ssh_password", "snmp_community", "web_password"}),
         ssh_password=encrypt(payload.ssh_password),
         snmp_community=encrypt(payload.snmp_community),
+        web_password=encrypt(payload.web_password),
     )
     db.add(olt)
     await db.commit()
     await db.refresh(olt)
     logger.info("OLT provisioned: %s (%s)", olt.name, olt.ip_address)
     return (await _summary_for(db, [olt]))[0]
+
+
+@router.post("/test-connection", response_model=OltTestConnectionResult)
+async def test_connection(payload: OltTestConnectionRequest, _: AdminUser) -> OltTestConnectionResult:
+    """Probe identifikasi read-only (wizard "Tambah OLT").
+
+    Hanya menyambung + membaca identifikasi (banner / `show version` /
+    sysDescr). Tidak mengubah konfigurasi perangkat dan tidak menyimpan
+    apa pun ke database. Kredensial tidak di-log dan tidak dikembalikan.
+    Batas waktu keras 15 detik (lihat `services.olt_probe`).
+    """
+    logger.info("Test koneksi OLT %s via %s (admin)", payload.ip_address, payload.protocol)
+    result = await run_probe(
+        payload.protocol,
+        payload.ip_address,
+        payload.port,
+        payload.username or "",
+        payload.password or "",
+    )
+    result.pop("_debug_text", None)
+    return OltTestConnectionResult(**result)
 
 
 @router.get("/{olt_id}", response_model=OLTDetailOut)
@@ -251,7 +276,7 @@ async def update_olt(
     """Merge partial — field yang tidak dikirim tidak diubah."""
     olt = await _get_olt(db, olt_id)
     data = payload.model_dump(exclude_unset=True)
-    for field in ("ssh_password", "snmp_community"):
+    for field in ("ssh_password", "snmp_community", "web_password"):
         if field in data:
             value = data.pop(field)
             if value:  # string kosong = jangan ubah, bukan hapus kredensial

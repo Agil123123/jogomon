@@ -313,6 +313,40 @@ export async function createOLT(data: Record<string, unknown>): Promise<OLTSumma
   return apiFetch('/olts', { method: 'POST', body: JSON.stringify(data) });
 }
 
+export type OltTestProtocol = 'ssh' | 'telnet' | 'web' | 'snmp';
+
+export type OltTestResult = {
+  reachable: boolean;
+  protocol: OltTestProtocol;
+  vendor_hint: string | null;
+  firmware: string | null;
+  model: string | null;
+  collector_supported: boolean;
+  error: string | null;
+};
+
+export async function apiTestOltConnection(data: {
+  ip_address: string;
+  protocol: OltTestProtocol;
+  port: number;
+  username?: string;
+  password?: string;
+}): Promise<OltTestResult> {
+  if (USE_MOCK) {
+    await new Promise(r => setTimeout(r, 800));
+    return {
+      reachable: true,
+      protocol: data.protocol,
+      vendor_hint: 'HSGQ-E04MID',
+      firmware: 'HSGQ-E04ID_IR_V3.5.0ID_Rel',
+      model: 'E04MID',
+      collector_supported: true,
+      error: null,
+    };
+  }
+  return apiFetch('/olts/test-connection', { method: 'POST', body: JSON.stringify(data) });
+}
+
 export async function updateOLT(id: string, data: Record<string, unknown>): Promise<OLTSummary> {
   if (USE_MOCK) {
     await new Promise(r => setTimeout(r, 300));

@@ -274,6 +274,16 @@ class OLTCreate(BaseModel):
     ssh_password: str | None = None
     ssh_port: int = Field(default=22, ge=1, le=65535)
 
+    # Telnet memakai kredensial SSH yang sama (ssh_username/ssh_password).
+    telnet_enabled: bool = False
+    telnet_port: int = Field(default=23, ge=1, le=65535)
+
+    # Web API memakai kredensial SENDIRI (mis. C-Data admin/admin).
+    web_enabled: bool = False
+    web_username: str | None = Field(default=None, max_length=64)
+    web_password: str | None = None
+    web_port: int = Field(default=80, ge=1, le=65535)
+
     snmp_enabled: bool = True
     snmp_version: str = Field(default="v2c", max_length=10)
     snmp_community: str | None = None
@@ -289,13 +299,56 @@ class OLTCreate(BaseModel):
 
     @model_validator(mode="after")
     def _need_one_protocol(self) -> OLTCreate:
-        if not self.ssh_enabled and not self.snmp_enabled:
-            raise ValueError("Minimal satu protokol (SSH atau SNMP) harus aktif")
-        if self.ssh_enabled and not self.ssh_username:
-            raise ValueError("ssh_username wajib kalau SSH diaktifkan")
+        if not (
+            self.ssh_enabled or self.snmp_enabled or self.telnet_enabled or self.web_enabled
+        ):
+            raise ValueError("Minimal satu protokol (SSH, Telnet, Web, atau SNMP) harus aktif")
+        if (self.ssh_enabled or self.telnet_enabled) and not self.ssh_username:
+            raise ValueError("ssh_username wajib kalau SSH/Telnet diaktifkan")
         if self.snmp_enabled and not self.snmp_community:
             raise ValueError("snmp_community wajib kalau SNMP diaktifkan")
+        if self.web_enabled and not self.web_username:
+            raise ValueError("web_username wajib kalau Web diaktifkan")
+        if self.web_enabled and not self.web_password:
+            raise ValueError("web_password wajib kalau Web diaktifkan")
         return self
+
+
+class OltTestConnectionRequest(BaseModel):
+    """Tes koneksi wizard "Tambah OLT" — read-only, tidak menyimpan apa pun.
+
+    `password` adalah password SSH/Telnet/Web, atau community string untuk
+    SNMP. Tidak pernah di-log dan tidak pernah disimpan.
+    """
+
+    ip_address: str = Field(min_length=7, max_length=45)
+    protocol: Literal["ssh", "telnet", "web", "snmp"] = "ssh"
+    port: int = Field(default=22, ge=1, le=65535)
+    username: str | None = Field(default=None, max_length=64)
+    password: str | None = None
+
+    @field_validator("ip_address")
+    @classmethod
+    def _valid_ip(cls, v: str) -> str:
+        import ipaddress
+
+        try:
+            ipaddress.ip_address(v.strip())
+        except ValueError:
+            raise ValueError("Alamat IP tidak valid") from None
+        return v.strip()
+
+
+class OltTestConnectionResult(BaseModel):
+    """Hasil probe identifikasi."""
+
+    reachable: bool
+    protocol: str
+    vendor_hint: str | None = None
+    firmware: str | None = None
+    model: str | None = None
+    collector_supported: bool = False
+    error: str | None = None
 
 
 class OLTUpdate(BaseModel):
@@ -310,6 +363,12 @@ class OLTUpdate(BaseModel):
     ssh_username: str | None = Field(default=None, max_length=64)
     ssh_password: str | None = None
     ssh_port: int | None = Field(default=None, ge=1, le=65535)
+    telnet_enabled: bool | None = None
+    telnet_port: int | None = Field(default=None, ge=1, le=65535)
+    web_enabled: bool | None = None
+    web_username: str | None = Field(default=None, max_length=64)
+    web_password: str | None = None
+    web_port: int | None = Field(default=None, ge=1, le=65535)
     snmp_enabled: bool | None = None
     snmp_version: str | None = Field(default=None, max_length=10)
     snmp_community: str | None = None
