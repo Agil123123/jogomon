@@ -1,4 +1,11 @@
+import { useMemo } from 'react';
 import { create } from 'zustand';
+import {
+  applyBranding,
+  useBranding,
+  useBrandingStore,
+  type Branding,
+} from './branding';
 
 export type Language = 'id' | 'en';
 
@@ -324,7 +331,9 @@ export interface Translations {
 
 const idTranslations: Translations = {
   // Common & Branding
-  brandTitle: 'JOGO-MON',
+  // {app} / {company} adalah placeholder merek — diganti dengan nilai
+  // dari /api/branding di useTranslation()/getTranslations() (white-label).
+  brandTitle: '{app}',
   brandSubtitle: 'Monitoring OLT & GPON',
   langIndonesian: 'Bahasa Indonesia',
   langEnglish: 'English',
@@ -355,7 +364,7 @@ const idTranslations: Translations = {
 
   // Dashboard
   dashboardTitle: 'Dashboard NOC',
-  dashboardSubtitle: 'Pantauan real-time OLT GPON dan ONU pelanggan JOGLONET',
+  dashboardSubtitle: 'Pantauan real-time OLT GPON dan ONU pelanggan {company}',
   kpiTotalOlt: 'Total OLT',
   kpiOltSubtitle: 'OLT terpasang di jaringan',
   kpiPonPorts: 'Total Port PON',
@@ -394,7 +403,7 @@ const idTranslations: Translations = {
 
   // OLT Inventory Page
   oltPageTitle: 'Perangkat OLT',
-  oltPageSubtitle: 'Inventaris menyeluruh armada OLT JOGLONET',
+  oltPageSubtitle: 'Inventaris menyeluruh armada OLT {company}',
   oltSearchLabel: 'Cari perangkat',
   oltSearchPlaceholder: 'Nama, vendor, atau alamat IP…',
   oltFilterStatus: 'Status Perangkat',
@@ -505,7 +514,7 @@ const idTranslations: Translations = {
   passwordChanged: 'Password berhasil diubah. Silakan login ulang dengan password baru.',
   tabUsers: 'Pengguna',
   userManagementTitle: 'Kelola Pengguna',
-  userManagementSubtitle: 'Tambah atau hapus akun yang bisa login ke JOGO-MON. Hanya admin yang bisa mengelola pengguna.',
+  userManagementSubtitle: 'Tambah atau hapus akun yang bisa login ke {app}. Hanya admin yang bisa mengelola pengguna.',
   userListTitle: 'Pengguna Saat Ini',
   userAddTitle: 'Tambah Pengguna',
   userUsername: 'Username',
@@ -540,8 +549,8 @@ const idTranslations: Translations = {
   savedSuccess: 'Pengaturan berhasil disimpan.',
 
   // Login Page
-  loginTitle: 'Masuk ke JOGO-MON',
-  loginSubtitle: 'Panel Monitoring Jaringan Akses FTTH JOGLONET',
+  loginTitle: 'Masuk ke {app}',
+  loginSubtitle: 'Panel Monitoring Jaringan Akses FTTH {company}',
   labelUsername: 'Username',
   labelPassword: 'Password',
   btnLogin: 'Masuk',
@@ -643,7 +652,7 @@ const idTranslations: Translations = {
 
 const enTranslations: Translations = {
   // Common & Branding
-  brandTitle: 'JOGO-MON',
+  brandTitle: '{app}',
   brandSubtitle: 'GPON OLT Monitoring',
   langIndonesian: 'Bahasa Indonesia',
   langEnglish: 'English',
@@ -674,7 +683,7 @@ const enTranslations: Translations = {
 
   // Dashboard
   dashboardTitle: 'NOC Dashboard',
-  dashboardSubtitle: 'Real-time telemetry for JOGLONET GPON OLTs & customer ONUs',
+  dashboardSubtitle: 'Real-time telemetry for {company} GPON OLTs & customer ONUs',
   kpiTotalOlt: 'Total OLTs',
   kpiOltSubtitle: 'OLTs deployed in network',
   kpiPonPorts: 'Total PON Ports',
@@ -713,7 +722,7 @@ const enTranslations: Translations = {
 
   // OLT Inventory Page
   oltPageTitle: 'OLT Devices',
-  oltPageSubtitle: 'Complete inventory of the JOGLONET OLT fleet',
+  oltPageSubtitle: 'Complete inventory of the {company} OLT fleet',
   oltSearchLabel: 'Search devices',
   oltSearchPlaceholder: 'Name, vendor, or IP address…',
   oltFilterStatus: 'Device Status',
@@ -824,7 +833,7 @@ const enTranslations: Translations = {
   passwordChanged: 'Password changed. Please log in again with the new password.',
   tabUsers: 'Users',
   userManagementTitle: 'Manage Users',
-  userManagementSubtitle: 'Add or remove accounts that can log in to JOGO-MON. Only admins can manage users.',
+  userManagementSubtitle: 'Add or remove accounts that can log in to {app}. Only admins can manage users.',
   userListTitle: 'Current Users',
   userAddTitle: 'Add User',
   userUsername: 'Username',
@@ -859,8 +868,8 @@ const enTranslations: Translations = {
   savedSuccess: 'Settings saved successfully.',
 
   // Login Page
-  loginTitle: 'Sign in to JOGO-MON',
-  loginSubtitle: 'JOGLONET FTTH Access Network Monitoring Panel',
+  loginTitle: 'Sign in to {app}',
+  loginSubtitle: '{company} FTTH Access Network Monitoring Panel',
   labelUsername: 'Username',
   labelPassword: 'Password',
   btnLogin: 'Sign In',
@@ -996,15 +1005,42 @@ export const useLanguageStore = create<LanguageStore>((set) => ({
 
 export function useTranslation() {
   const { language, setLanguage, toggleLanguage } = useLanguageStore();
-  const t = translationsRecord[language] || idTranslations;
+  // White-label: merek aktif dari /api/branding (fallback JOGO-MON).
+  // useBranding() memicu fetch sekali dan menjaga document.title.
+  const brand = useBranding();
+  const base = translationsRecord[language] || idTranslations;
+  // String yang mengandung {app}/{company} diganti dengan merek aktif.
+  // Memo supaya objek `t` stabil antar render.
+  const t = useMemo(() => {
+    const out = {} as Translations;
+    (Object.keys(base) as (keyof Translations)[]).forEach((key) => {
+      const value = base[key];
+      out[key] = typeof value === 'string' ? applyBranding(value, brand) : value;
+    });
+    return out;
+  }, [base, brand]);
   return { t, language, setLanguage, toggleLanguage };
 }
 
 /**
  * Non-hook accessor untuk dipakai di util biasa (mis. formatter di lib/utils.ts).
  * Tetap sinkron dengan store karena komponen pemanggil umumnya sudah re-render
- * lewat useTranslation saat bahasa berubah.
+ * lewat useTranslation saat bahasa berubah. Merek diambil dari store branding
+ * (nilai default JOGO-MON kalau fetch belum selesai).
  */
 export function getTranslations(): Translations {
-  return translationsRecord[useLanguageStore.getState().language] || idTranslations;
+  const base = translationsRecord[useLanguageStore.getState().language] || idTranslations;
+  const s = useBrandingStore.getState();
+  const brand: Branding = {
+    appName: s.appName,
+    companyName: s.companyName,
+    tagline: s.tagline,
+    logoUrl: s.logoUrl,
+  };
+  const out = {} as Translations;
+  (Object.keys(base) as (keyof Translations)[]).forEach((key) => {
+    const value = base[key];
+    out[key] = typeof value === 'string' ? applyBranding(value, brand) : value;
+  });
+  return out;
 }

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
 import { apiLogin } from '@/lib/api';
+import { useBranding } from '@/lib/branding';
 import { cn } from '@/lib/utils';
 
 export default function LoginPage() {
@@ -15,6 +16,8 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const { login, isAuthenticated, hasHydrated, hydrate } = useAuthStore();
   const { t, language, setLanguage } = useTranslation();
+  // White-label: nama perusahaan + logo kustom dari /api/branding.
+  const brand = useBranding();
   const router = useRouter();
 
   useEffect(() => {
@@ -79,13 +82,25 @@ export default function LoginPage() {
       <div className="noc-card-glow w-full max-w-sm mx-4 p-8 relative z-10">
         {/* Logo + Brand */}
         <div className="flex flex-col items-center mb-8">
-          <Image
-            src="/logo.png"
-            alt="JOGO-MON"
-            width={64}
-            height={64}
-            className="rounded-lg mb-4"
-          />
+          {brand.logoUrl ? (
+            // Logo kustom (URL eksternal) — <img> biasa, bukan next/image,
+            // supaya tidak butuh remotePatterns di next.config.
+            <img
+              src={brand.logoUrl}
+              alt={brand.appName}
+              width={64}
+              height={64}
+              className="rounded-lg mb-4"
+            />
+          ) : (
+            <Image
+              src="/logo.png"
+              alt={brand.appName}
+              width={64}
+              height={64}
+              className="rounded-lg mb-4"
+            />
+          )}
           <h1 className="text-xl font-bold text-text-primary tracking-wide">{t.loginTitle}</h1>
           <p className="label-caps mt-1 text-[0.65rem] text-center text-text-muted">
             {t.loginSubtitle}
@@ -149,7 +164,7 @@ export default function LoginPage() {
 
         {/* Footer hint */}
         <p className="text-center mt-6 font-mono text-[0.6rem] text-text-muted uppercase tracking-wider">
-          JOGLONET Network Operations Center
+          {brand.companyName} Network Operations Center
         </p>
       </div>
     </div>

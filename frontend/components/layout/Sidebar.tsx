@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import Image from 'next/image';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
+import { useBranding } from '@/lib/branding';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -15,6 +16,8 @@ interface SidebarProps {
 export function Sidebar({ isOpen, onClose }: SidebarProps) {
   const pathname = usePathname();
   const { t } = useTranslation();
+  // White-label: logo kustom dari /api/branding (kosong = /logo.png bawaan).
+  const brand = useBranding();
 
   const navItems = [
     {
@@ -90,9 +93,15 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
     >
       {/* Brand */}
       <div className="flex items-center gap-3 border-b border-border px-4 py-4">
-        <Image src="/logo.png" alt="" aria-hidden="true" width={36} height={36} className="rounded" />
+        {brand.logoUrl ? (
+          // Logo kustom (URL eksternal) — <img> biasa, bukan next/image,
+          // supaya tidak butuh remotePatterns di next.config.
+          <img src={brand.logoUrl} alt="" aria-hidden="true" width={36} height={36} className="rounded" />
+        ) : (
+          <Image src="/logo.png" alt="" aria-hidden="true" width={36} height={36} className="rounded" />
+        )}
         <div className="min-w-0 flex-1">
-          <h1 className="text-sm font-bold tracking-wide text-text-primary">JOGO-MON</h1>
+          <h1 className="text-sm font-bold tracking-wide text-text-primary">{t.brandTitle}</h1>
           <p className="text-[0.6rem] font-medium tracking-wider text-text-muted uppercase">
             {t.brandSubtitle}
           </p>

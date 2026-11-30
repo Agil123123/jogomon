@@ -14,10 +14,45 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
-export const metadata: Metadata = {
-  title: "JOGO-MON — OLT Monitoring",
-  description: "Real-time GPON/FTTH monitoring dashboard for JOGLONET NOC operations",
-};
+/** Merek default — dipakai kalau backend tidak bisa dihubungi saat build/render. */
+const DEFAULT_BRAND = { appName: 'JOGO-MON', companyName: 'Joglonet' };
+
+/**
+ * Ambil merek aktif dari backend untuk judul tab browser (SSR).
+ * Backend diasumsikan di host yang sama (:8100) sesuai deployment standar;
+ * override via BRANDING_API_URL kalau backend ada di host lain.
+ * Gagal/timeout -> fallback ke merek default; build TIDAK boleh gagal.
+ * (Di runtime, useBranding() di lib/branding.ts juga menjaga document.title
+ * sesuai merek aktif, jadi tab tetap benar walau build memakai fallback.)
+ */
+async function fetchServerBranding(): Promise<{ appName: string; companyName: string }> {
+  const base = (process.env.BRANDING_API_URL || 'http://127.0.0.1:8100').replace(/\/$/, '');
+  try {
+    const res = await fetch(`${base}/api/branding`, { signal: AbortSignal.timeout(1500) });
+    if (!res.ok) return DEFAULT_BRAND;
+    const data = (await res.json()) as { app_name?: unknown; company_name?: unknown };
+    return {
+      appName:
+        typeof data.app_name === 'string' && data.app_name.trim()
+          ? data.app_name.trim()
+          : DEFAULT_BRAND.appName,
+      companyName:
+        typeof data.company_name === 'string' && data.company_name.trim()
+          ? data.company_name.trim()
+          : DEFAULT_BRAND.companyName,
+    };
+  } catch {
+    return DEFAULT_BRAND;
+  }
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  const brand = await fetchServerBranding();
+  return {
+    title: `${brand.appName} — OLT Monitoring`,
+    description: `Real-time GPON/FTTH monitoring dashboard for ${brand.companyName} NOC operations`,
+  };
+}
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (

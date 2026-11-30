@@ -27,6 +27,17 @@ class Settings(BaseSettings):
     api_prefix: str = "/api"
     log_level: str = "INFO"
 
+    # --- Branding (white-label) ---
+    # Nama/logo yang tampil di UI (via GET /api/branding). Default = merek
+    # saat ini (JOGO-MON / Joglonet) supaya instalasi produksi tidak
+    # berubah. Instalasi komersial baru mengeset env BRAND_* (lihat
+    # docs/white-label.md). Tagline/logo kosong = tidak ada tagline/logo
+    # kustom (UI memakai teks generik dari i18n dan /logo.png bawaan).
+    brand_app_name: str = "JOGO-MON"
+    brand_company_name: str = "Joglonet"
+    brand_tagline: str = ""
+    brand_logo_url: str = ""
+
     # --- Database ---
     database_url: str = "postgresql+asyncpg://fams:fams@localhost:5432/olt_monitoring"
     db_echo: bool = False

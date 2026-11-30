@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from '@/lib/i18n';
+import { useBranding } from '@/lib/branding';
 import { fetchTelegramConfig, updateTelegramConfig, testTelegramNotification } from '@/lib/api';
 import type { TelegramConfig } from '@/lib/mock-data';
 import { cn } from '@/lib/utils';
@@ -12,6 +13,8 @@ interface Props {
 
 export function TelegramForm({ isAdmin }: Props) {
   const { t } = useTranslation();
+  // White-label: nama aplikasi di preview pesan dari /api/branding.
+  const brand = useBranding();
   const [config, setConfig] = useState<TelegramConfig | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -262,11 +265,11 @@ export function TelegramForm({ isAdmin }: Props) {
         {/* Telegram Chat Bubble Simulation */}
         <div className="rounded-xl bg-[#17212b] p-4 border border-white/[0.08] text-white font-mono text-xs max-w-lg space-y-2 shadow-2xl">
           <div className="flex items-center justify-between text-[0.65rem] text-[#229ed9] border-b border-white/[0.06] pb-1.5 font-bold">
-            <span>🤖 JOGO-MON NOC Bot</span>
+            <span>🤖 {brand.appName} NOC Bot</span>
             <span className="text-gray-400">02:48 WIB</span>
           </div>
           <div className="space-y-1 text-[0.75rem] leading-relaxed">
-            <p className="text-[#f43f5e] font-bold">🚨 [JOGO-MON ALERT] — SEV-1 CRITICAL</p>
+            <p className="text-[#f43f5e] font-bold">🚨 [{brand.appName} ALERT] — SEV-1 CRITICAL</p>
             <p className="text-gray-400">━━━━━━━━━━━━━━━━━━</p>
             <p><strong>📍 Lokasi</strong> : OLT-Gantiwarno (10.99.0.14)</p>
             <p><strong>⚠️ Gangguan</strong> : OLT Unreachable (Chassis Down)</p>

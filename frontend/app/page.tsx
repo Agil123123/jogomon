@@ -18,6 +18,7 @@ import { GroupScopeSelect } from '@/components/dashboard/GroupScopeSelect';
 import { GroupBreakdown } from '@/components/dashboard/GroupBreakdown';
 import { useAuthStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
+import { useBranding } from '@/lib/branding';
 import { formatTraffic, formatDbm } from '@/lib/utils';
 import { useRouter } from 'next/navigation';
 import {
@@ -34,6 +35,8 @@ import type {
 export default function DashboardPage() {
   const { isAuthenticated, hasHydrated, hydrate } = useAuthStore();
   const { t } = useTranslation();
+  // White-label: nama perusahaan di badge LIVE dari /api/branding.
+  const brand = useBranding();
   const router = useRouter();
 
   const [kpi, setKpi] = useState<KPI | null>(null);
@@ -169,7 +172,7 @@ export default function DashboardPage() {
             <div className="flex flex-shrink-0 items-center gap-2" role="status">
               <span className="flex items-center gap-2 rounded-full border border-border bg-surface-2 px-3 py-1 font-mono text-[0.6875rem] font-medium tracking-wide text-text-secondary">
                 <span aria-hidden="true" className="h-2 w-2 rounded-full bg-noc-emerald animate-pulse" />
-                <span>{t.live} NOC JOGLONET</span>
+                <span>{t.live} NOC {brand.companyName}</span>
               </span>
               {lastUpdated && (
                 <span className="rounded-full border border-border bg-surface-2 px-3 py-1 font-mono text-[0.6875rem] font-medium tracking-wide text-text-secondary">

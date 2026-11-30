@@ -14,6 +14,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.models import Alarm, AlarmSeverity, TelegramConfig
 from app.services.crypto import decrypt
 
@@ -165,10 +166,12 @@ async def send_test(db: AsyncSession) -> tuple[bool, str | None]:
     if not token or not cfg.chat_id:
         return False, "bot_token dan chat_id harus diisi dulu"
 
+    # Nama aplikasi dari konfigurasi white-label (BRAND_APP_NAME).
+    brand = html.escape(settings.brand_app_name)
     ok, err = await send_message(
         token,
         cfg.chat_id,
-        "✅ <b>JOGO-MON</b> — tes koneksi berhasil.\n"
+        f"✅ <b>{brand}</b> — tes koneksi berhasil.\n"
         "<i>Notifikasi alarm akan dikirim ke chat ini.</i>",
         cfg.thread_id,
     )
