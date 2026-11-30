@@ -14,8 +14,14 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
-/** Merek default — dipakai kalau backend tidak bisa dihubungi saat build/render. */
-const DEFAULT_BRAND = { appName: 'JOGO-MON', companyName: 'Joglonet' };
+/** Merek default — dipakai kalau backend tidak bisa dihubungi saat build/render.
+ *  Bisa di-override saat build via env BRAND_APP_NAME / BRAND_COMPANY_NAME
+ *  (dipakai Dockerfile frontend supaya instalasi baru langsung bermerek benar);
+ *  default tetap JOGO-MON/Joglonet supaya instalasi produksi tidak berubah. */
+const DEFAULT_BRAND = {
+  appName: process.env.BRAND_APP_NAME || 'JOGO-MON',
+  companyName: process.env.BRAND_COMPANY_NAME || 'Joglonet',
+};
 
 /**
  * Ambil merek aktif dari backend untuk judul tab browser (SSR).
