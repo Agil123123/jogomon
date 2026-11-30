@@ -8,6 +8,9 @@ record (WAN MAC -> PPPoE active caller-id -> secret comment), rename the ONU
 on the OLT, and save the OLT config once per cycle. This is the automated
 version of the manual batch pipeline proven Nov 2026 (Bulus 876, Mirit 536,
 Klaten 618 + 148, Ngabean 50, Wanglu 5 renames, all saves code 1).
+Static-IP customers (no PPPoE) are resolved as a FALLBACK, only when PPPoE
+finds nothing: WAN MAC -> /ip arp MAC -> IP -> /queue simple target IP ->
+queue name (see ``auto_naming_static_ip_fetch.py``).
 
 Safety rules (non-negotiable, encoded below — see SAFETY in the code)
 -----------------------------------------------------------------------
@@ -16,10 +19,13 @@ Safety rules (non-negotiable, encoded below — see SAFETY in the code)
 2. ONLY attempt ONUs currently ONLINE in the DB. Offline renames fail on
    HSGQ (the web config GET returns fec_mode=None) and are refused.
 3. ONLY rename on a single, unambiguous, high-confidence match (WAN MAC ->
-   exactly one PPPoE secret -> a name). Excluded: multi-user WAN MACs
-   (XPON sticks), no-comment secrets, ONUs absent from the PON MAC table,
-   same-name collisions (first kept, second skipped), ambiguous LCI (one
-   WAN MAC = last-caller-id of two secrets).
+   exactly one PPPoE secret -> a name, or WAN MAC -> exactly one ARP IP ->
+   exactly one /32 queue -> a name for static IP). Excluded: multi-user
+   WAN MACs (XPON sticks), no-comment secrets, ONUs absent from the PON
+   MAC table, same-name collisions (first kept, second skipped),
+   ambiguous LCI (one WAN MAC = last-caller-id of two secrets), a WAN MAC
+   mapping to 2+ ARP IPs, an IP targeted by 2+ queues, queues whose
+   target is not a /32 (subnets, <pppoe-...> interfaces, empty).
 4. MAX 5 renames per OLT per cycle (configurable), short pace between
    renames (the devices are slow, ~15 s per rename on some). Then save
    ONCE per OLT if >= 1 rename succeeded.
@@ -61,6 +67,18 @@ How the matching works (proven pipeline, not reinvented)
   ONU whose WAN MAC is known from the live PON table, the secret
   last-caller-id must equal that WAN MAC). LCI is never used to rename
   an offline ONU (rule 2).
+- Static IP (fallback, PPPoE first): for an ONU with no PPPoE match at
+  all, WAN MAC -> ``/ip/arp`` (MAC -> IP; passive, always available) ->
+  ``/queue/simple`` (target IP -> queue name). Only queues where EVERY
+  target is a /32 are used (PPPoE queues target ``<pppoe-...>``
+  interfaces and subnet queues target /24s — both excluded). Queue
+  names are cleaned (strip, drop parenthetical groups, collapse
+  spaces) then passed through the same platform rules as PPPoE names.
+  Snapshots ``<ppp_dir>/arp-<region>.json`` and
+  ``<ppp_dir>/queue-<region>.json`` (fams fetcher
+  ``auto_naming_static_ip_fetch.py``, every 15 min). A missing/stale
+  static snapshot only disables the static-IP fallback for that region
+  — PPPoE matching is unaffected (fail-closed per source, not per OLT).
 
 Platform styles
 ---------------
@@ -255,6 +273,42 @@ def customer_from_comment(comment: str | None) -> str | None:
         return None
     name = comment.split("/", 1)[0].strip()
     return name or None
+
+
+# Queue target must be a single host: "192.167.2.4/32". PPPoE queues target
+# "<pppoe-...>" interfaces and infra queues target subnets — both excluded.
+IP32_RE = re.compile(r"^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})/32$")
+# Infra/bypass queues (e.g. "00-BYPASS-DNS-ICMP") are never a customer.
+QUEUE_BYPASS_RE = re.compile(r"^\d+[-_]BYPASS", re.IGNORECASE)
+# Parenthetical groups in queue names ("Pak Supri (Bu Yuni PMT)") are
+# dropped entirely — JL04-L3 rejects parentheses in a description.
+QUEUE_PAREN_RE = re.compile(r"\([^)]*\)")
+
+
+def customer_from_queue_name(name: str | None) -> str | None:
+    """Subscriber name from a /queue simple name: strip, drop any
+    parenthetical group, collapse whitespace. Returns None if empty."""
+    if not name:
+        return None
+    cleaned = QUEUE_PAREN_RE.sub(" ", name)
+    cleaned = " ".join(cleaned.split()).strip()
+    return cleaned or None
+
+
+def parse_queue_targets(target: str | None) -> list[str] | None:
+    """IP list for a queue target, or None if the queue is not a
+    single-customer queue (empty, subnet, <pppoe-...> interface, or a
+    mix). Every comma-separated target must be a /32."""
+    if not target:
+        return None
+    ips: list[str] = []
+    for part in target.split(","):
+        part = part.strip()
+        m = IP32_RE.match(part)
+        if not m:
+            return None
+        ips.append(m.group(1))
+    return ips or None
 
 
 def is_ascii(s: str) -> bool:
@@ -708,6 +762,105 @@ def build_ppp_indexes(secrets: list, active: list) -> dict:
         "sec_by_name": sec_by_name,
     }
 
+
+def load_static_snapshots(
+    ppp_dir: str, region: str, max_age_seconds: int
+) -> tuple[list | None, list | None, str | None]:
+    """Load one region's ARP + queue snapshots; returns (arp, queues, error).
+
+    Unlike the PPPoE snapshot, a missing/stale static snapshot is NOT
+    fatal: it only disables the static-IP fallback for that region
+    (PPPoE matching proceeds normally). The caller logs the error.
+    """
+    out: list = []
+    for kind in ("arp", "queue"):
+        filename = "%s-%s.json" % (kind, region)
+        path = os.path.join(ppp_dir, filename)
+        try:
+            st = os.stat(path)
+        except FileNotFoundError:
+            return None, None, "static %s snapshot missing: %s" % (kind, path)
+        except OSError as e:
+            return None, None, "static %s snapshot unreadable: %s" % (kind, e)
+        age = time.time() - st.st_mtime
+        if age > max_age_seconds:
+            return None, None, "static %s snapshot stale: %s (age %.0fs > %ds)" % (
+                kind, filename, age, max_age_seconds,
+            )
+        try:
+            with open(path) as f:
+                data = json.load(f)
+        except Exception as e:  # noqa: BLE001
+            return None, None, "static %s snapshot corrupt: %s" % (kind, e)
+        key = "arp" if kind == "arp" else "queues"
+        if not isinstance(data, dict) or key not in data:
+            return None, None, "static %s snapshot bad shape: %s" % (kind, filename)
+        out.append(data[key])
+    return out[0], out[1], None
+
+
+def build_static_indexes(arp: list, queues: list) -> dict:
+    """Indexes for the static-IP chain: MAC -> IPs, IP -> queue names.
+
+    Rules (encoded, fail-closed):
+    - ARP entries with no/invalid MAC are skipped (cannot match).
+    - A queue is usable only when it is not disabled, its name is not a
+      bypass/infra name, its name cleans to non-empty, and EVERY target
+      is a /32 (PPPoE queues target <pppoe-...> interfaces, infra queues
+      target subnets — both excluded).
+    - An IP targeted by 2+ different queues is ambiguous (kept in the
+      index; the matcher skips it). Same for a MAC mapping to 2+ IPs.
+    """
+    mac_to_ips: dict[str, list[str]] = defaultdict(list)
+    arp_with_mac = arp_no_mac = 0
+    for a in arp:
+        mac = (a.get("mac-address") or "").strip().lower()
+        ip = (a.get("address") or "").strip()
+        if not MAC_RE.match(mac) or not ip:
+            arp_no_mac += 1
+            continue
+        arp_with_mac += 1
+        if ip not in mac_to_ips[mac]:
+            mac_to_ips[mac].append(ip)
+    ip_to_names: dict[str, list[str]] = defaultdict(list)
+    stats = {
+        "queues_total": len(queues),
+        "queues_usable": 0,
+        "queues_skipped_disabled": 0,
+        "queues_skipped_bypass": 0,
+        "queues_skipped_target": 0,
+        "queues_skipped_empty_name": 0,
+    }
+    for q in queues:
+        if str(q.get("disabled", "")).strip().lower() == "true":
+            stats["queues_skipped_disabled"] += 1
+            continue
+        raw_name = q.get("name") or ""
+        if QUEUE_BYPASS_RE.match(raw_name.strip()):
+            stats["queues_skipped_bypass"] += 1
+            continue
+        cust = customer_from_queue_name(raw_name)
+        if not cust:
+            stats["queues_skipped_empty_name"] += 1
+            continue
+        ips = parse_queue_targets(q.get("target") or "")
+        if ips is None:
+            stats["queues_skipped_target"] += 1
+            continue
+        stats["queues_usable"] += 1
+        for ip in ips:
+            if cust not in ip_to_names[ip]:
+                ip_to_names[ip].append(cust)
+    return {
+        "mac_to_ips": {k: sorted(v) for k, v in mac_to_ips.items()},
+        "ip_to_names": {k: sorted(v) for k, v in ip_to_names.items()},
+        "arp_with_mac": arp_with_mac,
+        "arp_no_mac": arp_no_mac,
+        "ip_multi_queue": sum(1 for v in ip_to_names.values() if len(v) > 1),
+        "mac_multi_ip": sum(1 for v in mac_to_ips.values() if len(v) > 1),
+        **stats,
+    }
+
 # ---------------------------------------------------------------------------
 # Classifier — the proven pilot logic, adapted for the poller
 # ---------------------------------------------------------------------------
@@ -722,6 +875,7 @@ def compute_matches(
     active: list,
     cache: dict,
     platform: str,
+    static_idx: dict | None = None,
 ) -> dict:
     """Classify every ONU on one OLT; returns the pilot-style result dict.
 
@@ -730,15 +884,20 @@ def compute_matches(
     - candidate-lci: resolved via last-caller-id (online ONU with no
       active session; T1-validated). The poller only renames ONLINE
       ONUs, so an LCI candidate is only ever used when the ONU is online.
+    - candidate-static: resolved via the static-IP fallback (WAN MAC ->
+      ARP IP -> /32 queue name). Only for ONUs with NO PPPoE match at
+      all (PPPoE first, static second). static_idx=None disables it.
     - multi-user: one WAN MAC serves >1 PPPoE user (XPON stick) — skip.
     - no-pppoe-match / no-secret / no-comment / non-ascii — skip.
     - not-in-mac-table: ONU absent from the live PON table — skip
       (its WAN MAC is unknown, except via the cache for LCI).
     - skip-collision-same-name: two ONUs would get the same name —
       first kept, later ones skipped.
-    The cache (WAN MAC cache, ``<olt-ip>|<port>|<onu>|<mac>`` keys) is
-    extended with every new live MAC and returned via ``cache_new_keys``;
-    the caller persists it (best-effort).
+    Priority when two sources claim the same name: live PPPoE >
+    LCI > static-IP. The cache (WAN MAC cache,
+    ``<olt-ip>|<port>|<onu>|<mac>`` keys) is extended with every new
+    live MAC and returned via ``cache_new_keys``; the caller persists
+    it (best-effort).
     """
     idx = build_ppp_indexes(secrets, active)
     act_by_mac = idx["act_by_mac"]
@@ -930,9 +1089,88 @@ def compute_matches(
                 r["lci"] = "t1-untrusted"
                 lci_unresolved += 1
 
-    # Collision dedup again, now including LCI candidates (a live candidate
-    # wins over an LCI candidate with the same name).
-    all_cands = [r for r in results if r["status"] in ("candidate", "candidate-lci")]
+    # Static-IP fallback (PPPoE first): only for ONUs with NO PPPoE match
+    # at all. Chain: WAN MAC -> ARP IP -> /32 queue name. Independent of
+    # T1 (ARP + queue carry no PPPoE signal), so it runs even when LCI
+    # was untrusted. static_idx=None disables it (snapshots unavailable).
+    static_resolved = static_ambiguous = static_unresolved = 0
+    static_unavailable = static_idx is None
+    if static_idx is not None:
+        mac_to_ips = static_idx["mac_to_ips"]
+        ip_to_names = static_idx["ip_to_names"]
+        for r in results:
+            if r["status"] not in ("no-pppoe-match", "not-in-mac-table"):
+                continue
+            p, o = r["port_id"], r["onu_id"]
+            macs = r.get("wan_macs") or sorted(
+                {
+                    k.split("|")[3]
+                    for k in cache
+                    if k.startswith("%s|%d|%d|" % (host, p, o))
+                }
+            )
+            # WAN MAC -> IPs (a MAC mapping to 2+ IPs is ambiguous).
+            ips: set[str] = set()
+            mac_ambiguous = False
+            used_mac = None
+            for mac in macs:
+                hit = mac_to_ips.get(mac, [])
+                if len(hit) > 1:
+                    mac_ambiguous = True
+                    break
+                if len(hit) == 1:
+                    ips.add(hit[0])
+                    used_mac = mac
+            if mac_ambiguous:
+                r["static"] = "mac-multi-ip"
+                static_ambiguous += 1
+                continue
+            if len(ips) > 1:
+                r["static"] = "multi-ip"
+                static_ambiguous += 1
+                continue
+            if not ips:
+                r["static"] = "no-arp"
+                static_unresolved += 1
+                continue
+            ip = next(iter(ips))
+            names = ip_to_names.get(ip, [])
+            if len(names) > 1:
+                r["static"] = "multi-queue"
+                static_ambiguous += 1
+                continue
+            if not names:
+                r["static"] = "no-queue"
+                static_unresolved += 1
+                continue
+            cust = customer_from_queue_name(names[0])
+            if not cust:
+                r["static"] = "empty-name"
+                static_unresolved += 1
+                continue
+            t_name, t_desc, trunc = target_for_customer(cust, platform)
+            if platform == "jl04l3" and JL04L3_UNSAFE_RE.search(t_name):
+                r["static"] = "unsafe-chars"
+                static_unresolved += 1
+                continue
+            if not is_ascii(t_name) or not is_ascii(t_desc):
+                r["static"] = "non-ascii"
+                static_unresolved += 1
+                continue
+            r["static_ip"] = ip
+            r["static_mac"] = used_mac
+            r["queue_name"] = names[0]
+            r["customer"] = cust
+            r["target_name"] = t_name
+            r["target_desc"] = t_desc
+            r["truncated"] = trunc
+            r["status"] = "candidate-static"
+            static_resolved += 1
+
+    # Collision dedup again, now including LCI + static candidates
+    # (priority: live PPPoE > LCI > static-IP).
+    _prio = {"candidate": 0, "candidate-lci": 1, "candidate-static": 2}
+    all_cands = [r for r in results if r["status"] in _prio]
     groups2: dict[str, list[dict]] = defaultdict(list)
     for r in all_cands:
         groups2[r["target_name"]].append(r)
@@ -941,7 +1179,7 @@ def compute_matches(
             gs = sorted(
                 g,
                 key=lambda x: (
-                    0 if x["status"] == "candidate" else 1,
+                    _prio[x["status"]],
                     x["port_id"],
                     x["onu_id"],
                 ),
@@ -950,7 +1188,7 @@ def compute_matches(
                 x["collision"] = True
             for x in gs[1:]:
                 x["status"] = "skip-collision-same-name"
-    all_cands = [r for r in results if r["status"] in ("candidate", "candidate-lci")]
+    all_cands = [r for r in results if r["status"] in _prio]
 
     return {
         "host": host,
@@ -965,6 +1203,12 @@ def compute_matches(
             "ambiguous": lci_ambiguous,
             "unresolved": lci_unresolved,
         },
+        "static": {
+            "resolved": static_resolved,
+            "ambiguous": static_ambiguous,
+            "unresolved": static_unresolved,
+            "unavailable": static_unavailable,
+        },
         "classification": dict(Counter(r["status"] for r in results)),
         "candidates": len(all_cands),
         "truncated": sum(1 for r in all_cands if r.get("truncated")),
@@ -973,14 +1217,14 @@ def compute_matches(
 
 
 def poller_eligible(results: list[dict]) -> list[dict]:
-    """The poller's rename list: candidate/LCI + placeholder + ONLINE.
+    """The poller's rename list: candidate/LCI/static + placeholder + ONLINE.
 
     This is where safety rules 1-3 are enforced. Everything else is
     reported as skipped (by reason) and never touched.
     """
     out = []
     for r in results:
-        if r["status"] not in ("candidate", "candidate-lci"):
+        if r["status"] not in ("candidate", "candidate-lci", "candidate-static"):
             continue
         if not is_placeholder(r.get("db_name")):
             continue
@@ -1650,12 +1894,43 @@ async def run_auto_naming_cycle(
             totals["error"] += 1
             continue
 
+        # Static-IP snapshots (NON-fatal: a missing/stale static snapshot
+        # only disables the static-IP fallback for this region — PPPoE
+        # matching proceeds normally).
+        static_idx = None
+        static_err = None
+        _arp, _queues, static_err = load_static_snapshots(
+            cfg.ppp_dir, region_name, cfg.ppp_max_age_seconds
+        )
+        if _arp is not None and _queues is not None:
+            static_idx = build_static_indexes(_arp, _queues)
+        else:
+            logger.warning(
+                "auto-naming: %s (%s) static-IP fallback OFF: %s",
+                ip, name, static_err,
+            )
+        entry["static_available"] = static_idx is not None
+        if static_err:
+            entry["static_error"] = static_err
+
         comp = compute_matches(
             ip, name, wan_macs, db_rows,
             ppp["secrets"], ppp["active"], cache, platform,
+            static_idx=static_idx,
         )
         entry["t1"] = comp["t1"]
         entry["lci"] = comp["lci"]
+        entry["static"] = comp["static"]
+        if static_idx is not None:
+            entry["static_index"] = {
+                k: static_idx[k] for k in (
+                    "arp_with_mac", "arp_no_mac", "queues_total",
+                    "queues_usable", "queues_skipped_disabled",
+                    "queues_skipped_bypass", "queues_skipped_target",
+                    "queues_skipped_empty_name", "ip_multi_queue",
+                    "mac_multi_ip",
+                )
+            }
         entry["classification"] = comp["classification"]
         entry["candidates"] = comp["candidates"]
 
@@ -1663,7 +1938,7 @@ async def run_auto_naming_cycle(
         # Per-ONU skip reasons for the report (placeholder+online filter).
         skipped = Counter()
         for r in comp["results"]:
-            if r["status"] in ("candidate", "candidate-lci"):
+            if r["status"] in ("candidate", "candidate-lci", "candidate-static"):
                 if not is_placeholder(r.get("db_name")):
                     skipped["already-named"] += 1
                 elif r.get("db_status") != "online":
@@ -1683,14 +1958,22 @@ async def run_auto_naming_cycle(
         entry["eligible_capped"] = max(0, len(eligible) - limit)
         totals["eligible"] += len(eligible)
         totals["would_rename"] += len(entry["would_rename"])
+        totals["would_rename_static"] += sum(
+            1 for w in entry["would_rename"] if w["source"] == "candidate-static"
+        )
+        totals["eligible_static"] += sum(
+            1 for r in eligible if r["status"] == "candidate-static"
+        )
 
         if dry_run:
             entry["action"] = "dry-run"
             logger.info(
                 "auto-naming DRY-RUN %s (%s): eligible=%d would_rename=%d "
-                "class=%s t1=%s",
+                "(static=%d) class=%s t1=%s static=%s",
                 ip, name, len(eligible), len(entry["would_rename"]),
-                comp["classification"], comp["t1"],
+                sum(1 for w in entry["would_rename"]
+                    if w["source"] == "candidate-static"),
+                comp["classification"], comp["t1"], comp["static"],
             )
             summary["olts"].append(entry)
             continue
@@ -1920,10 +2203,16 @@ async def main() -> int:
         ip, name = e.get("ip"), e.get("name")
         action = e.get("action")
         if action == "dry-run":
+            n_static = sum(
+                1 for w in e.get("would_rename", [])
+                if w.get("source") == "candidate-static"
+            )
             print(
-                "%-14s %-32s eligible=%-3d would_rename=%-3d class=%s"
+                "%-14s %-32s eligible=%-3d would_rename=%-3d "
+                "(static=%-2d) class=%s"
                 % (ip, (name or "")[:32], e.get("eligible", 0),
-                   len(e.get("would_rename", [])), e.get("classification"))
+                   len(e.get("would_rename", [])), n_static,
+                   e.get("classification"))
             )
         elif action == "live":
             print(
