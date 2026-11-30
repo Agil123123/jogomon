@@ -63,6 +63,12 @@ _MORE_LINE_RE = re.compile(
 # Baris prompt: satu token diakhiri #, > atau $ (mis. "OLT#", "OLT(config)#").
 _PROMPT_LINE_RE = re.compile(r"^[\w\s\-\.]+(?:\([^)]*\))?[#>$]$")
 
+# Model JL04-L3 yang dikenal, dari "Olt Device Model:" di `show version`
+# (config mode). .26 = V1601E04-DP, .18 = JL04-L3 (harfiah). V1600/V1601 =
+# keluarga hardware platform JL04-L3. Dipakai identity probe — model di luar
+# pola ini TIDAK dianggap JL04-L3 (fail-closed, jatuh ke rantai fallback).
+_JL04L3_MODEL_RE = re.compile(r"^(?:JL04-L3|V160\d)", re.IGNORECASE)
+
 
 class HSGQSshCollector:
     """Poll satu OLT via SSH. Sekali pakai per siklus (satu instance = satu OLT)."""
@@ -119,8 +125,11 @@ class HSGQSshCollector:
 
             chan = client.invoke_shell(width=512, height=2000)
             chan.settimeout(_CHANNEL_TIMEOUT)
-            # Buang banner/motd sebelum mulai kirim perintah.
-            banner = self._read(chan, _BANNER_IDLE, deadline=_BANNER_DEADLINE)
+            # Baca banner pasca-connect sampai muncul prompt login CLI
+            # ("login:" / "username:") ATAU prompt shell — jangan hanya satu
+            # _read, karena banner yang datang terpotong/lambat bisa membuat
+            # "login:" terlewat dan sesi dikira sudah di prompt.
+            banner = self._read_login_banner(chan)
             # Firmware lama (mis. HSGQ-E04R V3.2): SSHD menerima auth protokol
             # tapi shell masih meminta login CLI sendiri (username: -> password:),
             # dan baris perintahnya hanya disubmit oleh CR (\r), bukan LF.
@@ -168,6 +177,14 @@ class HSGQSshCollector:
             # di banner, jadi jalur mereka tidak berubah.
             if "login:" in banner.lower():
                 snap = self._collect_jl04l3(chan)
+            elif self._probe_is_jl04l3(chan):
+                # Identity probe: perangkat sudah di shell prompt tanpa
+                # "Login:" tapi terkonfirmasi JL04-L3 (Ngabean .26 tidak
+                # pernah menampilkan "Login:", jadi fast-path di atas tidak
+                # pernah terpicu untuknya). Langsung ke dialeknya tanpa
+                # membuang budget di GPON/EPON dulu. Sesi sudah di config
+                # mode (probe yang masuk), jadi lewati ENTER.
+                snap = self._collect_jl04l3(chan, already_entered=True)
             else:
                 outputs = {cmd: self._run(chan, cmd) for cmd in k.COLLECT_COMMANDS}
                 snap = self._build_snapshot(outputs)
@@ -297,7 +314,7 @@ class HSGQSshCollector:
         )
         return snap
 
-    def _collect_jl04l3(self, chan: paramiko.Channel) -> OLTSnapshot:
+    def _collect_jl04l3(self, chan: paramiko.Channel, *, already_entered: bool = False) -> OLTSnapshot:
         """Kumpulkan snapshot lewat dialek JL04-L3 (platform EPON lama).
 
         Masuk privileged+config mode ("configure terminal", bukan "configure"),
@@ -306,15 +323,18 @@ class HSGQSshCollector:
         password — jawab kalau diminta (di EPON HSGQ enable tanpa password).
         Uptime tidak tersedia di `show version` JL04-L3 (kolom waktunya adalah
         waktu build firmware, bukan uptime) jadi dibiarkan None.
+        `already_entered=True` (dari identity probe): sesi sudah di config
+        mode, lewati CMD_JL04L3_ENTER.
         """
-        for cmd in k.CMD_JL04L3_ENTER:
-            out = self._run(chan, cmd, wait=_SETUP_WAIT)
-            if "password:" in out.lower():
-                try:
-                    chan.sendall(self._password + self._line_end)
-                except OSError as exc:
-                    raise CollectorError(f"{self._name}: koneksi SSH putus saat enable") from exc
-                self._read(chan, _BANNER_IDLE, deadline=_BANNER_DEADLINE)
+        if not already_entered:
+            for cmd in k.CMD_JL04L3_ENTER:
+                out = self._run(chan, cmd, wait=_SETUP_WAIT)
+                if "password:" in out.lower():
+                    try:
+                        chan.sendall(self._password + self._line_end)
+                    except OSError as exc:
+                        raise CollectorError(f"{self._name}: koneksi SSH putus saat enable") from exc
+                    self._read(chan, _BANNER_IDLE, deadline=_BANNER_DEADLINE)
         for cmd in k.CMD_DISABLE_PAGING:
             self._run(chan, cmd, wait=_SETUP_WAIT)
 
@@ -491,6 +511,85 @@ class HSGQSshCollector:
             time.sleep(_POLL_INTERVAL)
         return "".join(chunks)
 
+    def _read_login_banner(self, chan: paramiko.Channel) -> str:
+        """Baca banner pasca-connect sampai muncul prompt login CLI ("login:" /
+        "username:") ATAU prompt shell (baris berakhir #, > atau $), atau
+        sampai deadline _BANNER_DEADLINE. Mengembalikan seluruh teks banner
+        yang terkumpul. Satu _read saja bisa mengembalikan banner terpotong
+        (idle 3 dtk sebelum perangkat selesai mengirim), sehingga "login:"
+        terlewat dan sesi dikira sudah di prompt — loop ini menunggu sampai
+        salah satu dari keduanya benar-benar muncul. Di kasus umum (banner
+        utuh) perilakunya identik dengan satu _read."""
+        start = time.monotonic()
+        parts: list[str] = []
+        while True:
+            remaining = _BANNER_DEADLINE - (time.monotonic() - start)
+            if remaining <= 0:
+                break
+            chunk = self._read(chan, _BANNER_IDLE, deadline=remaining)
+            if chunk:
+                parts.append(chunk)
+            banner = "".join(parts)
+            low = banner.lower()
+            if "login:" in low or "username:" in low:
+                break
+            if banner and _tail_is_prompt([banner]):
+                break
+            if not chunk:
+                break
+        return "".join(parts)
+
+    def _probe_is_jl04l3(self, chan: paramiko.Channel) -> bool:
+        """Probe identitas JL04-L3 (best-effort, tidak pernah raise).
+
+        Dipakai saat banner TIDAK berisi "login:" (perangkat langsung di shell
+        prompt). Ngabean .26 tidak pernah menampilkan "Login:", jadi fast-path
+        JL04-L3 di _collect_blocking tidak pernah terpicu untuknya dan
+        kolektor membuang budget 60 dtk di dialek GPON/EPON yang salah dulu.
+        Mengembalikan True hanya jika perangkat TERKONFIRMASI JL04-L3 dan sesi
+        sudah berada di config mode — pemanggil HARUS memanggil
+        `_collect_jl04l3(already_entered=True)`. Mengembalikan False jika bukan
+        JL04-L3 atau probe gagal/tidak meyakinkan; pemanggil jatuh ke rantai
+        fallback yang sudah ada (perilaku lama, aman).
+        """
+        try:
+            # Langkah 1: `show version` di prompt saat ini. HSGQ menjawabnya
+            # di sini (firmware "HSGQ-..."); JL04-L3 menjawab
+            # "% Unknown command." (hanya bisa di config mode). Kalau dapat
+            # firmware HSGQ, langsung bukan JL04-L3 — tanpa masuk config mode.
+            ver = self._run(chan, k.CMD_JL04L3_VERSION, wait=_SETUP_WAIT)
+            fw = parser.parse_firmware(ver)
+            if fw and fw.upper().startswith("HSGQ"):
+                return False
+            # Langkah 2: konfirmasi di config mode. `enable` bisa meminta
+            # password (JL04-L3) atau tidak (HSGQ); jawab kalau diminta.
+            for cmd in k.CMD_JL04L3_ENTER:
+                out = self._run(chan, cmd, wait=_SETUP_WAIT)
+                if "password:" in out.lower():
+                    try:
+                        chan.sendall(self._password + self._line_end)
+                    except OSError:
+                        return False
+                    self._read(chan, _BANNER_IDLE, deadline=_BANNER_DEADLINE)
+            ver2 = self._run(chan, k.CMD_JL04L3_VERSION, wait=_SETUP_WAIT)
+            model = _jl04l3_model(ver2)
+            if model and _JL04L3_MODEL_RE.match(model):
+                logger.info(
+                    "Identity probe %s: JL04-L3 terdeteksi (model %s)",
+                    self._name, model,
+                )
+                return True
+            # Bukan JL04-L3: keluar dari config mode sebelum fallback, supaya
+            # rantai GPON/EPON jalan dari prompt seperti biasa.
+            try:
+                self._run(chan, "end", wait=_SETUP_WAIT)
+            except Exception:
+                pass
+            return False
+        except Exception as exc:  # noqa: BLE001 — probe best-effort
+            logger.warning("Identity probe gagal %s: %s", self._name, exc)
+            return False
+
     # -- perakitan snapshot ------------------------------------------------
 
     def _build_snapshot(self, out: dict[str, str]) -> OLTSnapshot:
@@ -549,6 +648,13 @@ def _tail_is_prompt(chunks: list[str]) -> bool:
 
 def _looks_like_prompt(line: str) -> bool:
     return bool(_PROMPT_LINE_RE.match(line.strip()))
+
+
+def _jl04l3_model(text: str) -> str | None:
+    """Model dari `show version` JL04-L3 ("Olt Device Model: <model>").
+    HSGQ/G02ID tidak memakai nama field ini, jadi None = bukan JL04-L3."""
+    m = re.search(r"Olt Device Model:\s*(\S+)", text, re.IGNORECASE)
+    return m.group(1).strip() if m else None
 
 
 def _clean_output(raw: str, command: str) -> str:
