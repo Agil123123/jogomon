@@ -60,8 +60,9 @@ logger = logging.getLogger(__name__)
 # Jeda antar siklus saat tabel polling interval belum punya nilai.
 _DEFAULT_CYCLE_SECONDS = 60
 
-# Timeout per-worker poll satu OLT. Batas keras kolektor: SSH 60 dtk
-# (ssh.py _TOTAL_BUDGET), SNMP 45 dtk (snmp.py _TOTAL_BUDGET); persist +
+# Timeout per-worker poll satu OLT. Batas keras kolektor: SSH 120 dtk
+# (ssh.py _TOTAL_BUDGET) + fast retry 60 dtk (total terburuk 185 dtk),
+# SNMP 45 dtk (snmp.py _TOTAL_BUDGET); persist +
 # evaluasi alarm + notifikasi Telegram (10 dtk/panggilan) wajarnya < 90 dtk.
 # 240 dtk memberi headroom ~2x dari kasus terburuk yang sah; worker yang
 # melewatinya sudah pasti nyangkut (contoh: DELETE cascade 29+ menit,

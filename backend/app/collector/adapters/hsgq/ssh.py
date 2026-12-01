@@ -36,6 +36,16 @@ logger = logging.getLogger(__name__)
 # Siklus tetap aman: worker timeout 240 dtk, backstop siklus 900 dtk, dan
 # siklus berjalan sekuensial (tidak ada poll tumpang-tindih).
 _TOTAL_BUDGET = 120.0
+# Fast retry (1 Des 2026): kalau satu percobaan poll gagal (timeout / auth
+# ditolak / connect gagal), coba sekali lagi dengan sesi SSH baru setelah jeda
+# singkat. Percobaan ke-2 pakai budget lebih kecil supaya total terburuk tetap
+# di bawah worker timeout scheduler (240 dtk): 120 + 5 + 60 = 185 dtk.
+# Vonis 4,7 jam pasca-raise: 14× timeout >120s dalam 117 poll — freeze
+# perangkat memang lebih panjang dari 120 dtk, jadi retry adalah penangkalnya
+# (bukan naik budget lagi).
+_RETRY_BUDGET = 60.0
+_RETRY_DELAY = 5.0
+_MAX_ATTEMPTS = 2
 _CONNECT_TIMEOUT = 12
 # Timeout socket channel — recv tidak menggantung selamanya.
 _CHANNEL_TIMEOUT = 5.0
@@ -80,6 +90,11 @@ class HSGQSshCollector:
     protocol = PollingProtocol.SSH
 
     def __init__(self, olt: OLT, *, connect_timeout: int = _CONNECT_TIMEOUT) -> None:
+        # Disimpan untuk fast retry: tiap percobaan pakai instance baru supaya
+        # state _t0/_last_phase/_line_end tidak tercampur antar percobaan
+        # (thread percobaan pertama yang kehabisan budget tetap jalan di
+        # background sampai unwind).
+        self._olt = olt
         self._host = olt.ip_address
         self._port = olt.ssh_port or 22
         self._username = olt.ssh_username or ""
@@ -98,24 +113,54 @@ class HSGQSshCollector:
     async def collect(self) -> OLTSnapshot:
         if not self._username:
             raise CollectorError(f"{self._name}: SSH username belum diset")
+        budgets = (_TOTAL_BUDGET,) + (_RETRY_BUDGET,) * (_MAX_ATTEMPTS - 1)
+        first_error: CollectorError | None = None
+        for attempt, budget in enumerate(budgets, start=1):
+            try:
+                return await self._collect_attempt(budget)
+            except CollectorError as exc:
+                if first_error is None:
+                    first_error = exc
+                if attempt < _MAX_ATTEMPTS:
+                    logger.warning(
+                        "SSH %s: percobaan %d gagal (%s), retry 1/1 dalam %.0fs",
+                        self._name, attempt, exc, _RETRY_DELAY,
+                    )
+                    await asyncio.sleep(_RETRY_DELAY)
+        # first_error tidak mungkin None di sini (loop selalu ≥1 percobaan).
+        # Yang di-raise adalah error percobaan pertama (budget penuh): supaya
+        # polling_logs tetap konsisten ("SSH timeout (>120s)") dan query
+        # monitoring yang sudah ada tidak buta terhadap timeout pasca-retry.
+        # Kegagalan retry-nya sendiri tercatat di jurnal (baris warning di atas).
+        assert first_error is not None
+        raise first_error
+
+    async def _collect_attempt(self, budget: float) -> OLTSnapshot:
+        """Satu percobaan poll dengan budget sendiri, sesi SSH baru.
+
+        Instance baru per percobaan: _collect_blocking bermutasi (_t0,
+        _last_phase, _line_end), dan thread percobaan pertama yang kehabisan
+        budget tetap jalan di background sampai unwind — state-nya tidak boleh
+        tercampur dengan percobaan ke-2."""
+        worker = HSGQSshCollector(self._olt)
         try:
             return await asyncio.wait_for(
-                asyncio.to_thread(self._collect_blocking), timeout=_TOTAL_BUDGET
+                asyncio.to_thread(worker._collect_blocking), timeout=budget
             )
         except asyncio.TimeoutError as exc:
             logger.warning(
                 "SSH phase %s: timeout, fase terakhir: %s [%.1fs]",
-                self._name, self._last_phase, self._elapsed(),
+                worker._name, worker._last_phase, worker._elapsed(),
             )
-            raise CollectorError(f"{self._name}: SSH timeout (>{_TOTAL_BUDGET:.0f}s)") from exc
+            raise CollectorError(f"{worker._name}: SSH timeout (>{budget:.0f}s)") from exc
         except CollectorError:
             raise
         except Exception as exc:  # noqa: BLE001 — dinormalkan jadi CollectorError
             logger.warning(
                 "SSH phase %s: error tak terduga (%s), fase terakhir: %s [%.1fs]",
-                self._name, type(exc).__name__, self._last_phase, self._elapsed(),
+                worker._name, type(exc).__name__, worker._last_phase, worker._elapsed(),
             )
-            raise CollectorError(f"{self._name}: SSH error tak terduga: {exc}") from exc
+            raise CollectorError(f"{worker._name}: SSH error tak terduga: {exc}") from exc
 
     # -- sesi (blocking, dijalankan di thread) -----------------------------
 
