@@ -8,7 +8,9 @@ Hanya perintah baca yang dipakai:
 - SSH/Telnet: `show version` (+ `show system-info` best-effort).
 - Web: login C-Data + baca `sys_version_info` / `sys_dev_info`; login HIOSO
   (Basic Auth + `system.asp`); kalau bukan keduanya, hanya GET `/` untuk
-  melihat apakah ada server web + petunjuk vendor dari judul/header.
+  melihat apakah ada server web + petunjuk vendor dari judul/header
+  (termasuk framework VSOL `/action/*.html` + mainPage.js + misc.js).
+  Port 443 -> https (konteks SSL unverified, perangkat self-signed).
 - SNMP: GET sysDescr / sysName / sysObjectID (read-only).
 
 Kredensial hanya dipakai di memori selama probe dan tidak pernah di-log
@@ -28,6 +30,7 @@ import json
 import logging
 import re
 import socket
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -49,6 +52,11 @@ _BANNER_DEADLINE = 8.0
 _CMD_DEADLINE = 8.0
 _HTTP_TIMEOUT = 8
 
+# Konteks SSL unverified untuk probe web HTTPS (perangkat self-signed,
+# mis. VSOL Ngabean .26 di 443). Diabaikan untuk URL http; dipakai oleh
+# probe_web + _http_json/_http_text_basic supaya self-signed tidak gagal.
+_UNVERIFIED_CTX = ssl._create_unverified_context()
+
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?=]*[A-Za-z]|\x1b\][^\x07]*\x07|\x1b[()][AB012]")
 _MORE_RE = re.compile(r"--\s*more\s*--|<\s*more\s*>|press any key", re.IGNORECASE)
 _PROMPT_LINE_RE = re.compile(r"^[\w\s\-\.]+(?:\([^)]*\))?[#>$]$")
@@ -67,21 +75,42 @@ def detect_vendor(text: str) -> tuple[str, str | None, bool]:
 
     Mengembalikan (vendor_hint, model_hint, collector_supported).
     `collector_supported` True hanya untuk vendor yang sudah punya kolektor
-    (HSGQ semua dialek + C-Data + HIOSO). Vendor lain terdeteksi tapi belum
-    bisa dipantau — UI wizard menampilkan itu sebagai peringatan, bukan gagal
-    diam-diam.
+    (HSGQ semua dialek + C-Data + HIOSO + VSOL). Vendor lain terdeteksi
+    tapi belum bisa dipantau — UI wizard menampilkan itu sebagai peringatan,
+    bukan gagal diam-diam.
 
     Urutan penting: pola spesifik dulu (G02ID/JL04-L3) sebelum pola umum
-    (HSGQ); "V1600" polos TIDAK dipakai untuk VSOL karena hardware JL04-L3
-    juga memakai kode V1600 (V1600D-MINI / V1601E04-DP) — kode hardware
-    spesifik "V1601E04" dan "V1600D-MINI" dikenali sebagai JL04-L3, sementara
-    VSOL hanya dikenali dari string "VSOL" itu sendiri.
+    (HSGQ). "JL04-L3" adalah platform/dialek CLI yang dipakai VSOL
+    (V1600D-MINI, V1601E04-DP, firmware JL04-L3 V2.03.xR) — jadi JL04-L3
+    mengembalikan VSOL, bukan HSGQ (terkonfirmasi live di .42/.18/.26,
+    1 Des 2026). "V1600" polos TIDAK dipakai sebagai match vendor karena
+    kode itu juga dipakai hardware JL04-L3 lain. Framework web VSOL
+    (judul "OLT Web Management Interface" + mainPage.js + misc.js) dicek
+    SEBELUM "C-DATA" — kata "C-DATA" muncul juga di footer halaman login
+    VSOL ("C-DATA TECHNOLOGY CO., LTD."), jadi kalau tidak, halaman VSOL
+    salah terdeteksi sebagai C-Data.
     """
     t = (text or "").upper()
     if "G02ID" in t:
         return ("HSGQ-G02ID", "G02ID", True)
+    # VSOL: framework web /action/*.html — stub login berjudul
+    # "OLT Web Management Interface" + mainPage.js + misc.js. Dicek SEBELUM
+    # "C-DATA" (footer halaman VSOL mengandung "C-DATA TECHNOLOGY CO., LTD.").
+    if "OLT WEB MANAGEMENT INTERFACE" in t and "MAINPAGE.JS" in t and "MISC.JS" in t:
+        return ("VSOL", None, True)
+    # VSOL EPON (platform/dialek JL04-L3). Hardware V1600D-MINI,
+    # V1601E04-DP, dan firmware JL04-L3 V2.03.xR SEMUANYA VSOL — "JL04-L3"
+    # adalah nama platform/dialek CLI-nya, bukan vendor. Jangan match
+    # "V1600D" polos — kodenya juga dipakai hardware JL04-L3 lain.
     if "JL04" in t or "V1601E04" in t or "V1600D-MINI" in t:
-        return ("HSGQ-JL04-L3", "JL04-L3", True)
+        if "V1600D-MINI" in t:
+            return ("VSOL", "V1600D-MINI", True)
+        if "V1601E04" in t:
+            return ("VSOL", "V1601E04-DP", True)
+        return ("VSOL", "JL04-L3", True)
+    # VSOL GPON (seri V1600G) — tidak bertabrakan dengan JL04-L3.
+    if "V1600G" in t:
+        return ("VSOL", "V1600G", True)
     if "XE04ID" in t:
         return ("HSGQ-XE04ID", "XE04ID", True)
     if "E04R" in t:
@@ -103,7 +132,7 @@ def detect_vendor(text: str) -> tuple[str, str | None, bool]:
     if "FIBERHOME" in t or "AN5516" in t:
         return ("FiberHome", None, False)
     if "VSOL" in t:
-        return ("VSOL", None, False)
+        return ("VSOL", None, True)
     return ("Tidak dikenal", None, False)
 
 
@@ -316,7 +345,7 @@ def _http_json(url: str, *, method: str = "GET", body: dict | None = None,
                  **(headers or {})},
     )
     try:
-        with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
+        with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT, context=_UNVERIFIED_CTX) as resp:
             raw = resp.read().decode("utf-8", "replace")
             try:
                 parsed = json.loads(raw)
@@ -345,7 +374,7 @@ def _http_text_basic(url: str, username: str, password: str) -> tuple[int | None
         url, headers={"Authorization": auth, "User-Agent": "Mozilla/5.0"}
     )
     try:
-        with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
+        with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT, context=_UNVERIFIED_CTX) as resp:
             return resp.status, resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         try:
@@ -360,12 +389,17 @@ def _http_text_basic(url: str, username: str, password: str) -> tuple[int | None
 def probe_web(host: str, port: int, username: str, password: str) -> dict:
     """Identifikasi via Web: coba login C-Data; coba login HIOSO (Basic Auth
     + `system.asp`); kalau bukan keduanya, laporkan server web yang
-    merespons + petunjuk vendor dari judul/header."""
-    base = "http://%s:%d" % (host, port)
+    merespons + petunjuk vendor dari judul/header (termasuk VSOL).
+
+    Port 443 -> https (perangkat HTTPS-only, mis. VSOL Ngabean .26);
+    selain itu http. Konteks SSL unverified (self-signed).
+    """
+    scheme = "https" if port == 443 else "http"
+    base = "%s://%s:%d" % (scheme, host, port)
     # 1) Apakah ada server HTTP sama sekali?
     try:
         req = urllib.request.Request(base + "/", headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
+        with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT, context=_UNVERIFIED_CTX) as resp:
             page = resp.read().decode("utf-8", "replace")
             server_hdr = resp.headers.get("Server", "")
     except urllib.error.HTTPError as exc:
@@ -457,7 +491,10 @@ def probe_web(host: str, port: int, username: str, password: str) -> dict:
     m = re.search(r"<title[^>]*>(.*?)</title>", page or "", re.IGNORECASE | re.DOTALL)
     if m:
         title = re.sub(r"\s+", " ", m.group(1)).strip()[:120]
-    vendor, model, supported = detect_vendor(" ".join((title, server_hdr, page[:500] if page else "")))
+    # Potongan halaman yang cukup besar supaya marker framework web (mis.
+    # mainPage.js/misc.js di <head> VSOL) ikut terbaca oleh detect_vendor
+    # — 500 byte sering berhenti di tengah <head>.
+    vendor, model, supported = detect_vendor(" ".join((title, server_hdr, page[:2000] if page else "")))
     return {
         "reachable": True,
         "protocol": "web",

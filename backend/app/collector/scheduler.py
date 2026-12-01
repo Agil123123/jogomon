@@ -25,6 +25,7 @@ from app.api.websocket import broadcast_event
 from app.collector.adapters.cdata import build_collectors as build_cdata_collectors
 from app.collector.adapters.hioso import build_collectors as build_hioso_collectors
 from app.collector.adapters.hsgq import build_collectors as build_hsgq_collectors
+from app.collector.adapters.vsol import build_collectors as build_vsol_collectors
 from app.collector.base import Collector, CollectorError, OLTSnapshot, ONUData, PONData, UplinkData
 from app.config import settings
 from app.database import async_session
@@ -349,13 +350,20 @@ def _ordered_collectors(olt: OLT) -> list[Collector]:
 
     SNMP selalu terakhir karena hanya suplemen trafik (lihat poll_olt).
     HSGQ mengembalikan [SSH, Telnet, SNMP]; C-Data mengembalikan [Web];
-    HIOSO mengembalikan [Web]. Web disisipkan sebelum SNMP supaya OLT
-    web+SNMP tetap dapat suplemen. Pemilihan kolektor web berdasarkan
-    vendor supaya OLT HIOSO tidak mendapat kolektor C-Data (API web-nya
-    berbeda) dan sebaliknya.
+    HIOSO mengembalikan [Web]; VSOL mengembalikan [Web]. Web disisipkan
+    sebelum SNMP supaya OLT web+SNMP tetap dapat suplemen. Pemilihan
+    kolektor web berdasarkan vendor supaya OLT HIOSO/VSOL tidak mendapat
+    kolektor C-Data (API web-nya berbeda) dan sebaliknya. URUTAN PENTING:
+    HIOSO dan VSOL dicek SEBELUM C-Data — C-Data adalah catch-all untuk
+    web OLT lain, jadi kalau VSOL dicek setelah C-Data, web VSOL tidak
+    pernah terpanggil.
     """
     cols = build_hsgq_collectors(olt)
-    web = build_hioso_collectors(olt) or build_cdata_collectors(olt)
+    web = (
+        build_hioso_collectors(olt)
+        or build_vsol_collectors(olt)
+        or build_cdata_collectors(olt)
+    )
     if not web:
         return cols
     snmp_idx = next(
