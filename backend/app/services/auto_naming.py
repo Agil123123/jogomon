@@ -304,10 +304,16 @@ def is_placeholder(name: str | None) -> bool:
 
 
 def customer_from_comment(comment: str | None) -> str | None:
-    """Subscriber name = part of the PPPoE secret comment before '/'."""
+    """Subscriber name = part of the PPPoE secret comment before '/' or '|'.
+
+    Gantiwarno is the only region whose PPPoE comments use '|' as the
+    separator (billing metadata follows, e.g. 'Name | TEMPO 22'); every
+    other region uses '/'. Splitting on the first of either keeps the
+    clean subscriber name and drops the billing suffix.
+    """
     if not comment:
         return None
-    name = comment.split("/", 1)[0].strip()
+    name = re.split(r"[/|]", comment, maxsplit=1)[0].strip()
     return name or None
 
 
