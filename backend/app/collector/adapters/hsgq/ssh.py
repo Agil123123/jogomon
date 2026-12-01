@@ -31,7 +31,11 @@ from app.services.crypto import decrypt
 logger = logging.getLogger(__name__)
 
 # Batas waktu total satu sesi SSH (connect + semua perintah).
-_TOTAL_BUDGET = 60.0
+# 120 dtk sejak 1 Des 2026: Ngabean (JL04-L3) CPU/Dropbear-nya nge-freeze
+# sebentar-sebentar; 60 dtk bikin ~18% poll timeout padahal perangkat hidup.
+# Siklus tetap aman: worker timeout 240 dtk, backstop siklus 900 dtk, dan
+# siklus berjalan sekuensial (tidak ada poll tumpang-tindih).
+_TOTAL_BUDGET = 120.0
 _CONNECT_TIMEOUT = 12
 # Timeout socket channel — recv tidak menggantung selamanya.
 _CHANNEL_TIMEOUT = 5.0
