@@ -234,6 +234,12 @@ async def get_olt(olt_id: uuid.UUID, db: DB, _: CurrentUser) -> OLTDetailOut:
         firmware=olt.firmware,
         description=olt.description,
         last_error=olt.last_error,
+        # A3 (Remote OLT): info akses perangkat (web/SSH/telnet).
+        web_enabled=olt.web_enabled,
+        web_port=olt.web_port,
+        telnet_enabled=olt.telnet_enabled,
+        telnet_port=olt.telnet_port,
+        ssh_username=olt.ssh_username,
         uplinks=[
             {
                 "id": u.id,

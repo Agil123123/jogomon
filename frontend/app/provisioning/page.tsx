@@ -291,7 +291,7 @@ export default function ProvisioningPage() {
     try {
       const r = await rebootProvisioningOnu(onu.onu_id);
       setRebootMsg(r.result === 'applied'
-        ? `Reboot dikirim ke ${onu.pon_label}:${onu.onu_index}.`
+        ? (r.note || `Perintah reboot terkirim ke ${onu.pon_label}:${onu.onu_index} — verifikasi ONU kembali online di polling berikutnya.`)
         : `Reboot ${r.result}: ${r.error || ''}`);
       await loadAudit();
     } catch (e) { setRebootMsg(e instanceof Error ? e.message : 'Gagal reboot'); }

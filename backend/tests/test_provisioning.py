@@ -19,10 +19,14 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.models import OLT  # noqa: E402
+from app.schemas import RebootOut  # noqa: E402
+from app.services import provisioning as prov_mod  # noqa: E402
 from app.services.crypto import encrypt  # noqa: E402
 from app.services.provisioning import (  # noqa: E402
     MAX_BATCH,
+    HsgqProvisioningSession,
     ProvisioningError,
+    _check_write_output,
     build_commands,
     expected_after,
     is_sraten,
@@ -30,8 +34,12 @@ from app.services.provisioning import (  # noqa: E402
     parse_show_onu_info,
     parse_show_port_rate_limit,
     parse_show_port_vlan,
+    reboot_onu_blocking,
+    rename_onu_manual_blocking,
     resolve_naming_pattern,
     validate_conditions,
+    validate_manual_description,
+    validate_manual_name,
     validate_template,
     verify_after,
 )
@@ -526,6 +534,185 @@ class TestExpectedAfter(unittest.TestCase):
         # Upload tidak diubah template -> tetap 0 (nilai before).
         self.assertEqual(after["rate"][1]["ingress"], 0)
         self.assertEqual(after["vlan"][1], {"mode": "tag", "default_vlan": 200})
+
+
+class TestRebootOutputValidation(unittest.TestCase):
+    """A1: output perintah `reboot` divalidasi + detail audit diisi."""
+
+    def test_check_write_output_ok(self):
+        _check_write_output("", "reboot")
+        _check_write_output("Rebooting ONU...\n", "reboot")
+
+    def test_check_write_output_rejects_device_errors(self):
+        for bad in (
+            "Error, invalid parameters",
+            "unknown command",
+            "ERROR: failed",
+            "Invalid ONU id",
+        ):
+            with self.assertRaises(ProvisioningError, msg=bad):
+                _check_write_output(bad, "reboot")
+
+    def test_reboot_onu_rejects_device_error(self):
+        sess = HsgqProvisioningSession.__new__(HsgqProvisioningSession)
+        sess._run = lambda cmd, **kw: ""
+        sess._run_write = lambda cmd, **kw: "Error, invalid parameters"
+        with self.assertRaises(ProvisioningError):
+            sess.reboot_onu(1, 8)
+
+    def test_reboot_onu_accepts_clean_output(self):
+        sess = HsgqProvisioningSession.__new__(HsgqProvisioningSession)
+        sess._run = lambda cmd, **kw: ""
+        sess._run_write = lambda cmd, **kw: "Rebooting ONU 1/8..."
+        self.assertEqual(sess.reboot_onu(1, 8), "Rebooting ONU 1/8...")
+
+    def test_reboot_blocking_returns_detail_with_note(self):
+        fake_sess = mock.MagicMock()
+        fake_sess.read_onu_config.return_value = {
+            "name": "ONU01/08",
+            "status": "online",
+        }
+        fake_sess.reboot_onu.return_value = "Rebooting ONU 1/8..."
+        with mock.patch.object(prov_mod, "HsgqProvisioningSession") as MockSess:
+            MockSess.return_value.__enter__.return_value = fake_sess
+            out = reboot_onu_blocking(
+                olt=_olt(),
+                target={"pon_port": 1, "onu_index": 8},
+                performed_by="admin",
+            )
+        self.assertEqual(out["result"], "applied")
+        detail = out["detail"]
+        self.assertEqual(detail["reboot_output"], "Rebooting ONU 1/8...")
+        self.assertIn("sent_at", detail)
+        self.assertIn("note", detail)
+        self.assertIn("polling berikutnya", detail["note"])
+
+    def test_reboot_blocking_skips_offline(self):
+        fake_sess = mock.MagicMock()
+        fake_sess.read_onu_config.return_value = {
+            "name": "ONU01/08",
+            "status": "offline",
+        }
+        with mock.patch.object(prov_mod, "HsgqProvisioningSession") as MockSess:
+            MockSess.return_value.__enter__.return_value = fake_sess
+            out = reboot_onu_blocking(
+                olt=_olt(),
+                target={"pon_port": 1, "onu_index": 8},
+                performed_by="admin",
+            )
+        self.assertEqual(out["result"], "skipped")
+        fake_sess.reboot_onu.assert_not_called()
+
+    def test_reboot_out_schema_has_note(self):
+        r = RebootOut(
+            onu_id="9bcdedd0-d1f6-448b-a2e5-7005d4ca7569",
+            pon_label="0/1",
+            onu_index=8,
+            onu_name="ONU01/08",
+            result="applied",
+            error=None,
+            note="Perintah reboot terkirim — verifikasi ONU kembali online di polling berikutnya.",
+        )
+        self.assertIn("polling berikutnya", r.note or "")
+
+
+class TestRenameManual(unittest.TestCase):
+    """A2: validasi nama manual + rename (mock sesi SSH + web)."""
+
+    def test_validate_manual_name_uppercases_and_trims(self):
+        self.assertEqual(validate_manual_name("  budi santoso "), "BUDI SANTOSO")
+
+    def test_validate_manual_name_collapses_spaces(self):
+        self.assertEqual(validate_manual_name("BUDI   SANTOSO"), "BUDI SANTOSO")
+
+    def test_validate_manual_name_rejects_empty(self):
+        for bad in (None, "", "   "):
+            with self.assertRaises(ProvisioningError, msg=repr(bad)):
+                validate_manual_name(bad)
+
+    def test_validate_manual_name_length_cap_26(self):
+        self.assertEqual(validate_manual_name("A" * 26), "A" * 26)
+        with self.assertRaises(ProvisioningError):
+            validate_manual_name("A" * 27)
+
+    def test_validate_manual_name_rejects_bad_chars(self):
+        for bad in ('BU"DI', "BU\\DI"):
+            with self.assertRaises(ProvisioningError, msg=bad):
+                validate_manual_name(bad)
+
+    def test_validate_manual_description(self):
+        self.assertIsNone(validate_manual_description(None))
+        self.assertIsNone(validate_manual_description("  "))
+        self.assertEqual(
+            validate_manual_description("  desc pelanggan "), "desc pelanggan"
+        )
+        with self.assertRaises(ProvisioningError):
+            validate_manual_description("X" * 65)
+
+    def _run_rename(self, read_status="online", rename_result="renamed",
+                    rename_detail="", save_code=1, save_msg="saved"):
+        fake_sess = mock.MagicMock()
+        fake_sess.read_onu_config.return_value = {
+            "name": "ONU01/08",
+            "status": read_status,
+        }
+        fake_web = mock.MagicMock()
+        fake_web.login.return_value = True
+        patches = [
+            mock.patch.object(prov_mod, "HsgqProvisioningSession"),
+            mock.patch("app.services.auto_naming.HsgqWeb", return_value=fake_web),
+            mock.patch(
+                "app.services.auto_naming.rename_hsgq",
+                return_value=(rename_result, rename_detail),
+            ),
+            mock.patch(
+                "app.services.auto_naming.save_hsgq",
+                return_value=(save_code, save_msg),
+            ),
+        ]
+        started = [p.start() for p in patches]
+        self.addCleanup(lambda: [p.stop() for p in reversed(patches)])
+        started[0].return_value.__enter__.return_value = fake_sess
+        return rename_onu_manual_blocking(
+            olt=_olt(),
+            target={"pon_port": 1, "onu_index": 8},
+            new_name="BUDI SANTOSO",
+            new_desc=None,
+            performed_by="admin",
+        )
+
+    def test_rename_manual_applied(self):
+        out = self._run_rename()
+        self.assertEqual(out["result"], "applied")
+        self.assertEqual(out["detail"]["old_name"], "ONU01/08")
+        self.assertEqual(out["detail"]["new_name"], "BUDI SANTOSO")
+        self.assertEqual(out["detail"]["save_code"], 1)
+
+    def test_rename_manual_skips_offline(self):
+        out = self._run_rename(read_status="offline")
+        self.assertEqual(out["result"], "skipped")
+
+    def test_rename_manual_already_correct_skips(self):
+        out = self._run_rename(rename_result="skipped-already-correct")
+        self.assertEqual(out["result"], "skipped")
+
+    def test_rename_manual_bad_fec_skips(self):
+        out = self._run_rename(
+            rename_result="FAILED-bad-fec", rename_detail="fec_mode=None"
+        )
+        self.assertEqual(out["result"], "skipped")
+
+    def test_rename_manual_failed_verify(self):
+        out = self._run_rename(
+            rename_result="FAILED-verify",
+            rename_detail="after onu_name='ONU01/08'",
+        )
+        self.assertEqual(out["result"], "failed-verify")
+
+    def test_rename_manual_save_1013_fails(self):
+        out = self._run_rename(save_code=1013, save_msg="seg-fail")
+        self.assertEqual(out["result"], "failed")
+        self.assertIn("1013", out["error"])
 
 
 if __name__ == "__main__":

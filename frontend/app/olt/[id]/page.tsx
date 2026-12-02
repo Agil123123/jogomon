@@ -8,7 +8,7 @@ import { OLTUplinkTrafficCard } from '@/components/olt/OLTUplinkTrafficCard';
 import { PONTrafficBreakdown } from '@/components/olt/PONTrafficBreakdown';
 import { useAuthStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
-import { fetchOLTDetail, fetchPONONUs } from '@/lib/api';
+import { deleteProvisioningOnu, fetchOLTDetail, fetchPONONUs, renameProvisioningOnu } from '@/lib/api';
 import { OLTEditModal } from '@/components/olt/OLTEditModal';
 import {
   cn, formatDbm, formatPercent, formatTemp, formatUptime, formatTraffic,
@@ -19,6 +19,15 @@ import type { OLTDetail, ONUDetail } from '@/lib/mock-data';
 function copySerial(text: string) {
   if (!text) return;
   navigator.clipboard.writeText(text).catch(()=>{});
+}
+
+// A3 (Remote OLT): IP privat (RFC1918) — browser hanya bisa membuka web UI
+// OLT bila berada di jaringan kantor/VPN yang merutekan ke IP tersebut.
+function isPrivateIp(ip: string): boolean {
+  const parts = ip.split('.').map((x) => parseInt(x, 10));
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return false;
+  const [a, b] = parts;
+  return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 }
 
 export default function OLTDetailPage() {
@@ -35,6 +44,16 @@ export default function OLTDetailPage() {
   const [showEdit, setShowEdit] = useState(false);
   const [onuQuery, setOnuQuery] = useState<Record<string,string>>({});
   const [onuStatus, setOnuStatus] = useState<Record<string,'all'|'online'|'offline'>>({});
+  // Rename manual ONU (A2) + aksi ONU (A4).
+  const [renameTarget, setRenameTarget] = useState<{ ponId: string; onu: ONUDetail } | null>(null);
+  const [renameName, setRenameName] = useState('');
+  const [renameBusy, setRenameBusy] = useState(false);
+  // Hapus ONU (A4) — konfirmasi 2 lapis: layer 1 = peringatan, layer 2 = ketik nama.
+  const [deleteTarget, setDeleteTarget] = useState<{ ponId: string; onu: ONUDetail } | null>(null);
+  const [deleteLayer, setDeleteLayer] = useState<1 | 2>(1);
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [onuActionMsg, setOnuActionMsg] = useState<string | null>(null);
 
   useEffect(() => { hydrate(); }, [hydrate]);
 
@@ -82,6 +101,80 @@ export default function OLTDetailPage() {
     }
   };
 
+  const reloadPonOnus = async (ponId: string) => {
+    try {
+      const data = await fetchPONONUs(params.id as string, ponId);
+      setOnus((prev) => ({ ...prev, [ponId]: data }));
+    } catch (error) {
+      console.error('Failed to reload ONUs:', error);
+    }
+  };
+
+  // Rename manual ONU (A2) — nama diketik NOC, UPPERCASE, maks 26 karakter.
+  const openRename = (ponId: string, onu: ONUDetail) => {
+    setRenameTarget({ ponId, onu });
+    setRenameName((onu.name || '').toUpperCase());
+    setOnuActionMsg(null);
+  };
+
+  const submitRename = async () => {
+    if (!renameTarget) return;
+    const cleaned = renameName.trim().toUpperCase();
+    if (!cleaned) { setOnuActionMsg('Nama ONU tidak boleh kosong.'); return; }
+    if (cleaned.length > 26) { setOnuActionMsg(`Nama ONU maksimal 26 karakter (saat ini ${cleaned.length}).`); return; }
+    setRenameBusy(true);
+    setOnuActionMsg(null);
+    try {
+      const r = await renameProvisioningOnu(renameTarget.onu.id, { name: cleaned });
+      if (r.result === 'applied') {
+        setOnuActionMsg(`Rename berhasil: ${r.onu_name_old || ''} → ${r.onu_name_new || cleaned}.`);
+        setRenameTarget(null);
+        await reloadPonOnus(renameTarget.ponId);
+      } else {
+        setOnuActionMsg(`Rename ${r.result}: ${r.error || ''}`);
+      }
+    } catch (e) {
+      setOnuActionMsg(e instanceof Error ? e.message : 'Gagal rename ONU');
+    } finally {
+      setRenameBusy(false);
+    }
+  };
+
+  // Hapus ONU (A4) — 2 lapis: layer 1 = peringatan, layer 2 = ketik nama.
+  const openDelete = (ponId: string, onu: ONUDetail) => {
+    setDeleteTarget({ ponId, onu });
+    setDeleteLayer(1);
+    setDeleteConfirm('');
+    setOnuActionMsg(null);
+  };
+
+  const submitDelete = async () => {
+    if (!deleteTarget) return;
+    const typed = deleteConfirm.trim().toUpperCase();
+    const expected = (deleteTarget.onu.name || '').trim().toUpperCase();
+    if (!typed) { setOnuActionMsg('Ketik nama ONU untuk mengonfirmasi hapus.'); return; }
+    if (typed !== expected) { setOnuActionMsg('Nama yang diketik tidak cocok dengan nama ONU.'); return; }
+    setDeleteBusy(true);
+    setOnuActionMsg(null);
+    try {
+      const r = await deleteProvisioningOnu(deleteTarget.onu.id, { confirm_name: deleteConfirm.trim() });
+      if (r.result === 'applied') {
+        const note = r.reregistered
+          ? ' ONU hilang sesaat lalu terdaftar ulang otomatis — cabut fisik bila ingin permanen.'
+          : (r.note ? ` ${r.note}` : '');
+        setOnuActionMsg(`Hapus berhasil: ${r.onu_name || ''} (PON ${r.pon_label}, ONU ${r.onu_index}).${note}`);
+        setDeleteTarget(null);
+        await reloadPonOnus(deleteTarget.ponId);
+      } else {
+        setOnuActionMsg(`Hapus ${r.result}: ${r.error || ''}`);
+      }
+    } catch (e) {
+      setOnuActionMsg(e instanceof Error ? e.message : 'Gagal hapus ONU');
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
   if (!hasHydrated) {
     return (
       <MainLayout>
@@ -117,6 +210,15 @@ export default function OLTDetailPage() {
   }
 
   const totalOltTraffic = (olt.traffic_in_mbps || 0) + (olt.traffic_out_mbps || 0);
+
+  // A3 (Remote OLT, Opsi A — link langsung). web_enabled di DB berarti
+  // "polling memakai web", BUKAN "web UI ada": web UI HSGQ tetap ada di
+  // port 80 meski web_enabled=false — jadi link web selalu ditampilkan.
+  // Skema https hanya untuk port 443 (VSOL Ngabean .26).
+  const webPort = olt.web_port ?? 80;
+  const webScheme = webPort === 443 ? 'https' : 'http';
+  const webUrl = `${webScheme}://${olt.ip_address}${(webScheme === 'http' && webPort === 80) || (webScheme === 'https' && webPort === 443) ? '' : `:${webPort}`}`;
+  const sshCmd = `ssh ${olt.ssh_username || 'admin'}@${olt.ip_address} -p ${olt.ssh_port}`;
 
   return (
     <MainLayout>
@@ -246,6 +348,40 @@ export default function OLTDetailPage() {
           oltName={olt.name}
         />
 
+        {/* Akses Perangkat — Remote OLT (A3, Opsi A: link langsung, tanpa proxy). */}
+        <div className="noc-card p-4">
+          <h3 className="label-caps">Akses Perangkat</h3>
+          <div className="mt-3 flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-text-muted w-14">Web UI:</span>
+              <a href={webUrl} target="_blank" rel="noopener noreferrer" className="font-mono text-sm text-noc-cyan hover:underline break-all">{webUrl}</a>
+              <button onClick={() => copySerial(webUrl)} className="shrink-0 px-2 py-1 text-[0.68rem] rounded border border-white/10 bg-white/[0.03] text-text-secondary hover:text-noc-cyan transition-colors" title="Salin URL web">Salin</button>
+              <a href={webUrl} target="_blank" rel="noopener noreferrer" className="btn-secondary !h-8 !px-4">Buka Web OLT</a>
+            </div>
+            {olt.ssh_enabled && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-text-muted w-14">SSH:</span>
+                <code className="font-mono text-xs text-text-secondary bg-white/[0.03] px-2 py-1 rounded border border-white/[0.06] break-all">{sshCmd}</code>
+                <button onClick={() => copySerial(sshCmd)} className="shrink-0 px-2 py-1 text-[0.68rem] rounded border border-white/10 bg-white/[0.03] text-text-secondary hover:text-noc-cyan transition-colors" title="Salin perintah SSH">Salin</button>
+              </div>
+            )}
+            {olt.telnet_enabled && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-text-muted w-14">Telnet:</span>
+                <code className="font-mono text-xs text-text-secondary bg-white/[0.03] px-2 py-1 rounded border border-white/[0.06]">{olt.ip_address}:{olt.telnet_port ?? 23}</code>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-text-muted w-14">IP:</span>
+              <span className="font-mono text-xs text-text-secondary">{olt.ip_address}</span>
+              <button onClick={() => copySerial(olt.ip_address)} className="shrink-0 px-2 py-1 text-[0.68rem] rounded border border-white/10 bg-white/[0.03] text-text-secondary hover:text-noc-cyan transition-colors" title="Salin IP">Salin IP</button>
+            </div>
+            {isPrivateIp(olt.ip_address) && (
+              <p className="text-[0.72rem] text-text-muted">IP ini privat — pastikan perangkat Anda terhubung ke jaringan kantor/VPN agar bisa dibuka.</p>
+            )}
+          </div>
+        </div>
+
         {/* 2. TRAFFIC PON SECTION: Capacity utilization & throughput per PON port */}
         <PONTrafficBreakdown
           pons={olt.pons || []}
@@ -359,6 +495,7 @@ export default function OLTDetailPage() {
                               <th className="!bg-surface-dim">{t.colOnuTraffic}</th>
                               <th className="!bg-surface-dim">{t.colDistance}</th>
                               <th className="!bg-surface-dim">{t.colLastSeen}</th>
+                              {user?.role === 'admin' && <th className="!bg-surface-dim">Aksi</th>}
                             </tr>
                           </thead>
                           <tbody>
@@ -366,7 +503,7 @@ export default function OLTDetailPage() {
                               const q=(onuQuery[pon.id]||'').toLowerCase();
                               const st=onuStatus[pon.id]||'all';
                               const filtered=(onus[pon.id]||[]).filter(o=>{ const ms=st==='all'||o.status===st; const hay=((o.name||'')+' '+(o.serial_number||'')+' '+o.onu_id).toLowerCase(); const mq=!q||hay.includes(q); return ms&&mq; });
-                              if(filtered.length===0) return (<tr><td colSpan={8} className="py-8 text-center"><span className="label-caps text-text-muted">Tidak ada ONU cocok filter</span></td></tr>);
+                              if(filtered.length===0) return (<tr><td colSpan={user?.role === 'admin' ? 9 : 8} className="py-8 text-center"><span className="label-caps text-text-muted">Tidak ada ONU cocok filter</span></td></tr>);
                               return filtered.map((onu) => {
                               const rxClass = classifyRxPower(onu.rx_power);
                               const rxColor = getRxColor(rxClass);
@@ -407,6 +544,27 @@ export default function OLTDetailPage() {
                                   </td>
                                   <td className="text-text-secondary font-mono text-xs">{onu.distance !== null ? `${onu.distance} m` : '—'}</td>
                                   <td className="text-text-muted font-mono text-xs">{timeAgo(onu.last_seen)}</td>
+                                  {user?.role === 'admin' && (
+                                    <td>
+                                      <div className="flex items-center gap-1.5">
+                                        <button
+                                          onClick={() => openRename(pon.id, onu)}
+                                          disabled={onu.status !== 'online'}
+                                          className="px-2 py-1 text-[0.68rem] rounded border border-white/10 bg-white/[0.03] text-text-secondary hover:text-noc-cyan hover:border-noc-cyan/40 transition-colors disabled:opacity-40"
+                                          title={onu.status !== 'online' ? 'Rename hanya untuk ONU online' : 'Rename ONU manual'}
+                                        >
+                                          Rename
+                                        </button>
+                                        <button
+                                          onClick={() => openDelete(pon.id, onu)}
+                                          className="px-2 py-1 text-[0.68rem] rounded border border-red-500/30 bg-red-500/10 text-red-300 hover:border-red-500/60 transition-colors"
+                                          title="Hapus ONU (deregister) — destruktif, konfirmasi 2 lapis"
+                                        >
+                                          Hapus
+                                        </button>
+                                      </div>
+                                    </td>
+                                  )}
                                 </tr>
                               );
                               })
@@ -426,6 +584,14 @@ export default function OLTDetailPage() {
             ))}
           </div>
         </div>
+
+        {/* Pesan hasil aksi ONU (rename/reboot/hapus) */}
+        {onuActionMsg && (
+          <div className="rounded-md border border-white/10 bg-surface-2 p-4 text-sm text-text-secondary">
+            {onuActionMsg}
+            <button onClick={() => setOnuActionMsg(null)} className="ml-3 text-text-muted hover:text-text-primary">Tutup</button>
+          </div>
+        )}
       </div>
 
       {showEdit && olt && (
@@ -435,6 +601,88 @@ export default function OLTDetailPage() {
           onUpdated={() => { setShowEdit(false); reloadDetail(); }}
           onDeleted={() => { setShowEdit(false); router.push('/'); }}
         />
+      )}
+
+      {/* Modal Rename ONU manual (A2) */}
+      {renameTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => !renameBusy && setRenameTarget(null)}>
+          <div className="w-full max-w-md rounded-lg border border-white/10 bg-surface-1 p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-bold text-text-primary">Rename ONU manual</h3>
+            <p className="mt-1 text-sm text-text-muted">
+              ONU {renameTarget.onu.onu_id} — nama saat ini: <span className="font-mono text-text-secondary">{renameTarget.onu.name || '— tanpa nama'}</span>
+            </p>
+            <label className="mt-4 block text-xs font-medium text-text-secondary">Nama baru (UPPERCASE, maks 26 karakter)</label>
+            <input
+              value={renameName}
+              onChange={(e) => setRenameName(e.target.value.toUpperCase())}
+              maxLength={26}
+              placeholder="CONTOH NAMA PELANGGAN"
+              className="noc-input mt-1 w-full font-mono"
+              autoFocus
+              disabled={renameBusy}
+            />
+            <div className="mt-1 flex items-center justify-between text-[0.68rem] text-text-muted">
+              <span>Preview: <span className="font-mono text-text-secondary">{renameName.trim().toUpperCase() || '—'}</span></span>
+              <span className="font-mono">{renameName.length}/26</span>
+            </div>
+            <p className="mt-2 text-[0.72rem] text-text-muted">Nama disimpan permanen di OLT (web rename + save). Hanya untuk ONU online.</p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button onClick={() => !renameBusy && setRenameTarget(null)} className="btn-secondary" disabled={renameBusy}>Batal</button>
+              <button onClick={submitRename} className="btn-primary" disabled={renameBusy || !renameName.trim()}>
+                {renameBusy ? 'Menyimpan…' : 'Simpan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal Hapus ONU (A4) — konfirmasi 2 lapis, destruktif. */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => !deleteBusy && setDeleteTarget(null)}>
+          <div className="w-full max-w-md rounded-lg border border-red-500/30 bg-surface-1 p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-bold text-red-300">Hapus ONU (deregister)</h3>
+            <div className="mt-2 text-sm text-text-secondary">
+              <p>Nama: <span className="font-mono text-text-primary">{deleteTarget.onu.name || '— tanpa nama'}</span></p>
+              <p>ONU: <span className="font-mono">{deleteTarget.onu.onu_id}</span> · Status: <span className="font-mono">{deleteTarget.onu.status}</span></p>
+            </div>
+            {deleteLayer === 1 ? (
+              <>
+                <div className="mt-3 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-[0.8rem] text-amber-200">
+                  <p>• Internet pelanggan ONU ini akan <strong>putus</strong> (deregister dari OLT).</p>
+                  <p className="mt-1">• Kalau ONU masih tercolok, ONU akan <strong>terdaftar ulang otomatis dalam hitungan detik</strong> — hapus permanen butuh cabut fisik dulu.</p>
+                  <p className="mt-1">• Baris ONU di JOGO-MON tidak langsung hilang (dibersihkan pruning job). Aksi ini tercatat di audit dan tidak bisa dihapus.</p>
+                </div>
+                <div className="mt-4 flex items-center justify-end gap-2">
+                  <button onClick={() => !deleteBusy && setDeleteTarget(null)} className="btn-secondary">Batal</button>
+                  <button onClick={() => setDeleteLayer(2)} className="px-4 py-2 rounded bg-red-600 text-white text-sm font-medium hover:bg-red-500 transition-colors">Lanjut — ketik nama</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <label className="mt-3 block text-xs font-medium text-text-secondary">
+                  Ketik nama ONU persis untuk mengonfirmasi: <span className="font-mono text-text-primary">{(deleteTarget.onu.name || '').trim().toUpperCase()}</span>
+                </label>
+                <input
+                  value={deleteConfirm}
+                  onChange={(e) => setDeleteConfirm(e.target.value.toUpperCase())}
+                  placeholder={(deleteTarget.onu.name || '').trim().toUpperCase()}
+                  className="noc-input mt-1 w-full font-mono"
+                  autoFocus
+                  disabled={deleteBusy}
+                />
+                <div className="mt-4 flex items-center justify-end gap-2">
+                  <button onClick={() => !deleteBusy && setDeleteLayer(1)} className="btn-secondary" disabled={deleteBusy}>Kembali</button>
+                  <button
+                    onClick={submitDelete}
+                    className="px-4 py-2 rounded bg-red-600 text-white text-sm font-medium hover:bg-red-500 transition-colors disabled:opacity-40"
+                    disabled={deleteBusy || deleteConfirm.trim().toUpperCase() !== (deleteTarget.onu.name || '').trim().toUpperCase()}
+                  >
+                    {deleteBusy ? 'Menghapus…' : 'Ya, Hapus'}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       )}
     </MainLayout>
   );

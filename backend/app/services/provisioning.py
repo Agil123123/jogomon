@@ -64,6 +64,7 @@ import re
 import socket
 import time
 import uuid
+from datetime import datetime, timezone
 
 import paramiko
 
@@ -92,6 +93,12 @@ NAME_MAX_LEN = 26  # Cap nama HSGQ.
 WRITE_COMMANDS = frozenset(
     {"name", "description", "port-rate-limit", "port-vlan", "reboot", "save"}
 )
+
+# Whitelist perintah HAPUS (A4) — HANYA untuk jalur delete (deregister).
+# `deregister` TIDAK BOLEH masuk WRITE_COMMANDS: preset (apply_preset)
+# tetap tidak boleh memanggilnya (gate 5 MVP). Jalur delete memakai
+# `_run_delete` (whitelist ini), bukan `_run_write`.
+DELETE_COMMANDS = frozenset({"deregister", "save"})
 
 # Variabel yang didukung naming_pattern.
 NAMING_VARIABLES = ("{pppoe}", "{olt}", "{pon}", "{onu}", "{sn}")
@@ -332,6 +339,21 @@ def _assert_whitelisted(command: str) -> None:
     if token not in WRITE_COMMANDS:
         raise ProvisioningError(
             f"Perintah ditolak (di luar whitelist): {command!r}"
+        )
+
+
+def _check_write_output(output: str, command: str) -> None:
+    """Tolak output perintah tulis yang mengandung penolakan perangkat.
+
+    Cermin pengecekan di apply_onu_commands (gate 7): kalau perangkat
+    menolak perintah (error/invalid/unknown command), raise — jangan
+    biarkan pemanggil mengira perintah berhasil. Dipakai jalur reboot
+    (A1) dan deregister (A4) yang sebelumnya tidak memvalidasi output.
+    """
+    low = (output or "").lower()
+    if "error" in low or "invalid" in low or "unknown command" in low:
+        raise ProvisioningError(
+            f"Perintah {command!r} ditolak perangkat: {output.strip()[:200]}"
         )
 
 
@@ -694,17 +716,32 @@ class HsgqProvisioningSession:
         return "".join(parts)
 
     def _run(
-        self, command: str, *, wait: float = _MAX_CMD_WAIT, idle: float = _IDLE_TIMEOUT
+        self, command: str, *, wait: float = _MAX_CMD_WAIT, idle: float = _IDLE_TIMEOUT,
+        allowed_write: frozenset | None = None,
     ) -> str:
-        _assert_whitelisted_or_read(command)
+        _assert_whitelisted_or_read(command, allowed_write or WRITE_COMMANDS)
         self._send(command)
         raw = self._read(idle, deadline=wait)
         return _clean_output(raw, command)
 
     def _run_write(self, command: str, *, wait: float = _MAX_CMD_WAIT) -> str:
-        """Jalankan SATU perintah tulis (sudah divalidasi whitelist)."""
+        """Jalankan SATU perintah tulis (whitelist WRITE_COMMANDS)."""
         _assert_whitelisted(command)
         return self._run(command, wait=wait)
+
+    def _run_delete(self, command: str, *, wait: float = _MAX_CMD_WAIT) -> str:
+        """Jalankan SATU perintah hapus (whitelist DELETE_COMMANDS — A4).
+
+        HANYA untuk jalur delete (deregister). Perintah di luar
+        DELETE_COMMANDS ditolak. `deregister` TIDAK BOLEH lewat
+        `_run_write` (bukan anggota WRITE_COMMANDS).
+        """
+        token = command.strip().split(None, 1)[0] if command.strip() else ""
+        if token not in DELETE_COMMANDS:
+            raise ProvisioningError(
+                f"Perintah hapus ditolak (di luar whitelist delete): {command!r}"
+            )
+        return self._run(command, wait=wait, allowed_write=DELETE_COMMANDS)
 
     # -- operasi ONU ----------------------------------------------------
 
@@ -759,18 +796,70 @@ class HsgqProvisioningSession:
         return save_out
 
     def reboot_onu(self, pon: int, onu: int) -> str:
-        """Reboot satu ONU (tanpa save — reboot bukan perubahan config)."""
+        """Reboot satu ONU (tanpa save — reboot bukan perubahan config).
+
+        A1: output perintah `reboot` divalidasi (seperti jalur apply) —
+        kalau perangkat menolak, raise ProvisioningError (jangan laporkan
+        "applied" palsu).
+        """
         self._run(f"interface onu {pon}/{onu}", wait=_SETUP_WAIT)
         try:
             out = self._run_write("reboot", wait=_SETUP_WAIT)
+            _check_write_output(out, "reboot")
         finally:
             self._run("exit", wait=_SETUP_WAIT)
         return out
 
+    def deregister_onu(self, pon: int, onu: int) -> str:
+        """Deregister satu ONU + `save` (config mode). HANYA jalur hapus (A4).
 
-def _assert_whitelisted_or_read(command: str) -> None:
+        Mengembalikan output mentah perintah `deregister`. Raise
+        ProvisioningError kalau perangkat menolak `deregister`,
+        SaveFailedError kalau `save` gagal. TIDAK dipakai preset
+        (apply_preset memakai _run_write/WRITE_COMMANDS yang menolak
+        `deregister`).
+        """
+        self._run(f"interface onu {pon}/{onu}", wait=_SETUP_WAIT)
+        try:
+            out = self._run_delete("deregister", wait=_SETUP_WAIT)
+            _check_write_output(out, "deregister")
+        finally:
+            self._run("exit", wait=_SETUP_WAIT)
+        save_out = self._run_delete("save", wait=_SETUP_WAIT)
+        if "successfully" not in save_out.lower():
+            raise SaveFailedError(
+                f"Save gagal di {self._name}: {save_out.strip()[:300] or '(tanpa output)'}"
+            )
+        return out
+
+    def onu_exists_on_pon(self, pon: int, onu: int) -> bool:
+        """Cek apakah ONU masih terdaftar di PON (config mode, read-only).
+
+        Pakai `show onu-info <pon> all` (daftar ONU per PON — pola kolektor
+        EPON). Baris ONU diawali `pon/onu` (mis. `1/1`). Dipakai verifikasi
+        hapus (A4): sesudah deregister, ONU harus HILANG dari daftar ini.
+        Tidak masuk `interface onu` (aman dipakai sesudah deregister —
+        tidak merusak mode sesi).
+        """
+        text = self._run(f"show onu-info {pon} all", wait=_SETUP_WAIT)
+        key_re = re.compile(r"^\s*(\d{1,2})\s*/\s*(\d{1,3})\b")
+        for line in text.splitlines():
+            m = key_re.match(line)
+            if m and int(m.group(1)) == pon and int(m.group(2)) == onu:
+                return True
+        return False
+
+
+def _assert_whitelisted_or_read(
+    command: str, allowed_write: frozenset = WRITE_COMMANDS
+) -> None:
     """Perintah baca (show/interface/enable/configure/exit/terminal) boleh;
-    perintah tulis harus ada di whitelist (gate 5)."""
+    perintah tulis harus ada di whitelist yang diberikan (gate 5).
+
+    `allowed_write` default = WRITE_COMMANDS (jalur preset/reboot).
+    Jalur delete (A4) memanggil dengan DELETE_COMMANDS agar `deregister`
+    diizinkan HANYA di sana.
+    """
     token = command.strip().split(None, 1)[0] if command.strip() else ""
     read_tokens = {
         "show", "interface", "enable", "configure", "exit", "end",
@@ -778,7 +867,10 @@ def _assert_whitelisted_or_read(command: str) -> None:
     }
     if token in read_tokens:
         return
-    _assert_whitelisted(command)
+    if token not in allowed_write:
+        raise ProvisioningError(
+            f"Perintah ditolak (di luar whitelist): {command!r}"
+        )
 
 
 # --------------------------------------------------------------------------
@@ -1149,8 +1241,13 @@ def reboot_onu_blocking(
 ) -> dict:
     """Reboot satu ONU (admin-only). Verifikasi live online dulu (gate 1).
 
-    Mengembalikan dict {result, error}. TIDAK ada save (reboot bukan
+    Mengembalikan dict {result, error, detail}. TIDAK ada save (reboot bukan
     perubahan config). Audit row ditulis pemanggil dari hasil ini.
+
+    A1 (celah 2): `detail` diisi output mentah perintah `reboot` + timestamp
+    + catatan jujur. "applied" di sini artinya "perintah terkirim tanpa
+    penolakan perangkat" — BUKAN konfirmasi ONU benar-benar reboot. Verifikasi
+    ONU kembali online dilakukan di luar endpoint (pantau polling berikutnya).
     """
     pon = target["pon_port"]
     onu = target["onu_index"]
@@ -1161,9 +1258,303 @@ def reboot_onu_blocking(
             return {
                 "result": "skipped",
                 "error": f"ONU offline (live status: {live_status or 'tidak diketahui'})",
+                "detail": {"before": before},
             }
-        sess.reboot_onu(pon, onu)
-        return {"result": "applied", "error": None}
+        reboot_out = sess.reboot_onu(pon, onu)
+        return {
+            "result": "applied",
+            "error": None,
+            "detail": {
+                "reboot_output": (reboot_out or "").strip()[:500],
+                "sent_at": datetime.now(timezone.utc).isoformat(),
+                "note": (
+                    "Perintah reboot terkirim — verifikasi ONU kembali online "
+                    "di polling berikutnya (bukan konfirmasi reboot berhasil)."
+                ),
+                "before": before,
+            },
+        }
+
+
+def validate_manual_name(name: str | None) -> str:
+    """Validasi + normalisasi nama ONU manual (HSGQ cap 26, UPPERCASE).
+
+    Mengembalikan nama bersih (strip, spasi ganda dirapikan, UPPERCASE).
+    Raise ProvisioningError kalau tidak valid (API mengubahnya jadi 422).
+    Karakter `"` dan `\\` ditolak (bisa merusak parsing perangkat);
+    karakter kontrol juga ditolak.
+    """
+    if name is None:
+        raise ProvisioningError("Nama ONU wajib diisi.")
+    cleaned = re.sub(r"\s+", " ", str(name)).strip().upper()
+    if not cleaned:
+        raise ProvisioningError("Nama ONU tidak boleh kosong.")
+    if len(cleaned) > NAME_MAX_LEN:
+        raise ProvisioningError(
+            f"Nama ONU maksimal {NAME_MAX_LEN} karakter (dapat {len(cleaned)})."
+        )
+    if '"' in cleaned or "\\" in cleaned:
+        raise ProvisioningError(
+            'Nama ONU tidak boleh mengandung karakter " atau \\.'
+        )
+    if any(ord(c) < 32 for c in cleaned):
+        raise ProvisioningError(
+            "Nama ONU tidak boleh mengandung karakter kontrol."
+        )
+    return cleaned
+
+
+def validate_manual_description(desc: str | None) -> str | None:
+    """Validasi deskripsi manual (opsional, maks 64 karakter, seperti pola
+    auto-naming yang memakai onu_desc = nama pelanggan, cap 64).
+    Mengembalikan None kalau kosong; raise ProvisioningError kalau tidak valid.
+    """
+    if desc is None:
+        return None
+    cleaned = re.sub(r"\s+", " ", str(desc)).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 64:
+        raise ProvisioningError(
+            f"Deskripsi ONU maksimal 64 karakter (dapat {len(cleaned)})."
+        )
+    if '"' in cleaned or "\\" in cleaned:
+        raise ProvisioningError(
+            'Deskripsi ONU tidak boleh mengandung karakter " atau \\.'
+        )
+    if any(ord(c) < 32 for c in cleaned):
+        raise ProvisioningError(
+            "Deskripsi ONU tidak boleh mengandung karakter kontrol."
+        )
+    return cleaned
+
+
+def rename_onu_manual_blocking(
+    *,
+    olt: OLT,
+    target: dict,
+    new_name: str,
+    new_desc: str | None,
+    performed_by: str | None,
+) -> dict:
+    """Rename satu ONU secara manual (nama diketik NOC, bukan dari PPPoE).
+
+    Reuse rename_hsgq() dari auto_naming (web /onumgmt — sudah terbukti
+    ratusan ONU + verify-after). Liveness dicek via SSH (gate 1, pola yang
+    sama dengan reboot); tulis via web; persist via web /system_save.
+
+    `new_name` harus sudah divalidasi validate_manual_name oleh pemanggil.
+    `new_desc` None = pakai nama baru sebagai deskripsi (pola auto-naming).
+    Mengembalikan dict {result, error, detail}. TIDAK ada save CLI di sini
+    (save web yang dipakai — rename_hsgq menulis running config web).
+    """
+    pon = target["pon_port"]
+    onu = target["onu_index"]
+    desc = new_desc if new_desc is not None else new_name
+    # Gate 1 (live, via SSH — pola sama dengan reboot_onu_blocking).
+    with HsgqProvisioningSession(olt) as sess:
+        before = sess.read_onu_config(pon, onu)
+        live_status = (before.get("status") or "").lower()
+        if live_status != "online":
+            return {
+                "result": "skipped",
+                "error": f"ONU offline (live status: {live_status or 'tidak diketahui'})",
+                "detail": {"before": before, "old_name": before.get("name")},
+            }
+        old_name = before.get("name")
+    # Tulis via web (HsgqWeb + rename_hsgq — import lazy, cermin
+    # resolve_pppoe_map, agar tidak ada risiko circular import).
+    try:
+        from app.services.auto_naming import HsgqWeb, rename_hsgq, save_hsgq
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "result": "failed",
+            "error": f"Gagal memuat modul rename (auto_naming): {exc}",
+            "detail": {"before": before, "old_name": old_name},
+        }
+    web = HsgqWeb(olt.ip_address, [("db", olt.ssh_username or "", decrypt(olt.ssh_password) or "")])
+    if not web.login():
+        return {
+            "result": "failed",
+            "error": "Login web OLT gagal (cek kredensial web/SSH OLT).",
+            "detail": {"before": before, "old_name": old_name},
+        }
+    result, detail_str = rename_hsgq(web, pon, onu, new_name, desc)
+    base_detail = {
+        "before": before,
+        "old_name": old_name,
+        "new_name": new_name,
+        "rename_detail": detail_str,
+    }
+    if result == "skipped-already-correct":
+        return {
+            "result": "skipped",
+            "error": "Nama sudah sesuai (tidak ada yang diubah).",
+            "detail": base_detail,
+        }
+    if result == "FAILED-bad-fec":
+        # fec_mode tidak valid = ONU tidak bisa dibaca via web — paling
+        # sering karena ONU offline (temuan Mirit). Perlakukan sebagai
+        # skipped (bukan failed) agar NOC bisa coba lagi saat ONU online.
+        return {
+            "result": "skipped",
+            "error": f"ONU tidak bisa dibaca via web (kemungkinan offline) — {detail_str}",
+            "detail": base_detail,
+        }
+    if result == "FAILED-post":
+        return {
+            "result": "failed",
+            "error": f"Rename ditolak perangkat: {detail_str}",
+            "detail": base_detail,
+        }
+    if result == "FAILED-verify":
+        return {
+            "result": "failed-verify",
+            "error": f"Verifikasi gagal sesudah rename: {detail_str}",
+            "detail": base_detail,
+        }
+    if result != "renamed":
+        return {
+            "result": "failed",
+            "error": f"Rename gagal (hasil tidak dikenal: {result} — {detail_str})",
+            "detail": base_detail,
+        }
+    # Persist via web /system_save (pola auto-naming: sekali per batch;
+    # di sini sekali per rename karena hanya 1 ONU).
+    save_code, save_msg = save_hsgq(web)
+    if save_code != 1:
+        if save_code == 1013:
+            return {
+                "result": "failed",
+                "error": (
+                    "Rename berhasil tapi SAVE GAGAL (code 1013 — file seg-fail; "
+                    "jangan retry, jangan reboot; eskalasi ke HSGQ)."
+                ),
+                "detail": {**base_detail, "save_code": save_code, "save_msg": save_msg},
+            }
+        return {
+            "result": "failed",
+            "error": (
+                f"Rename berhasil tapi save gagal (code {save_code} — {save_msg}). "
+                "Nama mungkin tidak tersimpan permanen."
+            ),
+            "detail": {**base_detail, "save_code": save_code, "save_msg": save_msg},
+        }
+    return {
+        "result": "applied",
+        "error": None,
+        "detail": {**base_detail, "save_code": save_code},
+    }
+
+
+def delete_onu_blocking(
+    *,
+    olt: OLT,
+    target: dict,
+    performed_by: str | None,
+) -> dict:
+    """Hapus (deregister) satu ONU (admin-only). TIDAK ada gate online-only
+    (ONU offline justru kasus umum: bersih-bersih ONU mati/rusak).
+
+    Alur: baca konfigurasi (pastikan ONU ADA di perangkat) -> `deregister`
+    + `save` -> verifikasi 2x (langsung sesudah deregister, dan 10 detik
+    kemudian — menangkap auto-re-register). Mengembalikan dict
+    {result, error, detail}. TIDAK ada save CLI di sini selain yang
+    dijalankan deregister_onu. TIDAK menghapus baris DB (pruning job yang
+    membersihkan; audit mencatat deregister).
+
+    Hasil:
+    - "skipped": ONU tidak ditemukan di OLT.
+    - "failed": baca konfigurasi / deregister / save gagal.
+    - "failed-verify": ONU masih ada langsung sesudah deregister.
+    - "applied": deregister berhasil. `detail.reregistered` True kalau ONU
+      muncul lagi di cek ke-2 (masih tercolok) — hapus permanen butuh cabut
+      fisik dulu (dicatat di detail.note + dilaporkan UI).
+    """
+    pon = target["pon_port"]
+    onu = target["onu_index"]
+    with HsgqProvisioningSession(olt) as sess:
+        # 1. Pastikan ONU ADA di perangkat (baca konfigurasi).
+        try:
+            before = sess.read_onu_config(pon, onu)
+        except ProvisioningError as exc:
+            return {
+                "result": "failed",
+                "error": f"baca konfigurasi gagal: {exc}",
+                "detail": {},
+            }
+        if not (before.get("name") or before.get("status")):
+            return {
+                "result": "skipped",
+                "error": "ONU tidak ditemukan di OLT (tidak ada nama/status dari perangkat).",
+                "detail": {"before": before},
+            }
+        # 2. Deregister + save.
+        try:
+            dereg_out = sess.deregister_onu(pon, onu)
+        except SaveFailedError as exc:
+            return {
+                "result": "failed",
+                "error": str(exc),
+                "detail": {"before": before},
+            }
+        except ProvisioningError as exc:
+            return {
+                "result": "failed",
+                "error": str(exc),
+                "detail": {"before": before},
+            }
+        base_detail = {
+            "before": before,
+            "deregister_output": (dereg_out or "").strip()[:500],
+        }
+        # 3. Verifikasi 1: langsung sesudah deregister.
+        try:
+            gone1 = not sess.onu_exists_on_pon(pon, onu)
+        except ProvisioningError as exc:
+            return {
+                "result": "failed-verify",
+                "error": f"verifikasi (cek 1) gagal: {exc}",
+                "detail": base_detail,
+            }
+        if not gone1:
+            return {
+                "result": "failed-verify",
+                "error": (
+                    "ONU masih ada sesudah deregister — deregister tidak "
+                    "berpengaruh atau terdaftar ulang sangat cepat."
+                ),
+                "detail": {**base_detail, "verify1_gone": False},
+            }
+        # 4. Verifikasi 2: 10 detik kemudian (tangkap auto-re-register).
+        time.sleep(10)
+        try:
+            gone2 = not sess.onu_exists_on_pon(pon, onu)
+        except ProvisioningError as exc:
+            return {
+                "result": "failed-verify",
+                "error": f"verifikasi (cek 2) gagal: {exc}",
+                "detail": {**base_detail, "verify1_gone": True},
+            }
+        reregistered = not gone2
+        if reregistered:
+            note = (
+                "ONU hilang sesaat, lalu terdaftar ulang otomatis — "
+                "cabut fisik bila ingin permanen."
+            )
+        else:
+            note = "ONU berhasil dihapus dan tidak muncul kembali dalam 10 detik."
+        return {
+            "result": "applied",
+            "error": None,
+            "detail": {
+                **base_detail,
+                "verify1_gone": True,
+                "verify2_gone": gone2,
+                "reregistered": reregistered,
+                "note": note,
+            },
+        }
 
 
 async def run_blocking(coro_fn, *args, **kwargs):
@@ -1177,12 +1568,15 @@ __all__ = [
     "MAX_BATCH",
     "PACE_SECONDS",
     "PROVISION_PORT",
+    "DELETE_COMMANDS",
     "ProvisioningError",
     "SaveFailedError",
     "is_sraten",
     "validate_conditions",
     "validate_template",
     "validate_preset",
+    "validate_manual_name",
+    "validate_manual_description",
     "onu_matches_conditions",
     "resolve_naming_pattern",
     "build_commands",
@@ -1196,5 +1590,7 @@ __all__ = [
     "preview_preset_blocking",
     "apply_preset_blocking",
     "reboot_onu_blocking",
+    "rename_onu_manual_blocking",
+    "delete_onu_blocking",
     "run_blocking",
 ]

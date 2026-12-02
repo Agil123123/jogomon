@@ -477,6 +477,15 @@ class OLTDetailOut(OLTSummaryOut):
     firmware: str | None = None
     description: str | None = None
     last_error: str | None = None
+    # A3 (Remote OLT, Opsi A): info akses perangkat untuk kartu
+    # "Akses Perangkat" di halaman detail OLT (link web + SSH).
+    # ssh_username ditampilkan (bukan rahasia); password TIDAK PERNAH
+    # dikembalikan API (jangan tambahkan field password di sini).
+    web_enabled: bool = False
+    web_port: int = 80
+    telnet_enabled: bool = False
+    telnet_port: int = 23
+    ssh_username: str | None = None
     uplinks: list[UplinkPortOut] = Field(default_factory=list)
     traffic_history: list[TrafficHistoryPointOut] = Field(default_factory=list)
     pons: list[PONDetailOut] = Field(default_factory=list)
@@ -924,6 +933,46 @@ class RebootOut(BaseModel):
     onu_name: str | None = None
     result: str
     error: str | None = None
+    # A1: catatan jujur — "applied" = perintah reboot terkirim (bukan
+    # konfirmasi ONU benar-benar reboot; verifikasi di polling berikutnya).
+    note: str | None = None
+
+
+class RenameIn(BaseModel):
+    """Rename ONU manual (A2) — nama diketik NOC, bukan dari PPPoE."""
+
+    name: str = Field(min_length=1, max_length=100, description="Nama baru (divalidasi service: UPPERCASE, maks 26 karakter)")
+    description: str | None = Field(default=None, max_length=200, description="Deskripsi (opsional; kosong = pakai nama baru; maks 64 karakter)")
+
+
+class RenameOut(BaseModel):
+    onu_id: uuid.UUID
+    pon_label: str
+    onu_index: int
+    onu_name: str | None = None
+    onu_name_old: str | None = None
+    onu_name_new: str | None = None
+    result: str
+    error: str | None = None
+
+
+class DeleteIn(BaseModel):
+    """Hapus ONU (A4) — konfirmasi 2 lapis: ketik nama ONU."""
+
+    confirm_name: str = Field(min_length=1, max_length=100, description="Ketik nama ONU persis seperti di database (server memverifikasi)")
+
+
+class DeleteOut(BaseModel):
+    onu_id: uuid.UUID
+    pon_label: str
+    onu_index: int
+    onu_name: str | None = None
+    result: str
+    error: str | None = None
+    # A4: True kalau ONU terdaftar ulang otomatis sesudah deregister
+    # (masih tercolok) — hapus permanen butuh cabut fisik dulu.
+    reregistered: bool | None = None
+    note: str | None = None
 
 
 class ProvisioningAuditOut(ORMModel):
@@ -998,5 +1047,9 @@ __all__ = [
     "ApplyOnuOut",
     "ApplyOut",
     "RebootOut",
+    "RenameIn",
+    "RenameOut",
+    "DeleteIn",
+    "DeleteOut",
     "ProvisioningAuditOut",
 ]

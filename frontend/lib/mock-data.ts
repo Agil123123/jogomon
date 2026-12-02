@@ -44,6 +44,12 @@ export interface OLTDetail extends OLTSummary {
   snmp_enabled: boolean;
   ssh_port: number;
   snmp_port: number;
+  // A3 (Remote OLT): info akses perangkat (opsional — mock lama tanpa field ini tetap valid).
+  web_enabled?: boolean;
+  web_port?: number;
+  telnet_enabled?: boolean;
+  telnet_port?: number;
+  ssh_username?: string | null;
   uplinks: UplinkPort[];
   traffic_history: TrafficHistoryPoint[];
   pons: PONDetail[];

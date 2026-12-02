@@ -8,7 +8,9 @@ admin-only. Tidak ada auto-apply / cron / loop.
 - `POST /presets/{id}/preview` — dry-run: perintah CLI yang AKAN dijalankan
   per ONU (TIDAK ada tulis, TIDAK ada baris audit).
 - `POST /presets/{id}/apply` — eksekusi (maks 5 ONU, audit penuh).
-- `POST /onu/{onu_id}/reboot` — reboot satu ONU.
+- `POST /onu/{onu_id}/reboot` — reboot satu ONU (A1).
+- `POST /onu/{onu_id}/rename` — rename satu ONU manual (A2, nama diketik NOC).
+- `POST /onu/{onu_id}/delete` — hapus (deregister) satu ONU (A4).
 - `GET /audit` — riwayat provisioning.
 """
 from __future__ import annotations
@@ -24,6 +26,8 @@ from app.database import get_db
 from app.models import OLT, ONU, PON, OnuProvisioningAudit, OnuProvisioningPreset
 from app.schemas import (
     ApplyOut,
+    DeleteIn,
+    DeleteOut,
     MatchedOnuOut,
     PresetCreate,
     PresetOut,
@@ -32,19 +36,25 @@ from app.schemas import (
     PreviewOut,
     ProvisioningAuditOut,
     RebootOut,
+    RenameIn,
+    RenameOut,
 )
 from app.services.auth import AdminUser
 from app.services.provisioning import (
     MAX_BATCH,
     ProvisioningError,
     apply_preset_blocking,
+    delete_onu_blocking,
     is_sraten,
     onu_matches_conditions,
     preview_preset_blocking,
     reboot_onu_blocking,
+    rename_onu_manual_blocking,
     resolve_naming_pattern,
     resolve_pppoe_map,
     run_blocking,
+    validate_manual_description,
+    validate_manual_name,
     validate_preset,
 )
 
@@ -797,7 +807,9 @@ async def reboot_onu(
                 "onu_index": onu.onu_id,
                 "onu_name": onu.name,
                 "action": "reboot",
-                "detail": {},
+                # A1: detail berisi output mentah perintah reboot + timestamp
+                # + catatan jujur (bukan {} kosong).
+                "detail": result.get("detail") or {},
                 "result": result["result"],
                 "error": result.get("error"),
                 "performed_by": user.username,
@@ -805,6 +817,7 @@ async def reboot_onu(
         ],
     )
     await db.commit()
+    _detail = result.get("detail") or {}
     return RebootOut(
         onu_id=onu.id,
         pon_label=target["pon_label"],
@@ -812,6 +825,202 @@ async def reboot_onu(
         onu_name=onu.name,
         result=result["result"],
         error=result.get("error"),
+        # A1: catatan jujur — "applied" = perintah terkirim, bukan
+        # konfirmasi reboot berhasil (verifikasi di polling berikutnya).
+        note=_detail.get("note") if isinstance(_detail, dict) else None,
+    )
+
+
+# --------------------------------------------------------------------------
+# Rename satu ONU (manual — A2)
+# --------------------------------------------------------------------------
+
+
+@router.post("/onu/{onu_id}/rename", response_model=RenameOut)
+async def rename_onu(
+    db: DB,
+    user: AdminUser,
+    onu_id: uuid.UUID,
+    body: RenameIn,
+) -> RenameOut:
+    """Rename satu ONU dengan nama yang diketik NOC (bukan dari PPPoE).
+
+    Reuse jalur rename web auto-naming (sudah terbukti + verify-after).
+    Online-only (DB + live). Sraten ditolak. Bukan bagian preset.
+    """
+    row = (
+        await db.execute(
+            select(ONU, PON.port, PON.slot, OLT)
+            .join(PON, ONU.pon_id == PON.id)
+            .join(OLT, PON.olt_id == OLT.id)
+            .where(ONU.id == onu_id)
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "ONU tidak ditemukan")
+    onu, pon_port, pon_slot, olt = row
+    _reject_sraten(olt)
+    _require_hsgq_epon(olt)
+    try:
+        new_name = validate_manual_name(body.name)
+        new_desc = validate_manual_description(body.description)
+    except ProvisioningError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    target = {
+        "onu_id": onu.id,
+        "pon_label": f"{pon_slot}/{pon_port}",
+        "pon_port": pon_port,
+        "onu_index": onu.onu_id,
+        "serial_number": onu.serial_number,
+        "name": onu.name,
+        "status": onu.status.value if hasattr(onu.status, "value") else str(onu.status),
+    }
+    if target["status"] != "online":
+        result = {
+            "result": "skipped",
+            "error": f"ONU offline di database (status: {target['status']}).",
+            "detail": {},
+        }
+    else:
+        try:
+            result = await run_blocking(
+                rename_onu_manual_blocking,
+                olt=olt, target=target, new_name=new_name,
+                new_desc=new_desc, performed_by=user.username,
+            )
+        except ProvisioningError as exc:
+            result = {"result": "failed", "error": str(exc), "detail": {}}
+        except Exception as exc:  # noqa: BLE001
+            result = {"result": "failed", "error": str(exc), "detail": {}}
+    _detail = result.get("detail") or {}
+    await _insert_audit_rows(
+        db,
+        [
+            {
+                "preset_id": None,
+                "olt_id": olt.id,
+                "onu_id": str(onu.id),
+                "pon_label": target["pon_label"],
+                "onu_index": onu.onu_id,
+                "onu_name": onu.name,
+                "action": "rename",
+                "detail": _detail,
+                "result": result["result"],
+                "error": result.get("error"),
+                "performed_by": user.username,
+            }
+        ],
+    )
+    await db.commit()
+    return RenameOut(
+        onu_id=onu.id,
+        pon_label=target["pon_label"],
+        onu_index=onu.onu_id,
+        onu_name=onu.name,
+        onu_name_old=_detail.get("old_name") if isinstance(_detail, dict) else onu.name,
+        onu_name_new=new_name,
+        result=result["result"],
+        error=result.get("error"),
+    )
+
+
+# --------------------------------------------------------------------------
+# Hapus satu ONU (deregister — A4)
+# --------------------------------------------------------------------------
+
+
+@router.post("/onu/{onu_id}/delete", response_model=DeleteOut)
+async def delete_onu(
+    db: DB,
+    user: AdminUser,
+    onu_id: uuid.UUID,
+    body: DeleteIn,
+) -> DeleteOut:
+    """Hapus (deregister) satu ONU. Destruktif — konfirmasi 2 lapis.
+
+    Lapisan 1 = modal konfirmasi di UI (menampilkan nama/PON/status +
+    peringatan auto-re-register + internet pelanggan putus).
+    Lapisan 2 = ketik nama ONU (body.confirm_name); server memverifikasi
+    cocok dengan nama ONU di DB (case-insensitive) — tidak cocok -> 422.
+
+    TIDAK ada gate online-only (ONU offline justru kasus umum). SATU ONU
+    per aksi — tidak ada batch delete (tidak ada endpoint batch; path hanya
+    satu onu_id). Sraten ditolak. Audit action='delete_onu' (tidak bisa
+    dihapus dari UI). Verifikasi 2x di service (cek langsung + 10 detik).
+    """
+    row = (
+        await db.execute(
+            select(ONU, PON.port, PON.slot, OLT)
+            .join(PON, ONU.pon_id == PON.id)
+            .join(OLT, PON.olt_id == OLT.id)
+            .where(ONU.id == onu_id)
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "ONU tidak ditemukan")
+    onu, pon_port, pon_slot, olt = row
+    _reject_sraten(olt)
+    _require_hsgq_epon(olt)
+    # Lapisan 2: nama konfirmasi harus cocok dengan nama ONU di DB.
+    db_name = (onu.name or "").strip().upper()
+    confirm = (body.confirm_name or "").strip().upper()
+    if not confirm:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Nama konfirmasi wajib diisi (ketik nama ONU untuk mengonfirmasi hapus).",
+        )
+    if confirm != db_name:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Nama konfirmasi tidak cocok (diharapkan {onu.name!r}).",
+        )
+    target = {
+        "onu_id": onu.id,
+        "pon_label": f"{pon_slot}/{pon_port}",
+        "pon_port": pon_port,
+        "onu_index": onu.onu_id,
+        "serial_number": onu.serial_number,
+        "name": onu.name,
+        "status": onu.status.value if hasattr(onu.status, "value") else str(onu.status),
+    }
+    try:
+        result = await run_blocking(
+            delete_onu_blocking,
+            olt=olt, target=target, performed_by=user.username,
+        )
+    except ProvisioningError as exc:
+        result = {"result": "failed", "error": str(exc), "detail": {}}
+    except Exception as exc:  # noqa: BLE001
+        result = {"result": "failed", "error": str(exc), "detail": {}}
+    _detail = result.get("detail") or {}
+    await _insert_audit_rows(
+        db,
+        [
+            {
+                "preset_id": None,
+                "olt_id": olt.id,
+                "onu_id": str(onu.id),
+                "pon_label": target["pon_label"],
+                "onu_index": onu.onu_id,
+                "onu_name": onu.name,
+                "action": "delete_onu",
+                "detail": _detail,
+                "result": result["result"],
+                "error": result.get("error"),
+                "performed_by": user.username,
+            }
+        ],
+    )
+    await db.commit()
+    return DeleteOut(
+        onu_id=onu.id,
+        pon_label=target["pon_label"],
+        onu_index=onu.onu_id,
+        onu_name=onu.name,
+        result=result["result"],
+        error=result.get("error"),
+        reregistered=_detail.get("reregistered") if isinstance(_detail, dict) else None,
+        note=_detail.get("note") if isinstance(_detail, dict) else None,
     )
 
 
