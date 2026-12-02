@@ -204,6 +204,117 @@ export async function fetchRxPredictions(filters: { risk_level?: string; limit?:
   return apiFetch(`/predictions?${params.toString()}`);
 }
 
+// --- Laporan SLA/QoS ---
+// Dihitung dari tabel alarms (LOS + level-PON + OLT mati). Definisi:
+//  downtime = LOS, di-clip ke periode, interval tumpang tindih digabung;
+//  MTTR = waktu sampai CLOSE (pulih), bukan sampai ACK; high_attenuation
+//  BUKAN downtime — dilaporkan terpisah sebagai "waktu degraded".
+//  uptime_pct_excl_olt_down = uptime kalau outage OLT (olt_unreachable)
+//  tidak dihitung (reliabilitas level-ONU terpisah dari outage OLT).
+export type SlaFleet = {
+  onu_count: number; downtime_seconds: number; downtime_hours: number;
+  uptime_pct: number; uptime_pct_excl_olt_down: number | null;
+  downtime_hours_excl_olt_down: number | null;
+  incidents_los: number; active_los: number;
+  incidents_olt_unreachable: number; incidents_high_attenuation: number;
+  degraded_hours: number;
+  mttr_los_mean_min: number | null; mttr_los_median_min: number | null;
+  mttr_los_closed_count: number;
+  mttr_olt_down_mean_min: number | null; mttr_olt_down_closed_count: number;
+};
+
+export type SlaByArea = {
+  area: string; onu_count: number; downtime_seconds: number;
+  downtime_hours: number; uptime_pct: number;
+  uptime_pct_excl_olt_down: number | null; incidents: number;
+};
+
+export type SlaByOlt = {
+  olt_id: string; olt_name: string; olt_ip: string; group: string;
+  onu_count: number; downtime_seconds: number; downtime_hours: number;
+  uptime_pct: number; uptime_pct_excl_olt_down: number | null; incidents: number;
+};
+
+export type SlaByPon = {
+  pon_id: string; olt_name: string; pon_label: string; onu_count: number;
+  downtime_seconds: number; downtime_hours: number; uptime_pct: number;
+  incidents: number;
+};
+
+export type SlaWorstOnu = {
+  onu_id: string; onu_name: string | null; olt_name: string; olt_ip: string;
+  pon_label: string; downtime_seconds: number; downtime_hours: number;
+  uptime_pct: number; incidents: number; top_reason: string;
+  likely_idle: boolean; status: string;
+};
+
+export type SlaByReason = {
+  reason: string; incidents: number; downtime_seconds: number;
+  downtime_hours: number;
+};
+
+export type SlaResponse = {
+  period: { label: string; start: string; end: string; days: number };
+  fleet: SlaFleet;
+  by_area: SlaByArea[];
+  by_olt: SlaByOlt[];
+  by_pon: SlaByPon[];
+  worst_onu: SlaWorstOnu[];
+  by_reason: SlaByReason[];
+  notes: string[];
+};
+
+export type SlaParams = {
+  period?: '7d' | '30d' | '90d';
+  month?: string; // YYYY-MM
+  group?: string;
+  olt_id?: string;
+  limit_worst?: number;
+};
+
+export async function fetchSla(params: SlaParams = {}): Promise<SlaResponse> {
+  const qs = new URLSearchParams();
+  if (params.period) qs.set('period', params.period);
+  if (params.month) qs.set('month', params.month);
+  if (params.group) qs.set('group', params.group);
+  if (params.olt_id) qs.set('olt_id', params.olt_id);
+  if (params.limit_worst) qs.set('limit_worst', String(params.limit_worst));
+  const q = qs.toString();
+  return apiFetch(`/sla/${q ? `?${q}` : ''}`);
+}
+
+/** Unduh CSV SLA (Kominfo-friendly: periode, area, OLT, PON, ONU/pelanggan,
+ *  jumlah insiden, downtime, uptime %, MTTR, penyebab). Memicu download
+ *  browser; mengembalikan nama file. */
+export async function downloadSlaCsv(params: SlaParams = {}): Promise<string> {
+  const qs = new URLSearchParams();
+  if (params.period) qs.set('period', params.period);
+  if (params.month) qs.set('month', params.month);
+  if (params.group) qs.set('group', params.group);
+  if (params.olt_id) qs.set('olt_id', params.olt_id);
+  const q = qs.toString();
+  const res = await fetch(`${getApiBase()}/sla/export${q ? `?${q}` : ''}`, {
+    credentials: 'same-origin',
+  });
+  if (!res.ok) {
+    if (res.status === 401) throw new Error('Sesi habis — silakan login ulang.');
+    throw new Error(`Gagal mengunduh CSV (${res.status})`);
+  }
+  const blob = await res.blob();
+  const filename =
+    res.headers.get('content-disposition')?.match(/filename="?([^";]+)"?/)?.[1]
+    || 'sla.csv';
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return filename;
+}
+
 // --- Dashboard ---
 export async function fetchKPI(group?: string): Promise<KPI> {
   if (USE_MOCK) return getMockKPI(group);

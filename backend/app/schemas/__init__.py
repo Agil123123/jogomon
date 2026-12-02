@@ -181,6 +181,125 @@ class RxPredictionOut(BaseModel):
     computed_at: datetime
 
 
+class SlaPeriodOut(BaseModel):
+    """Periode laporan SLA. `start`/`end` dalam UTC (ISO); bulan kalender
+    batasnya dihitung dalam WIB."""
+
+    start: datetime
+    end: datetime
+    label: str
+    days: float
+
+
+class SlaFleetOut(BaseModel):
+    """Ringkasan fleet untuk satu periode. `uptime_pct` = 1 - downtime /
+    (jumlah ONU x panjang periode). MTTR = waktu sampai CLOSE (pulih),
+    bukan sampai ACK; mean dan median dilaporkan karena distribusinya
+    miring (kebanyakan insiden cuma flap ~2 menit)."""
+
+    onu_count: int
+    downtime_seconds: float
+    downtime_hours: float
+    uptime_pct: float
+    uptime_pct_excl_olt_down: float | None = None
+    downtime_hours_excl_olt_down: float | None = None
+    incidents: int  # jumlah insiden LOS yang dialami semua ONU (PON/OLT dihitung per ONU)
+    incidents_los: int  # baris alarm LOS (satu baris = satu insiden)
+    incidents_olt_unreachable: int
+    incidents_high_attenuation: int
+    active_los: int  # alarm LOS yang masih open
+    mttr_los_mean_min: float | None = None
+    mttr_los_median_min: float | None = None
+    mttr_los_closed_count: int = 0
+    mttr_olt_unreachable_mean_min: float | None = None
+    mttr_olt_unreachable_median_min: float | None = None
+    mttr_olt_unreachable_closed_count: int = 0
+    degraded_hours: float = 0.0  # high_attenuation — bukan downtime
+    degraded_seconds: float = 0.0
+
+
+class SlaByAreaOut(BaseModel):
+    area: str
+    onu_count: int
+    downtime_seconds: float
+    downtime_hours: float
+    uptime_pct: float
+    uptime_pct_excl_olt_down: float | None = None
+    incidents: int
+
+
+class SlaByOltOut(BaseModel):
+    olt_id: uuid.UUID
+    olt_name: str
+    olt_ip: str
+    group: str
+    onu_count: int
+    downtime_seconds: float
+    downtime_hours: float
+    uptime_pct: float
+    uptime_pct_excl_olt_down: float | None = None
+    incidents: int
+
+
+class SlaByPonOut(BaseModel):
+    pon_id: uuid.UUID
+    pon_label: str
+    olt_name: str
+    olt_ip: str
+    group: str
+    onu_count: int
+    downtime_seconds: float
+    downtime_hours: float
+    uptime_pct: float
+    incidents: int
+
+
+class SlaWorstOnuOut(BaseModel):
+    """ONU dengan downtime terbanyak (uptime terendah). `likely_idle` =
+    downtime >= 90% periode — kemungkinan port belum dipakai / ONU sudah
+    tidak terpakai, bukan pelanggan yang komplain."""
+
+    onu_id: uuid.UUID
+    onu_index: int
+    onu_name: str | None = None
+    status: str
+    olt_id: uuid.UUID
+    olt_name: str
+    olt_ip: str
+    pon_label: str
+    group: str
+    uptime_pct: float
+    downtime_seconds: float
+    downtime_hours: float
+    incidents: int
+    top_reason: str | None = None
+    likely_idle: bool = False
+
+
+class SlaByReasonOut(BaseModel):
+    """Downtime + insiden per penyebab putus. `(tanpa alasan tercatat)` =
+    alarm dari sebelum wiring disconnect_reason (25 Nov 2026). Dua baris
+    terakhir (`pon_down`, `olt_unreachable`) adalah downtime yang hanya
+    tercatat di alarm level-PON/OLT (tanpa alasan per-ONU) — supaya jumlah
+    breakdown = total downtime fleet."""
+
+    reason: str
+    incidents: int
+    downtime_seconds: float
+    downtime_hours: float
+
+
+class SlaResponse(BaseModel):
+    period: SlaPeriodOut
+    fleet: SlaFleetOut
+    by_area: list[SlaByAreaOut]
+    by_olt: list[SlaByOltOut]
+    by_pon: list[SlaByPonOut]
+    worst_onu: list[SlaWorstOnuOut]
+    by_reason: list[SlaByReasonOut]
+    notes: list[str]
+
+
 class TrafficHistoryPointOut(BaseModel):
     """Titik grafik trafik. Satuan Gbps (chart frontend memakai Gbps)."""
 
@@ -596,6 +715,14 @@ __all__ = [
     "OpticalSummaryOut",
     "RxDistributionOut",
     "WorstONUOut",
+    "SlaPeriodOut",
+    "SlaFleetOut",
+    "SlaByAreaOut",
+    "SlaByOltOut",
+    "SlaByPonOut",
+    "SlaWorstOnuOut",
+    "SlaByReasonOut",
+    "SlaResponse",
     "TrafficHistoryPointOut",
     "OLTGroupSummaryOut",
     "OLTSummaryOut",

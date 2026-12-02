@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { useAuthStore } from '@/lib/store';
-import { fetchPollingAudit, fetchAutoNamingAudit, fetchRxPredictions, type PollingLog, type AutoNamingAudit, type RxPrediction } from '@/lib/api';
+import { fetchPollingAudit, fetchAutoNamingAudit, fetchRxPredictions, fetchSla, downloadSlaCsv, type PollingLog, type AutoNamingAudit, type RxPrediction, type SlaResponse } from '@/lib/api';
 import { useTranslation } from '@/lib/i18n';
 import { useRouter } from 'next/navigation';
 
@@ -36,7 +36,7 @@ export default function AuditPage() {
   const { isAuthenticated, hasHydrated, hydrate } = useAuthStore();
   const router = useRouter();
   const { t } = useTranslation();
-  const [tab, setTab] = useState<'polling' | 'naming' | 'prediction'>('polling');
+  const [tab, setTab] = useState<'polling' | 'naming' | 'prediction' | 'sla'>('polling');
   const [rows, setRows] = useState<PollingLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [protocol, setProtocol] = useState('all');
@@ -58,6 +58,15 @@ export default function AuditPage() {
   const [predRisk, setPredRisk] = useState('all');
   const [predQuery, setPredQuery] = useState('');
   const [predError, setPredError] = useState<string | null>(null);
+  // Laporan SLA/QoS — dari tabel alarms (LOS + level-PON + OLT mati).
+  const [slaData, setSlaData] = useState<SlaResponse | null>(null);
+  const [slaLoading, setSlaLoading] = useState(true);
+  const [slaError, setSlaError] = useState<string | null>(null);
+  const [slaMode, setSlaMode] = useState<'7d' | '30d' | '90d' | 'month'>('30d');
+  const [slaMonth, setSlaMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [slaGroup, setSlaGroup] = useState('all');
+  const [slaCsvBusy, setSlaCsvBusy] = useState(false);
+  const [slaCsvMsg, setSlaCsvMsg] = useState<string | null>(null);
 
   useEffect(() => { hydrate(); }, [hydrate]);
   const load = useCallback(async () => {
@@ -92,15 +101,40 @@ export default function AuditPage() {
     } catch (e) { setPredError(e instanceof Error ? e.message : 'Gagal memuat watchlist'); }
     finally { setPredLoading(false); }
   }, [predRisk]);
+  const loadSla = useCallback(async () => {
+    try {
+      setSlaError(null);
+      setSlaData(await fetchSla({
+        period: slaMode === 'month' ? undefined : slaMode,
+        month: slaMode === 'month' ? slaMonth : undefined,
+        group: slaGroup === 'all' ? undefined : slaGroup,
+      }));
+    } catch (e) { setSlaError(e instanceof Error ? e.message : 'Gagal memuat SLA'); }
+    finally { setSlaLoading(false); }
+  }, [slaMode, slaMonth, slaGroup]);
+  const handleSlaCsv = useCallback(async () => {
+    setSlaCsvBusy(true);
+    setSlaCsvMsg(null);
+    try {
+      const file = await downloadSlaCsv({
+        period: slaMode === 'month' ? undefined : slaMode,
+        month: slaMode === 'month' ? slaMonth : undefined,
+        group: slaGroup === 'all' ? undefined : slaGroup,
+      });
+      setSlaCsvMsg(`CSV terunduh: ${file}`);
+    } catch (e) { setSlaCsvMsg(e instanceof Error ? e.message : 'Gagal mengunduh CSV'); }
+    finally { setSlaCsvBusy(false); }
+  }, [slaMode, slaMonth, slaGroup]);
   useEffect(() => {
     if (!hasHydrated) return;
     if (!isAuthenticated) { router.push('/login'); return; }
     load();
     loadNaming();
     loadPrediction();
-    const timer = window.setInterval(() => { load(); loadNaming(); loadPrediction(); }, 30000);
+    loadSla();
+    const timer = window.setInterval(() => { load(); loadNaming(); loadPrediction(); loadSla(); }, 30000);
     return () => window.clearInterval(timer);
-  }, [hasHydrated, isAuthenticated, router, load, loadNaming, loadPrediction]);
+  }, [hasHydrated, isAuthenticated, router, load, loadNaming, loadPrediction, loadSla]);
 
   if (!hasHydrated || !isAuthenticated) return <MainLayout><div className="min-h-[60vh]" /></MainLayout>;
   const success = rows.filter(r => r.status === 'success').length;
@@ -140,14 +174,14 @@ export default function AuditPage() {
       || r.olt_name.toLowerCase().includes(needle)
       || r.olt_ip.toLowerCase().includes(needle);
   });
-  const refresh = () => { if (tab === 'polling') load(); else if (tab === 'naming') loadNaming(); else loadPrediction(); };
+  const refresh = () => { if (tab === 'polling') load(); else if (tab === 'naming') loadNaming(); else if (tab === 'sla') loadSla(); else loadPrediction(); };
   return (
     <MainLayout>
       <div className="space-y-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="page-title">{tab === 'polling' ? 'Audit Polling' : tab === 'naming' ? t.auditAutoNamingTitle : 'Prediksi Sinyal Melemah'}</h1>
-            <p className="page-subtitle">{tab === 'polling' ? 'Riwayat koneksi SSH dan SNMP setiap OLT' : tab === 'naming' ? t.auditAutoNamingSubtitle : 'Sinyal melemah — bukan prediksi putus. Proyeksi dihitung jika tren berlanjut.'}</p>
+            <h1 className="page-title">{tab === 'polling' ? 'Audit Polling' : tab === 'naming' ? t.auditAutoNamingTitle : tab === 'sla' ? 'Laporan SLA / QoS' : 'Prediksi Sinyal Melemah'}</h1>
+            <p className="page-subtitle">{tab === 'polling' ? 'Riwayat koneksi SSH dan SNMP setiap OLT' : tab === 'naming' ? t.auditAutoNamingSubtitle : tab === 'sla' ? 'Uptime, downtime, MTTR & insiden per OLT / PON / ONU — dari data alarm.' : 'Sinyal melemah — bukan prediksi putus. Proyeksi dihitung jika tren berlanjut.'}</p>
           </div>
           <button onClick={refresh} className="rounded-md border border-white/10 bg-white/[.04] px-4 py-2 font-mono text-xs uppercase tracking-wider text-text-secondary hover:text-text-primary">Refresh</button>
         </div>
@@ -155,6 +189,7 @@ export default function AuditPage() {
           <button role="tab" aria-selected={tab === 'polling'} onClick={() => setTab('polling')} className={`rounded-md border px-4 py-2 font-mono text-xs uppercase tracking-wider ${tab === 'polling' ? 'border-white/10 bg-surface-2 text-text-primary' : 'border-transparent text-text-muted hover:text-text-primary'}`}>{t.auditPollingTab}</button>
           <button role="tab" aria-selected={tab === 'naming'} onClick={() => setTab('naming')} className={`rounded-md border px-4 py-2 font-mono text-xs uppercase tracking-wider ${tab === 'naming' ? 'border-white/10 bg-surface-2 text-text-primary' : 'border-transparent text-text-muted hover:text-text-primary'}`}>{t.auditAutoNamingTab}</button>
           <button role="tab" aria-selected={tab === 'prediction'} onClick={() => setTab('prediction')} className={`rounded-md border px-4 py-2 font-mono text-xs uppercase tracking-wider ${tab === 'prediction' ? 'border-white/10 bg-surface-2 text-text-primary' : 'border-transparent text-text-muted hover:text-text-primary'}`}>Prediksi</button>
+          <button role="tab" aria-selected={tab === 'sla'} onClick={() => setTab('sla')} className={`rounded-md border px-4 py-2 font-mono text-xs uppercase tracking-wider ${tab === 'sla' ? 'border-white/10 bg-surface-2 text-text-primary' : 'border-transparent text-text-muted hover:text-text-primary'}`}>SLA</button>
         </div>
         {tab === 'polling' ? (
           <>
@@ -215,6 +250,80 @@ export default function AuditPage() {
               <div className="max-h-[62vh] overflow-auto"><table className="w-full min-w-[900px] text-left text-sm"><thead className="sticky top-0 z-10 border-b border-white/[.06] bg-surface-1 font-mono text-[.65rem] uppercase tracking-wider text-text-muted"><tr><th className="px-4 py-3">Waktu</th><th className="px-4 py-3">OLT</th><th className="px-4 py-3">{t.auditNamingPonOnu}</th><th className="px-4 py-3">{t.auditNamingOldName} → {t.auditNamingNewName}</th><th className="px-4 py-3">{t.auditNamingSource}</th><th className="px-4 py-3">Status / {t.auditNamingSave}</th></tr></thead><tbody className="divide-y divide-white/[.04]">{namingLoading && !namingRows.length ? <tr><td colSpan={6} className="px-4 py-10 text-center text-text-muted">{t.auditNamingLoading}</td></tr> : visibleNamingRows.map(r => <tr key={r.id} className="hover:bg-white/[.02]"><td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-text-secondary">{new Date(r.created_at).toLocaleString('id-ID')}</td><td className="px-4 py-3 font-medium">{r.olt_name}<div className="font-mono text-xs text-text-muted">{r.olt_ip}</div></td><td className="whitespace-nowrap px-4 py-3 font-mono text-xs">PON {r.pon_label} · ONU {r.onu_id}</td><td className="px-4 py-3"><span className="text-text-muted">{r.old_name || '—'}</span><span className="mx-2 text-text-muted">→</span><span className="font-medium">{r.new_name}</span>{r.reconstructed && <span title={r.error || undefined} className="ml-2 rounded border border-amber-400/20 bg-amber-400/10 px-2 py-0.5 font-mono text-[.65rem] uppercase text-amber-300">{t.auditNamingReconstructed}</span>}</td><td className="whitespace-nowrap px-4 py-3 font-mono text-xs">{sourceLabel[r.source] || r.source}</td><td className="px-4 py-3"><span className={`rounded border px-2 py-1 font-mono text-[.65rem] uppercase ${namingStatusClass[r.status] || ''}`}>{r.status === 'renamed' ? t.auditNamingRenamed : r.status === 'failed' ? t.auditNamingFailed : t.auditNamingSaveFailed}</span><div className="mt-1 font-mono text-xs text-text-muted">{r.save_ok == null ? '—' : r.save_ok ? `✓${r.save_code != null ? ` code ${r.save_code}` : ''}` : '✗'}</div>{r.status !== 'renamed' && r.error && <div className="mt-1 max-w-[240px] text-xs text-rose-200/80">{r.error}</div>}</td></tr>)}</tbody></table></div>
               {!namingLoading && !visibleNamingRows.length && <div className="p-10 text-center text-text-muted">{t.auditNamingNoRows}</div>}
             </div>
+          </>
+        ) : tab === 'sla' ? (
+          <>
+            <div className="panel flex flex-wrap items-end gap-3 p-4">
+              <div>
+                <label htmlFor="sla-period" className="label-caps mb-1.5 block">Periode</label>
+                <select id="sla-period" value={slaMode} onChange={(e) => setSlaMode(e.target.value as '7d' | '30d' | '90d' | 'month')} className="rounded-md border border-white/10 bg-surface-2 px-3 py-2 text-sm">
+                  <option value="7d">7 hari terakhir</option>
+                  <option value="30d">30 hari terakhir</option>
+                  <option value="90d">90 hari terakhir</option>
+                  <option value="month">Bulan tertentu</option>
+                </select>
+              </div>
+              {slaMode === 'month' && (
+                <div>
+                  <label htmlFor="sla-month" className="label-caps mb-1.5 block">Bulan</label>
+                  <input id="sla-month" type="month" value={slaMonth} onChange={(e) => setSlaMonth(e.target.value)} className="rounded-md border border-white/10 bg-surface-2 px-3 py-2 text-sm" />
+                </div>
+              )}
+              <div>
+                <label htmlFor="sla-group" className="label-caps mb-1.5 block">Area</label>
+                <select id="sla-group" value={slaGroup} onChange={(e) => setSlaGroup(e.target.value)} className="rounded-md border border-white/10 bg-surface-2 px-3 py-2 text-sm">
+                  <option value="all">Semua area</option>
+                  <option value="Klaten">Klaten</option>
+                  <option value="Kebumen">Kebumen</option>
+                </select>
+              </div>
+              <button onClick={handleSlaCsv} disabled={slaCsvBusy} className="rounded-md border border-white/10 bg-white/[.04] px-4 py-2 font-mono text-xs uppercase tracking-wider text-text-secondary hover:text-text-primary disabled:opacity-50">
+                {slaCsvBusy ? 'Mengunduh…' : 'Unduh CSV (Kominfo)'}
+              </button>
+              {slaCsvMsg && <span className="text-xs text-text-muted">{slaCsvMsg}</span>}
+            </div>
+            {slaError && <div className="rounded-md border border-rose-400/20 bg-rose-400/10 p-4 text-sm text-rose-200">{slaError}</div>}
+            {slaLoading && !slaData ? (
+              <div className="panel p-10 text-center text-text-muted">Memuat laporan SLA…</div>
+            ) : slaData && (
+              <>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                  <div className="panel p-4"><div className="label-caps text-text-muted">Uptime fleet</div><div className="mt-2 text-2xl font-mono">{slaData.fleet.uptime_pct.toFixed(2)}%</div><div className="mt-1 text-xs text-text-muted">tanpa OLT-mati: {slaData.fleet.uptime_pct_excl_olt_down != null ? `${slaData.fleet.uptime_pct_excl_olt_down.toFixed(2)}%` : '—'}</div></div>
+                  <div className="panel p-4"><div className="label-caps text-text-muted">Total downtime</div><div className="mt-2 text-2xl font-mono">{slaData.fleet.downtime_hours.toLocaleString('id-ID', { maximumFractionDigits: 0 })} jam</div><div className="mt-1 text-xs text-text-muted">{slaData.fleet.onu_count.toLocaleString('id-ID')} ONU · {slaData.period.label}</div></div>
+                  <div className="panel p-4"><div className="label-caps text-text-muted">MTTR LOS</div><div className="mt-2 text-2xl font-mono">{slaData.fleet.mttr_los_mean_min != null ? `${slaData.fleet.mttr_los_mean_min.toFixed(1)} mnt` : '—'}</div><div className="mt-1 text-xs text-text-muted">median {slaData.fleet.mttr_los_median_min != null ? `${slaData.fleet.mttr_los_median_min.toFixed(1)} mnt` : '—'} · {slaData.fleet.mttr_los_closed_count.toLocaleString('id-ID')} insiden tertutup</div></div>
+                  <div className="panel p-4"><div className="label-caps text-text-muted">Insiden LOS</div><div className="mt-2 text-2xl font-mono">{slaData.fleet.incidents_los.toLocaleString('id-ID')}</div><div className="mt-1 text-xs text-text-muted">aktif sekarang: {slaData.fleet.active_los.toLocaleString('id-ID')}</div></div>
+                  <div className="panel p-4"><div className="label-caps text-text-muted">OLT mati</div><div className="mt-2 text-2xl font-mono">{slaData.fleet.incidents_olt_unreachable.toLocaleString('id-ID')}</div><div className="mt-1 text-xs text-text-muted">MTTR {slaData.fleet.mttr_olt_down_mean_min != null ? `${slaData.fleet.mttr_olt_down_mean_min.toFixed(1)} mnt` : '—'}</div></div>
+                  <div className="panel p-4"><div className="label-caps text-text-muted">Waktu degraded (Rx jelek)</div><div className="mt-2 text-2xl font-mono">{slaData.fleet.degraded_hours.toLocaleString('id-ID', { maximumFractionDigits: 0 })} jam</div><div className="mt-1 text-xs text-text-muted">{slaData.fleet.incidents_high_attenuation.toLocaleString('id-ID')} insiden · bukan downtime</div></div>
+                </div>
+                <div className="panel p-4">
+                  <p className="text-sm text-text-secondary">Downtime = LOS (per-ONU + level-PON + OLT mati), di-clip ke periode; interval tumpang tindih digabung supaya tidak dihitung dua kali. MTTR = waktu sampai CLOSE (pulih), bukan sampai ACK. Rx jelek (high_attenuation) bukan downtime — ONU tetap online. &lsquo;Uptime tanpa OLT-mati&rsquo; menunjukkan reliabilitas level-ONU terpisah dari outage OLT. Angka sebelum 25 Nov 2026 kemungkinan undercount (cakupan polling masih ~320 ONU/hari).</p>
+                </div>
+                <div className="panel overflow-hidden">
+                  <div className="border-b border-white/[.06] px-4 py-3 font-mono text-[.65rem] uppercase tracking-wider text-text-muted">Per OLT — diurutkan uptime terendah</div>
+                  <div className="max-h-[40vh] overflow-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="sticky top-0 z-10 border-b border-white/[.06] bg-[#0A1622] font-mono text-[.65rem] uppercase tracking-wider text-text-muted"><tr><th className="px-4 py-3">OLT</th><th className="px-4 py-3">Area</th><th className="px-4 py-3">ONU</th><th className="px-4 py-3">Uptime</th><th className="px-4 py-3">Tanpa OLT-mati</th><th className="px-4 py-3">Downtime</th><th className="px-4 py-3">Insiden</th></tr></thead><tbody className="divide-y divide-white/[.04]">{slaData.by_olt.map(o => <tr key={o.olt_id} className="hover:bg-white/[.02]"><td className="px-4 py-3 font-medium">{o.olt_name}<div className="font-mono text-xs text-text-muted">{o.olt_ip}</div></td><td className="px-4 py-3">{o.group}</td><td className="px-4 py-3 font-mono text-xs">{o.onu_count}</td><td className={`px-4 py-3 font-mono text-xs ${o.uptime_pct < 90 ? 'text-rose-300' : o.uptime_pct < 97 ? 'text-amber-300' : 'text-emerald-300'}`}>{o.uptime_pct.toFixed(2)}%</td><td className="px-4 py-3 font-mono text-xs">{o.uptime_pct_excl_olt_down != null ? `${o.uptime_pct_excl_olt_down.toFixed(2)}%` : '—'}</td><td className="px-4 py-3 font-mono text-xs">{o.downtime_hours.toLocaleString('id-ID', { maximumFractionDigits: 1 })} jam</td><td className="px-4 py-3 font-mono text-xs">{o.incidents.toLocaleString('id-ID')}</td></tr>)}</tbody></table></div>
+                </div>
+                <div className="grid gap-3 lg:grid-cols-2">
+                  <div className="panel overflow-hidden">
+                    <div className="border-b border-white/[.06] px-4 py-3 font-mono text-[.65rem] uppercase tracking-wider text-text-muted">ONU terburuk — uptime terendah</div>
+                    <div className="max-h-[40vh] overflow-auto"><table className="w-full min-w-[520px] text-left text-sm"><thead className="sticky top-0 z-10 border-b border-white/[.06] bg-[#0A1622] font-mono text-[.65rem] uppercase tracking-wider text-text-muted"><tr><th className="px-4 py-3">ONU</th><th className="px-4 py-3">OLT</th><th className="px-4 py-3">Uptime</th><th className="px-4 py-3">Downtime</th><th className="px-4 py-3">Penyebab</th></tr></thead><tbody className="divide-y divide-white/[.04]">{slaData.worst_onu.map(w => <tr key={w.onu_id} className="hover:bg-white/[.02]"><td className="px-4 py-3 font-medium">{w.onu_name || '—'}{w.likely_idle && <div className="font-mono text-xs text-amber-300">kemungkinan idle</div>}</td><td className="px-4 py-3 font-medium">{w.olt_name}<div className="font-mono text-xs text-text-muted">PON {w.pon_label}</div></td><td className="px-4 py-3 font-mono text-xs text-rose-300">{w.uptime_pct.toFixed(2)}%</td><td className="px-4 py-3 font-mono text-xs">{w.downtime_hours.toFixed(1)} jam</td><td className="px-4 py-3 text-xs">{w.top_reason}<div className="font-mono text-xs text-text-muted">{w.incidents} insiden</div></td></tr>)}</tbody></table></div>
+                  </div>
+                  <div className="panel overflow-hidden">
+                    <div className="border-b border-white/[.06] px-4 py-3 font-mono text-[.65rem] uppercase tracking-wider text-text-muted">Downtime per penyebab</div>
+                    <div className="max-h-[40vh] overflow-auto"><table className="w-full min-w-[420px] text-left text-sm"><thead className="sticky top-0 z-10 border-b border-white/[.06] bg-[#0A1622] font-mono text-[.65rem] uppercase tracking-wider text-text-muted"><tr><th className="px-4 py-3">Penyebab</th><th className="px-4 py-3">Insiden</th><th className="px-4 py-3">Downtime</th></tr></thead><tbody className="divide-y divide-white/[.04]">{slaData.by_reason.map(r => <tr key={r.reason} className="hover:bg-white/[.02]"><td className="px-4 py-3 font-medium">{r.reason}</td><td className="px-4 py-3 font-mono text-xs">{r.incidents.toLocaleString('id-ID')}</td><td className="px-4 py-3 font-mono text-xs">{r.downtime_hours.toLocaleString('id-ID', { maximumFractionDigits: 1 })} jam</td></tr>)}</tbody></table></div>
+                  </div>
+                </div>
+                <div className="panel overflow-hidden">
+                  <div className="border-b border-white/[.06] px-4 py-3 font-mono text-[.65rem] uppercase tracking-wider text-text-muted">Per area</div>
+                  <div className="overflow-auto"><table className="w-full min-w-[520px] text-left text-sm"><thead className="border-b border-white/[.06] bg-[#0A1622] font-mono text-[.65rem] uppercase tracking-wider text-text-muted"><tr><th className="px-4 py-3">Area</th><th className="px-4 py-3">ONU</th><th className="px-4 py-3">Uptime</th><th className="px-4 py-3">Tanpa OLT-mati</th><th className="px-4 py-3">Downtime</th><th className="px-4 py-3">Insiden</th></tr></thead><tbody className="divide-y divide-white/[.04]">{slaData.by_area.map(a => <tr key={a.area} className="hover:bg-white/[.02]"><td className="px-4 py-3 font-medium">{a.area}</td><td className="px-4 py-3 font-mono text-xs">{a.onu_count}</td><td className="px-4 py-3 font-mono text-xs">{a.uptime_pct.toFixed(2)}%</td><td className="px-4 py-3 font-mono text-xs">{a.uptime_pct_excl_olt_down != null ? `${a.uptime_pct_excl_olt_down.toFixed(2)}%` : '—'}</td><td className="px-4 py-3 font-mono text-xs">{a.downtime_hours.toLocaleString('id-ID', { maximumFractionDigits: 1 })} jam</td><td className="px-4 py-3 font-mono text-xs">{a.incidents.toLocaleString('id-ID')}</td></tr>)}</tbody></table></div>
+                </div>
+                <details className="panel p-4">
+                  <summary className="cursor-pointer font-mono text-xs uppercase tracking-wider text-text-secondary">Catatan definisi (lengkap)</summary>
+                  <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-text-secondary">
+                    {slaData.notes.map((n, i) => <li key={i}>{n}</li>)}
+                  </ul>
+                </details>
+              </>
+            )}
           </>
         ) : (
           <>
