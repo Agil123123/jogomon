@@ -618,6 +618,89 @@ class AutoNamingAudit(Base):
     )
 
 
+class OnuProvisioningPreset(TimestampMixin, Base):
+    """Preset provisioning ONU (Fase 2B #6 — adaptasi Authorization Presets
+    SmartOLT ke HSGQ EPON).
+
+    ``conditions`` JSONB: {pon: [1,2] | null, sn_pattern: str | null,
+    onu_type: str | null, name_pattern: str | null}. Semua NULL = cocok ke
+    semua ONU di OLT itu (UI menegaskan ini).
+    ``template`` JSONB: {naming_pattern: str | null,
+    speed_down_kbps: int | null, speed_up_kbps: int | null,
+    vlan: int | null, zone: str | null}. Nilai NULL = jangan ubah.
+    ``olt_id`` NULL = berlaku semua OLT. Satu preset default per OLT
+    (partial unique index di migrasi untuk olt_id non-NULL + logika
+    aplikasi untuk default global).
+    """
+
+    __tablename__ = "onu_provisioning_presets"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    olt_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("olts.id", ondelete="SET NULL")
+    )
+    conditions: Mapped[dict] = mapped_column(
+        JSON, server_default=text("'{}'::jsonb"), nullable=False
+    )
+    template: Mapped[dict] = mapped_column(
+        JSON, server_default=text("'{}'::jsonb"), nullable=False
+    )
+    is_default: Mapped[bool] = mapped_column(
+        Boolean, server_default=text("false"), nullable=False
+    )
+    created_by: Mapped[str | None] = mapped_column(String(64))
+
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_provisioning_preset_name"),
+        Index("ix_provisioning_preset_olt_created", "olt_id", "created_at"),
+    )
+
+
+class OnuProvisioningAudit(Base):
+    """Audit trail provisioning ONU — satu baris per aksi.
+
+    ``action``: apply_preset / reboot / set_speed / set_vlan / rename.
+    ``result``: applied / failed / skipped / dry_run / failed-verify.
+    ``detail`` JSONB: perintah CLI yang dijalankan + nilai sebelum/sesudah.
+    FK preset/olt/onu ON DELETE SET NULL supaya riwayat bertahan kalau
+    objeknya dihapus; pon_label/onu_index/onu_name didenormalisasi agar
+    baris tetap terbaca.
+    """
+
+    __tablename__ = "onu_provisioning_audit"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    preset_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("onu_provisioning_presets.id", ondelete="SET NULL"),
+    )
+    olt_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("olts.id", ondelete="SET NULL")
+    )
+    onu_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("onus.id", ondelete="SET NULL")
+    )
+    pon_label: Mapped[str | None] = mapped_column(String(16))
+    onu_index: Mapped[int | None] = mapped_column(Integer)
+    onu_name: Mapped[str | None] = mapped_column(String(120))
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    detail: Mapped[dict | None] = mapped_column(JSON)
+    result: Mapped[str] = mapped_column(String(16), nullable=False)
+    error: Mapped[str | None] = mapped_column(Text)
+    performed_by: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        Index("ix_provisioning_audit_created_at", "created_at"),
+        Index("ix_provisioning_audit_olt_created", "olt_id", "created_at"),
+        Index("ix_provisioning_audit_preset_created", "preset_id", "created_at"),
+    )
+
+
 # --------------------------------------------------------------------------
 # Settings (singleton) & user
 # --------------------------------------------------------------------------

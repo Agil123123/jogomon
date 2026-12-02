@@ -676,3 +676,118 @@ export async function resendAlarmToTelegram(alarmId: string): Promise<{ success:
   }
   return apiFetch(`/alarms/${alarmId}/notify-telegram`, { method: 'POST' });
 }
+
+// --- Provisioning ONU (Fase 2B #6 — Authorization Presets, HSGQ EPON) ---
+// Preset = aturan (conditions) + template konfigurasi; diterapkan manual
+// dengan preview + persetujuan eksplisit. TIDAK ada auto-apply di MVP.
+// Template diterjemahkan ke CLI HSGQ: speed down -> egress cir, speed up ->
+// ingress bandwidth, vlan -> mode tag (port 1, GE utama pelanggan).
+export type PresetConditions = {
+  pon?: number[] | null; sn_pattern?: string | null; onu_type?: string | null;
+  name_pattern?: string | null;
+};
+
+export type PresetTemplate = {
+  naming_pattern?: string | null; speed_down_kbps?: number | null;
+  speed_up_kbps?: number | null; vlan?: number | null; zone?: string | null;
+};
+
+export type ProvisioningPreset = {
+  id: string; name: string; description: string | null; olt_id: string | null;
+  olt_name: string | null; conditions: PresetConditions; template: PresetTemplate;
+  is_default: boolean; created_by: string | null; created_at: string; updated_at: string;
+};
+
+export type ProvisioningPresetInput = {
+  name: string; description?: string | null; olt_id?: string | null;
+  conditions?: PresetConditions; template?: PresetTemplate; is_default?: boolean;
+};
+
+export type MatchedOnu = {
+  onu_id: string; pon_label: string; onu_index: number;
+  serial_number: string | null; name: string | null; status: string;
+  resolved_name: string | null; note: string | null;
+};
+
+export type PreviewOnu = {
+  onu_id: string; pon_label: string; onu_index: number; onu_name: string | null;
+  commands: string[]; before: Record<string, unknown>; after: Record<string, unknown>;
+  skipped: boolean; skip_reason: string | null;
+};
+
+export type PreviewResult = {
+  preset_id: string; preset_name: string; olt_id: string; olt_name: string;
+  onus: PreviewOnu[]; warnings: string[];
+};
+
+export type ApplyOnuResult = {
+  onu_id: string; pon_label: string; onu_index: number; onu_name: string | null;
+  result: string; commands: string[]; error: string | null;
+};
+
+export type ApplyResult = {
+  preset_id: string; preset_name: string; olt_id: string; olt_name: string;
+  applied: number; failed: number; skipped: number; results: ApplyOnuResult[];
+};
+
+export type ProvisioningAuditRow = {
+  id: string; preset_id: string | null; preset_name: string | null;
+  olt_id: string | null; olt_name: string | null; onu_id: string | null;
+  pon_label: string | null; onu_index: number | null; onu_name: string | null;
+  action: string; detail: Record<string, unknown> | null; result: string;
+  error: string | null; performed_by: string | null; created_at: string;
+};
+
+export async function fetchProvisioningPresets(oltId?: string): Promise<ProvisioningPreset[]> {
+  const params = new URLSearchParams();
+  if (oltId) params.set('olt_id', oltId);
+  const qs = params.toString();
+  return apiFetch(`/provisioning/presets${qs ? `?${qs}` : ''}`);
+}
+
+export async function createProvisioningPreset(data: ProvisioningPresetInput): Promise<ProvisioningPreset> {
+  return apiFetch('/provisioning/presets', { method: 'POST', body: JSON.stringify(data) });
+}
+
+export async function updateProvisioningPreset(id: string, data: Partial<ProvisioningPresetInput>): Promise<ProvisioningPreset> {
+  return apiFetch(`/provisioning/presets/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+}
+
+export async function deleteProvisioningPreset(id: string): Promise<{ message: string }> {
+  return apiFetch(`/provisioning/presets/${id}`, { method: 'DELETE' });
+}
+
+export async function fetchProvisioningMatch(presetId: string, oltId?: string): Promise<MatchedOnu[]> {
+  const params = new URLSearchParams();
+  if (oltId) params.set('olt_id', oltId);
+  const qs = params.toString();
+  return apiFetch(`/provisioning/presets/${presetId}/match${qs ? `?${qs}` : ''}`);
+}
+
+export async function previewProvisioningApply(presetId: string, onuIds: string[]): Promise<PreviewResult> {
+  return apiFetch(`/provisioning/presets/${presetId}/preview`, {
+    method: 'POST',
+    body: JSON.stringify({ onu_ids: onuIds }),
+  });
+}
+
+export async function applyProvisioningPreset(presetId: string, onuIds: string[]): Promise<ApplyResult> {
+  return apiFetch(`/provisioning/presets/${presetId}/apply`, {
+    method: 'POST',
+    body: JSON.stringify({ onu_ids: onuIds }),
+  });
+}
+
+export async function rebootProvisioningOnu(onuId: string): Promise<{ onu_id: string; pon_label: string; onu_index: number; onu_name: string | null; result: string; error: string | null }> {
+  return apiFetch(`/provisioning/onu/${onuId}/reboot`, { method: 'POST' });
+}
+
+export async function fetchProvisioningAudit(filters: { preset_id?: string; olt_id?: string; onu_id?: string; result?: string; limit?: number } = {}): Promise<ProvisioningAuditRow[]> {
+  const params = new URLSearchParams();
+  if (filters.preset_id) params.set('preset_id', filters.preset_id);
+  if (filters.olt_id) params.set('olt_id', filters.olt_id);
+  if (filters.onu_id) params.set('onu_id', filters.onu_id);
+  if (filters.result) params.set('result', filters.result);
+  params.set('limit', String(filters.limit ?? 200));
+  return apiFetch(`/provisioning/audit?${params.toString()}`);
+}

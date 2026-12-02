@@ -796,6 +796,154 @@ class WSEvent(BaseModel):
     ts: datetime = Field(default_factory=lambda: datetime.now().astimezone())
 
 
+# --------------------------------------------------------------------------
+# Provisioning ONU (Fase 2B #6 — Authorization Presets, HSGQ EPON)
+# --------------------------------------------------------------------------
+# Template diterjemahkan ke perintah CLI HSGQ (terverifikasi live 2 Des 2026):
+#   speed_down_kbps -> port-rate-limit <port> egress cir <kbps>
+#   speed_up_kbps   -> port-rate-limit <port> ingress bandwidth <kbps>
+#   (rentang 128-1024000 kbps; 0 = tanpa batas, tapi template tidak memakai 0)
+#   vlan            -> port-vlan <port> mode tag <vlan>
+#   naming_pattern  -> name <nama> (+ description "<nama>")
+# Port yang dipakai MVP = port 1 (GE utama pelanggan). Verifikasi sesudah
+# tulis: show onu-info (nama) + show port-rate-limit + show port-vlan.
+
+
+class PresetConditions(BaseModel):
+    """Kondisi kecocokan preset (JSONB). Semua NULL = cocok ke semua ONU."""
+
+    pon: list[int] | None = Field(default=None, description="Nomor PON (1-4), NULL = semua PON")
+    sn_pattern: str | None = Field(default=None, max_length=64, description="Pola substring serial number (case-insensitive)")
+    onu_type: str | None = Field(default=None, max_length=64, description="Tipe ONU (mis. 1ge3fe) — BELUM didukung di MVP, ditolak API (tipe belum tersimpan di DB)")
+    name_pattern: str | None = Field(default=None, max_length=120, description="Pola substring nama ONU (case-insensitive)")
+
+
+class PresetTemplate(BaseModel):
+    """Template konfigurasi preset (JSONB). Nilai NULL = jangan ubah."""
+
+    naming_pattern: str | None = Field(default=None, max_length=200, description="Pola nama, variabel {pppoe} {olt} {pon} {onu} {sn}; kosong = jangan ubah nama")
+    speed_down_kbps: int | None = Field(default=None, ge=128, le=1024000, description="Download (kbps) -> egress cir")
+    speed_up_kbps: int | None = Field(default=None, ge=128, le=1024000, description="Upload (kbps) -> ingress bandwidth")
+    vlan: int | None = Field(default=None, ge=1, le=4094, description="VLAN ID -> mode tag")
+    zone: str | None = Field(default=None, max_length=64, description="Zona (teks bebas, disimpan saja — belum dipakai peta fiber)")
+
+
+class PresetCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=1000)
+    olt_id: uuid.UUID | None = Field(default=None, description="NULL = berlaku semua OLT")
+    conditions: PresetConditions = Field(default_factory=PresetConditions)
+    template: PresetTemplate = Field(default_factory=PresetTemplate)
+    is_default: bool = False
+
+
+class PresetUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=1000)
+    olt_id: uuid.UUID | None = None
+    conditions: PresetConditions | None = None
+    template: PresetTemplate | None = None
+    is_default: bool | None = None
+
+
+class PresetOut(ORMModel):
+    id: uuid.UUID
+    name: str
+    description: str | None = None
+    olt_id: uuid.UUID | None = None
+    olt_name: str | None = None
+    conditions: dict
+    template: dict
+    is_default: bool
+    created_by: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class MatchedOnuOut(BaseModel):
+    """Satu ONU yang cocok dengan conditions preset (read-only, dari DB)."""
+
+    onu_id: uuid.UUID
+    pon_label: str
+    onu_index: int
+    serial_number: str | None = None
+    name: str | None = None
+    status: str
+    resolved_name: str | None = None
+    note: str | None = None
+
+
+class PreviewOnuOut(BaseModel):
+    """Satu ONU dalam preview dry-run: perintah yang AKAN dijalankan."""
+
+    onu_id: uuid.UUID
+    pon_label: str
+    onu_index: int
+    onu_name: str | None = None
+    commands: list[str] = Field(default_factory=list)
+    before: dict = Field(default_factory=dict)
+    after: dict = Field(default_factory=dict)
+    skipped: bool = False
+    skip_reason: str | None = None
+
+
+class PreviewOut(BaseModel):
+    preset_id: uuid.UUID
+    preset_name: str
+    olt_id: uuid.UUID
+    olt_name: str
+    onus: list[PreviewOnuOut] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ApplyOnuOut(BaseModel):
+    onu_id: uuid.UUID
+    pon_label: str
+    onu_index: int
+    onu_name: str | None = None
+    result: str
+    commands: list[str] = Field(default_factory=list)
+    error: str | None = None
+
+
+class ApplyOut(BaseModel):
+    preset_id: uuid.UUID
+    preset_name: str
+    olt_id: uuid.UUID
+    olt_name: str
+    applied: int = 0
+    failed: int = 0
+    skipped: int = 0
+    results: list[ApplyOnuOut] = Field(default_factory=list)
+
+
+class RebootOut(BaseModel):
+    onu_id: uuid.UUID
+    pon_label: str
+    onu_index: int
+    onu_name: str | None = None
+    result: str
+    error: str | None = None
+
+
+class ProvisioningAuditOut(ORMModel):
+    id: uuid.UUID
+    preset_id: uuid.UUID | None = None
+    preset_name: str | None = None
+    olt_id: uuid.UUID | None = None
+    olt_name: str | None = None
+    onu_id: uuid.UUID | None = None
+    pon_label: str | None = None
+    onu_index: int | None = None
+    onu_name: str | None = None
+    action: str
+    detail: dict | None = None
+    result: str
+    error: str | None = None
+    performed_by: str | None = None
+    created_at: datetime
+
+
 __all__ = [
     "LoginRequest",
     "UserOut",
@@ -839,4 +987,16 @@ __all__ = [
     "WS_ALARM",
     "WS_KPI",
     "WS_POLL_CYCLE",
+    "PresetConditions",
+    "PresetTemplate",
+    "PresetCreate",
+    "PresetUpdate",
+    "PresetOut",
+    "MatchedOnuOut",
+    "PreviewOnuOut",
+    "PreviewOut",
+    "ApplyOnuOut",
+    "ApplyOut",
+    "RebootOut",
+    "ProvisioningAuditOut",
 ]
