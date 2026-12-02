@@ -186,6 +186,24 @@ export async function fetchAutoNamingAudit(filters: { olt_id?: string; source?: 
   return apiFetch(`/audit/auto-naming?${params.toString()}`);
 }
 
+// --- Watchlist "Sinyal Melemah" ---
+// BUKAN prediksi LOS (backtest 2 Des 2026: tren Rx tidak memprediksi LOS).
+// Satu baris per ONU yang sinyalnya melemah; proyeksi tembus -27 dBm
+// dihitung "jika tren berlanjut".
+export type RxPrediction = {
+  onu_id: string; onu_name: string | null; olt_name: string; olt_ip: string;
+  pon_label: string; current_rx: number | null; slope_db_per_day: number | null;
+  projected_cross_date: string | null; days_to_threshold: number | null;
+  risk_level: 'high' | 'medium'; data_days: number; computed_at: string;
+};
+
+export async function fetchRxPredictions(filters: { risk_level?: string; limit?: number } = {}): Promise<RxPrediction[]> {
+  const params = new URLSearchParams();
+  if (filters.risk_level) params.set('risk_level', filters.risk_level);
+  params.set('limit', String(filters.limit ?? 200));
+  return apiFetch(`/predictions?${params.toString()}`);
+}
+
 // --- Dashboard ---
 export async function fetchKPI(group?: string): Promise<KPI> {
   if (USE_MOCK) return getMockKPI(group);

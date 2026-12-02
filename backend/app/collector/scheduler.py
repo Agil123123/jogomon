@@ -183,6 +183,145 @@ async def stop_auto_naming() -> None:
     _auto_stop.set()
 
 
+# --------------------------------------------------------------------------
+# Watchlist "Sinyal Melemah" (prediksi tren Rx)
+# --------------------------------------------------------------------------
+# Loop terpisah dari polling, seperti auto-naming: satu siklus (rollup +
+# trend + Telegram) jalan sebagai SUBPROCESS (python -m
+# app.services.rx_prediction --live) supaya polling ~2,5 menit tidak pernah
+# menunggu job ini. Interval 6 jam; cek jatuh tempo tiap 60 dtk.
+#
+# Last-run disimpan di file state JSON di report dir
+# (/var/lib/jogomon/snapshots/rx-prediction-state.json) — tahan restart
+# backend, dan tetap benar saat watchlist KOSONG (tidak ada baris
+# onu_rx_prediction yang max(computed_at)-nya bisa dibaca sebagai penanda).
+# Kalau file state hilang/rusak, loop jalan sekali lagi — aman, karena
+# job-nya idempotent (rollup ON CONFLICT DO NOTHING, upsert prediksi).
+_PREDICTION_CHECK_SECONDS = 60.0
+_PREDICTION_INTERVAL_SECONDS = 6 * 3600
+_PREDICTION_SUBPROCESS_TIMEOUT = 600.0
+_PREDICTION_STATE_FILE = os.path.join(
+    _AUTO_NAMING_REPORT_DIR, "rx-prediction-state.json"
+)
+
+_prediction_stop = asyncio.Event()
+
+
+def _prediction_due() -> bool:
+    """Siklus jatuh tempo kalau belum pernah jalan, atau >= 6 jam sejak
+    last_run_at di file state (tahan restart)."""
+    try:
+        with open(_PREDICTION_STATE_FILE) as f:
+            state = json.load(f)
+        last = state.get("last_run_at")
+        if not last:
+            return True
+        last_dt = datetime.fromisoformat(last)
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=timezone.utc)
+        elapsed = (datetime.now(timezone.utc) - last_dt).total_seconds()
+        return elapsed >= _PREDICTION_INTERVAL_SECONDS
+    except (FileNotFoundError, ValueError, OSError):
+        return True
+
+
+def _prediction_mark_run(returncode: int | None, error: str | None) -> None:
+    """Tulis last_run_at ke file state — backoff satu interval penuh bahkan
+    kalau siklus gagal, supaya tidak retry membabi buta."""
+    try:
+        os.makedirs(_AUTO_NAMING_REPORT_DIR, exist_ok=True)
+        with open(_PREDICTION_STATE_FILE, "w") as f:
+            json.dump(
+                {
+                    "last_run_at": datetime.now(timezone.utc).isoformat(),
+                    "returncode": returncode,
+                    "error": error,
+                },
+                f,
+            )
+    except OSError:
+        logger.exception("Sinyal Melemah: gagal menulis file state")
+
+
+async def run_prediction_loop() -> None:
+    """Loop watchlist Sinyal Melemah. Berjalan sampai `stop_prediction()`.
+
+    Kegagalan apa pun dicatat dan loop lanjut — tidak pernah membunuh
+    backend atau polling.
+    """
+    logger.info("Loop Sinyal Melemah dimulai (interval 6 jam, cek tiap 60 dtk)")
+    while not _prediction_stop.is_set():
+        try:
+            if _prediction_due():
+                await _run_prediction_subprocess()
+        except Exception:  # noqa: BLE001 — loop tidak boleh mati
+            logger.exception("Sinyal Melemah: error di loop")
+        try:
+            await asyncio.wait_for(
+                _prediction_stop.wait(), timeout=_PREDICTION_CHECK_SECONDS
+            )
+        except asyncio.TimeoutError:
+            pass
+    logger.info("Loop Sinyal Melemah berhenti")
+
+
+async def stop_prediction() -> None:
+    _prediction_stop.set()
+
+
+async def _run_prediction_subprocess() -> dict:
+    """Jalankan satu siklus live lewat subprocess. Tidak pernah raise."""
+    cmd = [
+        sys.executable,
+        "-m",
+        "app.services.rx_prediction",
+        "--live",
+    ]
+    started = datetime.now(timezone.utc)
+    logger.info("Sinyal Melemah: siklus live dimulai (subprocess, timeout 600 dtk)")
+    summary: dict = {
+        "started_at": started.isoformat(),
+        "error": None,
+    }
+    returncode: int | None = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            cwd="/opt/jogomon/backend",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                proc.communicate(), timeout=_PREDICTION_SUBPROCESS_TIMEOUT
+            )
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            summary["error"] = "subprocess melewati 600 dtk, dibatalkan"
+            logger.error("Sinyal Melemah: %s", summary["error"])
+            stdout, stderr = b"", b""
+        returncode = proc.returncode
+        out_tail = (stdout or b"").decode(errors="replace")[-2000:]
+        err_tail = (stderr or b"").decode(errors="replace")[-2000:]
+        if out_tail:
+            logger.info("Sinyal Melemah: output subprocess:\n%s", out_tail)
+        if err_tail:
+            logger.warning("Sinyal Melemah: stderr subprocess:\n%s", err_tail)
+        if returncode not in (0, None) and not summary.get("error"):
+            summary["error"] = "subprocess exit code %s" % returncode
+    except Exception as e:  # noqa: BLE001 — kegagalan spawn tidak membunuh loop
+        summary["error"] = "%s: %s" % (type(e).__name__, e)
+        logger.exception("Sinyal Melemah: gagal menjalankan subprocess")
+    summary["finished_at"] = datetime.now(timezone.utc).isoformat()
+    summary["returncode"] = returncode
+    _prediction_mark_run(returncode, summary.get("error"))
+    logger.info(
+        "Sinyal Melemah: siklus selesai (error=%s)", summary.get("error")
+    )
+    return summary
+
+
 def _auto_naming_due(cfg: dict) -> bool:
     """Siklus jatuh tempo kalau belum pernah jalan, atau interval sudah lewat
     sejak last_run_at (DB — tahan restart)."""

@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Enum,
     Float,
@@ -309,6 +310,75 @@ class ONUOpticalHistory(Base):
     onu: Mapped[ONU] = relationship(back_populates="optical_history")
 
     __table_args__ = (Index("ix_onu_history_onu_ts", "onu_id", "timestamp"),)
+
+
+class OnuRxDaily(Base):
+    """Rollup harian median Rx per ONU — input watchlist "Sinyal Melemah".
+
+    Diisi inkremental (1-2 hari terakhir) oleh app/services/rx_prediction.py
+    dari onu_optical_history; backfill awal dari tabel scratch tmp_rx_daily.
+    Satu baris per (onu_id, day). rx_med NULL tidak mungkin terjadi di
+    praktik (rollup hanya menghitung hari dengan sampel Rx), tapi kolom
+    dibiarkan nullable supaya konsisten dengan sumbernya.
+    """
+
+    __tablename__ = "onu_rx_daily"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    onu_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("onus.id", ondelete="CASCADE"), nullable=False
+    )
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    rx_med: Mapped[float | None] = mapped_column(Float)
+    rx_min: Mapped[float | None] = mapped_column(Float)
+    rx_max: Mapped[float | None] = mapped_column(Float)
+    n_samples: Mapped[int] = mapped_column(Integer, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("onu_id", "day", name="uq_onu_rx_daily_onu_day"),
+        Index("ix_onu_rx_daily_onu_day", "onu_id", "day"),
+    )
+
+
+class OnuRxPrediction(Base):
+    """Satu baris per ONU di watchlist "Sinyal Melemah".
+
+    BUKAN prediksi LOS — backtest 2 Des 2026 membuktikan tren Rx tidak
+    memprediksi LOS. Baris ini hanya menandai sinyal yang melemah (slope
+    OLS 7 hari + Rx sekarang + proyeksi tembus -27 dBm "jika tren
+    berlanjut") supaya NOC cek fiber/konektor. Baris dihapus saat ONU
+    pulih / offline / kekurangan data. notified_at + last_notified_risk
+    adalah dedupe notifikasi Telegram (satu pesan per episode / kenaikan
+    risiko).
+    """
+
+    __tablename__ = "onu_rx_prediction"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    onu_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("onus.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    current_rx: Mapped[float | None] = mapped_column(Float)
+    slope_db_per_day: Mapped[float | None] = mapped_column(Float)
+    projected_cross_date: Mapped[date | None] = mapped_column(Date)
+    days_to_threshold: Mapped[float | None] = mapped_column(Float)
+    risk_level: Mapped[str] = mapped_column(String(16), nullable=False)
+    data_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_notified_risk: Mapped[str | None] = mapped_column(String(16))
+
+    __table_args__ = (
+        Index("ix_onu_rx_prediction_risk_days", "risk_level", "days_to_threshold"),
+    )
 
 
 # --------------------------------------------------------------------------
@@ -611,6 +681,8 @@ __all__ = [
     "PON",
     "ONU",
     "ONUOpticalHistory",
+    "OnuRxDaily",
+    "OnuRxPrediction",
     "UplinkPort",
     "TrafficHistory",
     "Alarm",

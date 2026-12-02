@@ -8,7 +8,7 @@ field snake_case dan nullability-nya.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -158,6 +158,27 @@ class AutoNamingAuditOut(ORMModel):
     error: str | None = None
     reconstructed: bool
     created_at: datetime
+
+
+class RxPredictionOut(BaseModel):
+    """Satu baris watchlist "Sinyal Melemah".
+
+    BUKAN prediksi LOS — proyeksi tanggal tembus -27 dBm dihitung "jika
+    tren berlanjut" (backtest 2 Des 2026: tren Rx tidak memprediksi LOS).
+    """
+
+    onu_id: uuid.UUID
+    onu_name: str | None = None
+    olt_name: str
+    olt_ip: str
+    pon_label: str
+    current_rx: float | None = None
+    slope_db_per_day: float | None = None
+    projected_cross_date: date | None = None
+    days_to_threshold: float | None = None
+    risk_level: str
+    data_days: int
+    computed_at: datetime
 
 
 class TrafficHistoryPointOut(BaseModel):

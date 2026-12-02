@@ -159,6 +159,112 @@ async def notify_recovery(db: AsyncSession, alarm: Alarm, olt_name: str) -> bool
     return ok
 
 
+# --------------------------------------------------------------------------
+# Watchlist "Sinyal Melemah" (app/services/rx_prediction.py)
+#
+# BUKAN prediksi LOS — backtest 2 Des 2026 membuktikan tren Rx tidak
+# memprediksi LOS. Pesan ini hanya menandai sinyal yang melemah supaya NOC
+# cek fiber/konektor; proyeksi tanggal selalu dilabeli "jika tren
+# berlanjut". Satu pesan per ONU per episode (dedupe di tabel
+# onu_rx_prediction via notified_at / last_notified_risk); run pertama
+# hanya mengirim SATU pesan ringkasan (notify_prediction_summary).
+# --------------------------------------------------------------------------
+
+_PREDICTION_ICON = {"high": "🔴", "medium": "🟡"}
+
+
+def format_prediction(
+    *,
+    onu_name: str | None,
+    olt_name: str,
+    pon_label: str,
+    current_rx: float | None,
+    slope_db_per_day: float | None,
+    projected_cross_date,
+    days_to_threshold: float | None,
+    risk_level: str,
+) -> str:
+    """Susun pesan "Sinyal Melemah". Semua nilai dari device di-escape."""
+    icon = _PREDICTION_ICON.get(risk_level, "🟡")
+    rx_str = f"{current_rx:.2f} dBm" if current_rx is not None else "—"
+    slope_str = (
+        f"{slope_db_per_day:+.2f} dB/hari"
+        if slope_db_per_day is not None
+        else "—"
+    )
+    if current_rx is not None and current_rx < -27:
+        projection = "sudah di bawah -27 dBm"
+    elif projected_cross_date is not None and days_to_threshold is not None:
+        projection = (
+            f"{projected_cross_date.strftime('%d/%m/%Y')} "
+            f"(dalam {days_to_threshold:.1f} hari, jika tren berlanjut)"
+        )
+    else:
+        projection = "—"
+    lines = [
+        f"{icon} Sinyal Melemah — {html.escape(onu_name or 'ONU tanpa nama')} "
+        f"di {html.escape(olt_name)} PON {html.escape(pon_label)}",
+        f"Rx: {html.escape(rx_str)}",
+        f"Melemah: {html.escape(slope_str)}",
+        f"Proyeksi tembus -27 dBm: {html.escape(projection)}",
+        "<i>Bukan prediksi putus — sinyal melemah, cek fiber/konektor.</i>",
+    ]
+    return "\n".join(lines)
+
+
+async def notify_prediction(
+    db: AsyncSession,
+    *,
+    onu_name: str | None,
+    olt_name: str,
+    pon_label: str,
+    current_rx: float | None,
+    slope_db_per_day: float | None,
+    projected_cross_date,
+    days_to_threshold: float | None,
+    risk_level: str,
+) -> bool:
+    """Kirim satu pesan "Sinyal Melemah" untuk satu ONU. Best-effort."""
+    cfg = await get_config(db)
+    token = decrypt(cfg.bot_token)
+    if not cfg.enabled or not token or not cfg.chat_id:
+        return False
+    text = format_prediction(
+        onu_name=onu_name,
+        olt_name=olt_name,
+        pon_label=pon_label,
+        current_rx=current_rx,
+        slope_db_per_day=slope_db_per_day,
+        projected_cross_date=projected_cross_date,
+        days_to_threshold=days_to_threshold,
+        risk_level=risk_level,
+    )
+    ok, _ = await send_message(token, cfg.chat_id, text, cfg.thread_id)
+    return ok
+
+
+async def notify_prediction_summary(
+    db: AsyncSession, *, total: int, high_count: int
+) -> bool:
+    """SATU pesan ringkasan saat watchlist pertama kali diisi (run pertama).
+
+    Run pertama mengisi tabel tanpa notifikasi per-ONU supaya grup NOC
+    tidak dibanjiri puluhan pesan sekaligus.
+    """
+    cfg = await get_config(db)
+    token = decrypt(cfg.bot_token)
+    if not cfg.enabled or not token or not cfg.chat_id:
+        return False
+    text = (
+        "📋 <b>Watchlist Sinyal Melemah</b>: "
+        f"{total} ONU ({high_count} risiko tinggi)\n"
+        "<i>Sinyal melemah — bukan prediksi putus. Proyeksi dihitung "
+        "jika tren berlanjut. Lihat tab Prediksi di Audit.</i>"
+    )
+    ok, _ = await send_message(token, cfg.chat_id, text, cfg.thread_id)
+    return ok
+
+
 async def send_test(db: AsyncSession) -> tuple[bool, str | None]:
     """Kirim pesan uji dari halaman Settings dan catat hasilnya."""
     cfg = await get_config(db)

@@ -49,9 +49,25 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     logger.info("Loop auto-naming dinyalakan")
 
+    # Loop watchlist "Sinyal Melemah" — selalu jalan, siklus live tiap 6 jam
+    # sebagai subprocess (di luar siklus polling). Bukan prediksi LOS.
+    from app.collector.scheduler import run_prediction_loop
+
+    prediction_task = asyncio.create_task(
+        run_prediction_loop(), name="prediction-loop"
+    )
+    logger.info("Loop Sinyal Melemah dinyalakan")
+
     try:
         yield
     finally:
+        if prediction_task is not None:
+            from app.collector.scheduler import stop_prediction
+
+            await stop_prediction()
+            prediction_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await prediction_task
         if auto_naming_task is not None:
             from app.collector.scheduler import stop_auto_naming
 
