@@ -267,7 +267,8 @@ class ONUDetailOut(ORMModel):
     last_seen: datetime | None = None
     traffic_in_mbps: float | None = None
     traffic_out_mbps: float | None = None
-    # Alasan disconnect episode terakhir (dari alarm LOS yang masih open).
+    # Alasan disconnect episode terakhir (kolom ONU, ditulis poller tiap
+    # siklus; fallback ke alarm LOS yang masih open kalau kolomnya kosong).
     disconnect_reason: str | None = None
 
     @field_validator("onu_id", mode="before")

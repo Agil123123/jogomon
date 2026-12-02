@@ -269,6 +269,11 @@ class ONU(TimestampMixin, Base):
     traffic_in_mbps: Mapped[float | None] = mapped_column(Float)
     traffic_out_mbps: Mapped[float | None] = mapped_column(Float)
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Alasan disconnect episode terakhir (dying_gasp / laser_out / ...),
+    # ditulis poller tiap siklus dari deregister_reason snapshot. NULL saat
+    # ONU online (penyebab putus tidak berlaku lagi) atau saat collector
+    # tidak tahu alasannya. Kolom ditambah migrasi 20261119_9d14e2b7c621.
+    disconnect_reason: Mapped[str | None] = mapped_column(String(120))
 
     pon: Mapped[PON] = relationship(back_populates="onus")
     optical_history: Mapped[list[ONUOpticalHistory]] = relationship(

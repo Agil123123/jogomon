@@ -311,7 +311,9 @@ async def list_pon_onus(
         .scalars()
         .all()
     )
-    # Alasan disconnect dari alarm LOS yang masih open (per ONU).
+    # Alasan disconnect: utamakan kolom ONU (ditulis poller tiap siklus
+    # dari deregister_reason snapshot); fallback ke alarm LOS yang masih
+    # open kalau kolomnya kosong.
     reasons: dict[uuid.UUID, str] = {}
     if onus:
         rows = (
@@ -341,7 +343,7 @@ async def list_pon_onus(
             last_seen=o.last_seen,
             traffic_in_mbps=o.traffic_in_mbps,
             traffic_out_mbps=o.traffic_out_mbps,
-            disconnect_reason=reasons.get(o.id),
+            disconnect_reason=o.disconnect_reason or reasons.get(o.id),
         )
         for o in onus
     ]

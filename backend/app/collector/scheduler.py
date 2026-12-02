@@ -687,6 +687,12 @@ async def _upsert_onu(db: AsyncSession, pon_id: uuid.UUID, o: ONUData, now: date
         traffic_in_mbps=o.traffic_in_mbps,
         traffic_out_mbps=o.traffic_out_mbps,
         last_seen=now if online else None,
+        # Alasan disconnect episode terakhir — sudah ternormalisasi
+        # (lowercase_underscore, mis. dying_gasp / laser_out) oleh
+        # collector (HSGQ: parse_alarm_history; JL04-L3: "Power Off";
+        # HIOSO: _OFF_REASON_MAP). Kolektor hanya mengisinya untuk ONU
+        # offline; untuk ONU online nilainya None.
+        disconnect_reason=o.deregister_reason,
     )
     excluded = stmt.excluded
     set_: dict[str, object] = {
@@ -707,6 +713,15 @@ async def _upsert_onu(db: AsyncSession, pon_id: uuid.UUID, o: ONUData, now: date
         set_["name"] = excluded.name
     if online:
         set_["last_seen"] = excluded.last_seen
+        # ONU sudah kembali online — penyebab putusnya tidak berlaku lagi.
+        set_["disconnect_reason"] = None
+    elif o.deregister_reason is not None:
+        # ONU offline dan collector tahu alasannya — tulis. Kalau collector
+        # TIDAK tahu alasannya (None, mis. alarm-history gagal dibaca),
+        # biarkan nilai lama (pola yang sama seperti raise_alarm: alasan
+        # yang sudah diketahui tidak boleh tertimpa None oleh poll yang
+        # belum sempat baca alarm-history).
+        set_["disconnect_reason"] = o.deregister_reason
 
     stmt = stmt.on_conflict_do_update(constraint="uq_onu_pon_onuid", set_=set_).returning(ONU.id)
     onu_id = (await db.execute(stmt)).scalar_one()
