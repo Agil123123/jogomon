@@ -70,6 +70,16 @@ def reason_label(raw: str | None) -> str:
         return REASON_UNKNOWN
     return REASON_LABELS.get(raw, raw)
 
+
+# Tanggal reset SLA (disetujui user 2 Des 2026): perhitungan SLA dimulai
+# dari tanggal ini. Alarm sebelum tanggal ini TIDAK dihitung, tapi tetap
+# tersimpan di tabel alarms (riwayat alarm tidak dihapus — halaman alarm
+# tetap menampilkan riwayat lama). Untuk mengubah / mencabut baseline,
+# ubah tanggal ini (atau set ke None untuk menghitung dari seluruh
+# riwayat). Nilai ini awal hari dalam WIB.
+SLA_BASELINE = datetime(2026, 12, 2, 0, 0, tzinfo=WIB)
+SLA_BASELINE_LABEL = "2 Des 2026"
+
 # ONU dengan downtime di atas ambang ini dicurigai idle/nonaktif,
 # bukan pelanggan yang sedang komplain.
 LIKELY_IDLE_FRACTION = 0.90
@@ -84,7 +94,14 @@ def resolve_period(
 ) -> tuple[datetime, datetime, str]:
     """Kembalikan (start, end, label). `end` selalu "sekarang" untuk periode
     relatif; untuk bulan kalender, batasnya dalam WIB (laporan Kominfo
-    memakai waktu lokal). Kalau `month` dikasih, dia menang atas `period`."""
+    memakai waktu lokal). Kalau `month` dikasih, dia menang atas `period`.
+
+    Sejak reset 2 Des 2026, awal periode dijepit ke SLA_BASELINE — alarm
+    sebelum tanggal itu tidak dihitung. Kalau seluruh periode yang diminta
+    ada sebelum baseline, kembalikan jendela kosong (start == end ==
+    baseline) dan labelnya menandai itu; compute_sla mengembalikan hasil
+    kosong dengan penjelasan di notes.
+    """
     now = datetime.now(timezone.utc)
     if month:
         parts = month.split("-")
@@ -97,18 +114,34 @@ def resolve_period(
         if not 1 <= mon <= 12 or year < 2000 or year > 2100:
             raise ValueError("month harus format YYYY-MM, mis. 2026-11")
         last_day = calendar.monthrange(year, mon)[1]
-        start = datetime(year, mon, 1, tzinfo=WIB)
-        end = datetime(year, mon, last_day, 23, 59, 59, 999999, tzinfo=WIB)
+        start_wib = datetime(year, mon, 1, tzinfo=WIB)
+        end_wib = datetime(year, mon, last_day, 23, 59, 59, 999999, tzinfo=WIB)
+        label = f"Bulan {start_wib.strftime('%B %Y')}"
+        start = start_wib.astimezone(timezone.utc)
+        end = end_wib.astimezone(timezone.utc)
         if end > now:
             end = now
-        label = f"Bulan {start.strftime('%B %Y')}"
-        return start.astimezone(timezone.utc), end.astimezone(timezone.utc), label
-    days = {"7d": 7, "30d": 30, "90d": 90}.get(period or "30d")
-    if days is None:
-        raise ValueError("period harus 7d, 30d, atau 90d")
-    start = now - timedelta(days=days)
-    label = f"{days} hari terakhir"
-    return start, now, label
+    else:
+        days = {"7d": 7, "30d": 30, "90d": 90}.get(period or "30d")
+        if days is None:
+            raise ValueError("period harus 7d, 30d, atau 90d")
+        start = now - timedelta(days=days)
+        end = now
+        label = f"{days} hari terakhir"
+    # Jepit ke baseline reset SLA.
+    if SLA_BASELINE is not None:
+        baseline_utc = SLA_BASELINE.astimezone(timezone.utc)
+        if end <= baseline_utc:
+            # Seluruh periode sebelum baseline → jendela kosong.
+            return (
+                baseline_utc,
+                baseline_utc,
+                label + " (sebelum reset — tidak ada data)",
+            )
+        if start < baseline_utc:
+            start = baseline_utc
+            label += f" (mulai {SLA_BASELINE_LABEL})"
+    return start, end, label
 
 
 # --------------------------------------------------------------------------
@@ -179,10 +212,11 @@ async def compute_sla(
     limit_worst: int = 20,
 ) -> dict[str, Any]:
     """Hitung SLA untuk periode [start, end). Kembalikan dict siap
-    serialisasi (lihat app/schemas SlaResponse)."""
+    serialisasi (lihat app/schemas SlaResponse). Kalau periode kosong
+    (start >= end — terjadi bila seluruh periode yang diminta ada sebelum
+    baseline reset SLA), kembalikan hasil kosong dengan uptime None
+    (bukan 0% atau 100%) + penjelasan di notes."""
     period_seconds = (end - start).total_seconds()
-    if period_seconds <= 0:
-        raise ValueError("periode tidak valid (akhir <= awal)")
 
     # --- 1. Peta ONU -> PON -> OLT (fleet saat ini) ----------------------
     onu_rows = (
@@ -231,6 +265,55 @@ async def compute_sla(
     for oid, o in onus.items():
         pon_to_onus[o["pon_id"]].append(oid)
         olt_to_onus[o["olt_id"]].append(oid)
+
+    if period_seconds <= 0:
+        # Periode seluruhnya sebelum baseline reset SLA: tidak ada data.
+        # uptime None supaya UI menampilkan "—", bukan 0% atau 100%.
+        baseline_note = (
+            f"Perhitungan SLA dimulai dari {SLA_BASELINE_LABEL} (reset oleh "
+            "user). Periode yang dipilih seluruhnya sebelum tanggal itu, jadi "
+            "tidak ada data SLA untuk periode ini. Alarm lama tetap tersimpan "
+            "di riwayat alarm; laporan November 2026 yang sudah diekspor "
+            "tersimpan di file CSV."
+            if SLA_BASELINE is not None
+            else "Periode tidak valid (akhir <= awal)."
+        )
+        return {
+            "period": {
+                "start": start,
+                "end": end,
+                "label": "",
+                "days": 0.0,
+            },
+            "fleet": {
+                "onu_count": len(onu_ids),
+                "downtime_seconds": 0.0,
+                "downtime_hours": 0.0,
+                "uptime_pct": None,
+                "uptime_pct_excl_olt_down": None,
+                "downtime_hours_excl_olt_down": 0.0,
+                "incidents": 0,
+                "incidents_los": 0,
+                "incidents_olt_unreachable": 0,
+                "incidents_high_attenuation": 0,
+                "active_los": 0,
+                "mttr_los_mean_min": None,
+                "mttr_los_median_min": None,
+                "mttr_los_closed_count": 0,
+                "mttr_olt_unreachable_mean_min": None,
+                "mttr_olt_unreachable_median_min": None,
+                "mttr_olt_unreachable_closed_count": 0,
+                "degraded_hours": 0.0,
+                "degraded_seconds": 0.0,
+            },
+            "by_area": [],
+            "by_olt": [],
+            "by_pon": [],
+            "worst_onu": [],
+            "by_reason": [],
+            "notes": [baseline_note],
+            "_csv_rows": [],
+        }
 
     # --- 2. Alarm yang tumpang dengan periode ---------------------------
     # Ambil hanya kolom yang dipakai (tabel 84 ribu baris; 90 hari hampir
@@ -573,6 +656,9 @@ async def compute_sla(
     by_reason.sort(key=lambda x: x["downtime_seconds"], reverse=True)
 
     notes = [
+        "Perhitungan SLA dimulai dari 2 Des 2026 (reset oleh user). Alarm "
+        "sebelum tanggal itu tidak dihitung, tapi tetap tersimpan di riwayat "
+        "alarm.",
         "Waktu mati dihitung dari saat pelanggan putus sampai pulih. Termasuk "
         "saat satu PON mati atau satu OLT mati. Kalau ada dua alarm yang "
         "waktunya bersamaan, dihitung sekali saja. Hanya waktu di dalam "

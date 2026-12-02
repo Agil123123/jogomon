@@ -195,12 +195,14 @@ class SlaFleetOut(BaseModel):
     """Ringkasan fleet untuk satu periode. `uptime_pct` = 1 - downtime /
     (jumlah ONU x panjang periode). MTTR = waktu sampai CLOSE (pulih),
     bukan sampai ACK; mean dan median dilaporkan karena distribusinya
-    miring (kebanyakan insiden cuma flap ~2 menit)."""
+    miring (kebanyakan insiden cuma flap ~2 menit). `uptime_pct` = None
+    bila periode seluruhnya sebelum baseline reset SLA (2 Des 2026)
+    — tidak ada data, bukan 0% atau 100%."""
 
     onu_count: int
     downtime_seconds: float
     downtime_hours: float
-    uptime_pct: float
+    uptime_pct: float | None = None
     uptime_pct_excl_olt_down: float | None = None
     downtime_hours_excl_olt_down: float | None = None
     incidents: int  # jumlah insiden LOS yang dialami semua ONU (PON/OLT dihitung per ONU)

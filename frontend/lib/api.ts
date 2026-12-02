@@ -205,15 +205,18 @@ export async function fetchRxPredictions(filters: { risk_level?: string; limit?:
 }
 
 // --- Laporan SLA/QoS ---
-// Dihitung dari tabel alarms (LOS + level-PON + OLT mati). Definisi:
-//  downtime = LOS, di-clip ke periode, interval tumpang tindih digabung;
-//  MTTR = waktu sampai CLOSE (pulih), bukan sampai ACK; high_attenuation
-//  BUKAN downtime — dilaporkan terpisah sebagai "waktu degraded".
-//  uptime_pct_excl_olt_down = uptime kalau outage OLT (olt_unreachable)
-//  tidak dihitung (reliabilitas level-ONU terpisah dari outage OLT).
+// Dihitung dari tabel alarms (LOS + level-PON + OLT mati).
+//  Waktu mati = dari saat pelanggan putus sampai pulih; kalau ada dua
+//  alarm yang waktunya bersamaan, dihitung sekali saja.
+//  Rata-rata perbaikan = dari waktu putus sampai pulih.
+//  Sinyal lemah (Rx jelek) BUKAN waktu mati — dilaporkan terpisah.
+//  uptime_pct_excl_olt_down = uptime kalau waktu OLT mati tidak dihitung
+//  (menunjukkan seberapa andal fiber dan ONU-nya saja).
+//  uptime_pct = null bila periode seluruhnya sebelum tanggal reset SLA
+//  (2 Des 2026) — tidak ada data, bukan 0% atau 100%.
 export type SlaFleet = {
   onu_count: number; downtime_seconds: number; downtime_hours: number;
-  uptime_pct: number; uptime_pct_excl_olt_down: number | null;
+  uptime_pct: number | null; uptime_pct_excl_olt_down: number | null;
   downtime_hours_excl_olt_down: number | null;
   incidents_los: number; active_los: number;
   incidents_olt_unreachable: number; incidents_high_attenuation: number;
