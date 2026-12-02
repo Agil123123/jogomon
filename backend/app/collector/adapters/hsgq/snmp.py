@@ -64,6 +64,78 @@ _WALK_MAX_ROWS = 1024
 _BULK_REPETITIONS = 25
 _PREV_COUNTERS: dict[tuple[str, str, str], tuple[int, float]] = {}
 
+
+def _counter_rate(
+    cur: int | None,
+    prev: tuple[int, float] | None,
+    now: float,
+    max_mbps: float | None = None,
+) -> float:
+    """Rate Mbps dari dua sampel counter oktet HC (64-bit).
+
+    Sampel yang tidak bisa dipercaya dibuang (0.0) — JANGAN pernah
+    menghasilkan angka mustahil:
+    - counter None / sampel pertama / selang tidak wajar (<= 0 atau > 600 dtk);
+    - selang < 5 dtk: counter dibaca pada interval yang jauh lebih panjang
+      dari ds (dua poll yang tumpang tindih) → rate meledak;
+    - delta negatif = counter RESET (perangkat reboot / agen SNMP restart),
+      BUKAN wrap 64-bit (praktis mustahil dalam satu siklus). Perilaku lama
+      `d += 1 << 64` menghasilkan rate triliunan Mbps (93 baris glitch di
+      traffic_history, maks 2,6e12 Mbps, 22 Nov–2 Des 2026). Sekarang sampel
+      ini dibuang; sampel berikutnya (dari baseline baru) sudah benar;
+    - rate di atas kecepatan interface = mustahil secara fisik. Cap = speed
+      interface + 5% toleransi jitter; kalau speed tidak diketahui, cap
+      10 Gbps (uplink tercepat yang masuk akal di fleet ini — semua
+      uplink_ports saat ini 1 Gbps).
+    """
+    if cur is None or prev is None:
+        return 0.0
+    pv, pts = prev
+    ds = now - pts
+    if ds <= 0 or ds > 600 or ds < 5:
+        return 0.0
+    d = cur - pv
+    if d < 0:
+        # Counter reset — buang sampel ini.
+        return 0.0
+    rate = d * 8 / ds / 1_000_000
+    cap = (max_mbps * 1.05) if max_mbps else 10000.0
+    if rate > cap:
+        return 0.0
+    return round(rate, 3)
+
+
+def _phys_mac(value) -> str:
+    """OctetString ifPhysAddress -> MAC 'aa:bb:cc:dd:ee:ff' (lowercase).
+
+    '' kalau bukan MAC unicast 6-byte yang valid (kosong, bukan 6 byte,
+    semua nol, atau multicast). Dipakai untuk mengenali interface ONU.
+    """
+    try:
+        b = bytes(value)
+    except (TypeError, ValueError):
+        return ""
+    if len(b) != 6 or not any(b):
+        return ""
+    if b[0] & 1:  # multicast
+        return ""
+    return ":".join(f"{x:02x}" for x in b)
+
+
+def _onu_rate(host: str, mac: str, key: str, cur: int | None, now: float, max_mbps: float) -> float:
+    """Rate Mbps satu arah untuk satu ONU — cache per-MAC (tahan rename).
+
+    Cache key (host, 'onu:' + mac, key): MAC tidak berubah saat ONU
+    di-rename, jadi sampel tidak hilang seperti kalau key-nya nama.
+    max_mbps = kecepatan interface (toleransi 5% diterapkan _counter_rate).
+    """
+    if cur is None:
+        return 0.0
+    ck = (host, "onu:" + mac, key)
+    prev = _PREV_COUNTERS.get(ck)
+    _PREV_COUNTERS[ck] = (cur, now)
+    return _counter_rate(cur, prev, now, max_mbps)
+
 # Interface virtual/manajemen yang bukan uplink. `\b` mencegah "lo" ketangkap
 # di dalam "slot"/"flow" dan sejenisnya (bug substring klasik).
 _VIRTUAL_RE = re.compile(
@@ -72,9 +144,12 @@ _VIRTUAL_RE = re.compile(
 )
 # Port akses GPON/EPON — bukan uplink; datanya seharusnya dari SSH.
 _ACCESS_RE = re.compile(r"\b(g?pon|epon|onu)\b|pon", re.IGNORECASE)
-# Petunjuk nama uplink umum.
+# Petunjuk nama uplink umum. `\bge\b` saja tidak cukup: nama port seperti
+# "GE01" tidak punya word boundary antara E dan 0, jadi butuh `ge\d`
+# juga (TegalYoso 2 Des 2026: GE02-GE04 speed=0 lolos sebagai "ONU"
+# karena pola lama tidak menangkapnya).
 _UPLINK_RE = re.compile(
-    r"(sfp|xge|10ge|40ge|100ge|hundredge|fortyge|tenge|\bge\b|ethernet|\beth\b|uplink|nni)",
+    r"(sfp|xge|10ge|40ge|100ge|hundredge|fortyge|tenge|\bge\b|ge\d|ethernet|\beth\b|uplink|nni)",
     re.IGNORECASE,
 )
 
@@ -174,12 +249,26 @@ class HSGQSnmpCollector:
             snap.memory_usage = await self._read_memory(engine, community, target, context)
             snap.uplinks = await self._read_uplinks(engine, community, target, context)
 
+            # Trafik per-ONU — best-effort: gagal di sini TIDAK BOLEH
+            # menggagalkan snapshot (uplink + chassis tetap tersimpan).
+            try:
+                traffic, traffic_by_name = await self._read_onu_traffic(
+                    engine, community, target, context
+                )
+                snap.onu_traffic = traffic
+                snap.onu_traffic_by_name = traffic_by_name
+            except Exception as exc:  # noqa: BLE001 — suplemen, bukan inti
+                logger.warning(
+                    "SNMP poll %s: trafik per-ONU gagal: %s", self._name, exc
+                )
+
             logger.info(
-                "SNMP poll %s: cpu=%s mem=%s %d uplink (chassis-only, ONU via SSH)",
+                "SNMP poll %s: cpu=%s mem=%s %d uplink %d ONU-traffic (chassis-only, ONU via SSH)",
                 self._name,
                 snap.cpu_usage,
                 snap.memory_usage,
                 len(snap.uplinks),
+                len(snap.onu_traffic),
             )
             return snap
         finally:
@@ -297,22 +386,13 @@ class HSGQSnmpCollector:
                 elif col_oid == k.OID_IF_HC_OUT_OCTETS:
                     hc_out[idx] = _to_int(val)
         now = time.monotonic()
-        def _rate(cur, key, ifname):
+        def _rate(cur, key, ifname, max_mbps=None):
             if cur is None:
                 return 0.0
             ck = (self._host, ifname, key)
             prev = _PREV_COUNTERS.get(ck)
             _PREV_COUNTERS[ck] = (cur, now)
-            if prev is None:
-                return 0.0
-            pv, pts = prev
-            ds = now - pts
-            if ds <= 0 or ds > 600:
-                return 0.0
-            d = cur - pv
-            if d < 0:
-                d += 1 << 64
-            return round(d * 8 / ds / 1_000_000, 3)
+            return _counter_rate(cur, prev, now, max_mbps)
         uplinks: list[UplinkData] = []
         for idx in uplink_idx:
             name = names[idx]
@@ -323,11 +403,94 @@ class HSGQSnmpCollector:
                     type=_uplink_type(mbps),
                     status=k.IF_OPER_STATUS_MAP.get(oper.get(idx, 0), PortStatus.OFFLINE),
                     speed_gbps=round(mbps / 1000, 3) if mbps else 1.0,
-                    traffic_in_mbps=_rate(hc_in.get(idx), "in", name),
-                    traffic_out_mbps=_rate(hc_out.get(idx), "out", name),
+                    traffic_in_mbps=_rate(hc_in.get(idx), "in", name, mbps),
+                    traffic_out_mbps=_rate(hc_out.get(idx), "out", name, mbps),
                 )
             )
         return uplinks
+
+    async def _read_onu_traffic(
+        self, engine, community, target, context
+    ) -> tuple[dict[str, tuple[float, float]], dict[str, tuple[float, float]]]:
+        """Rate trafik per-ONU dari ifTable → ({MAC: (in, out)}, {nama: (in, out)}).
+
+        Bukti (probe live 2 Des 2026, Pepe + Gumulan): HSGQ-E04ID mendaftarkan
+        SATU interface per ONU di ifTable — ifDescr-nya = deskripsi/nama ONU
+        (bukan pola 'ONUxx/yy'), ifPhysAddress-nya = MAC ONU, dan counter
+        ifHCIn/OutOctets-nya BERGERAK mengikuti trafik pelanggan (rekonsiliasi
+        Pepe: jumlah out ONU = 85,29 Mbps vs in uplink GE05 = 85,30 Mbps).
+        MAC cocok 43/43 dengan tabel CLI `show onu-info` (Pepe).
+
+        Filter interface ONU (fail-closed — yang tidak yakin dilewati):
+        - lewati virtual/manajemen (_VIRTUAL_RE), uplink (_is_uplink), dan
+          port PON (_ACCESS_RE: 'pon'/'gpon'/'epon'/'onu' di nama);
+        - hanya yang ifPhysAddress-nya MAC unicast 6-byte valid (bukan nol).
+        Rate dihitung dengan _counter_rate yang sama seperti uplink (counter
+        reset -> 0.0, cap kecepatan interface). Cache key per-MAC (bukan per
+        nama) supaya tahan rename ONU. Cap per-ONU: 2500 Mbps (line rate
+        downstream GPON, tertinggi yang mungkin untuk satu ONU) kalau
+        kecepatan interface tak dikenal — cukup longgar untuk tidak pernah
+        memotong trafik asli, tapi tetap membunuh nilai mustahil.
+        """
+        names = {
+            idx: str(val).strip()
+            for idx, val in await self._walk_bulk(engine, community, target, context, k.OID_IF_DESCR)
+        }
+        if not names:
+            return {}, {}
+        phys = {
+            idx: _phys_mac(val)
+            for idx, val in await self._walk_bulk(engine, community, target, context, k.OID_IF_PHYS_ADDRESS)
+        }
+        speed = {
+            idx: _to_int(val)
+            for idx, val in await self._walk_bulk(engine, community, target, context, k.OID_IF_HIGH_SPEED)
+        }
+        hc_in = {
+            idx: _to_int(val)
+            for idx, val in await self._walk_bulk(engine, community, target, context, k.OID_IF_HC_IN_OCTETS)
+        }
+        hc_out = {
+            idx: _to_int(val)
+            for idx, val in await self._walk_bulk(engine, community, target, context, k.OID_IF_HC_OUT_OCTETS)
+        }
+        now = time.monotonic()
+        by_mac: dict[str, tuple[float, float]] = {}
+        by_name: dict[str, tuple[float, float]] = {}
+        name_seen: dict[str, int] = {}
+        mac_seen: dict[str, int] = {}
+        for idx, name in sorted(names.items(), key=lambda kv: str(kv[1])):
+            if not name:
+                continue
+            if _VIRTUAL_RE.search(name) or _ACCESS_RE.search(name):
+                continue
+            if _is_uplink(name, speed.get(idx)):
+                continue
+            mac = phys.get(idx)
+            if not mac:
+                continue
+            # Cap: kecepatan interface kalau dikenal, kalau tidak 2500 Mbps
+            # (line rate downstream GPON — tertinggi yang mungkin untuk satu
+            # ONU di fleet ini). _counter_rate menambah toleransi 5%.
+            max_mbps = speed.get(idx) or 2500
+            in_rate = _onu_rate(self._host, mac, "in", hc_in.get(idx), now, max_mbps)
+            out_rate = _onu_rate(self._host, mac, "out", hc_out.get(idx), now, max_mbps)
+            by_mac[mac] = (in_rate, out_rate)
+            mac_seen[mac] = mac_seen.get(mac, 0) + 1
+            # Nama dipakai sebagai fallback join (ONU yang serial-nya bukan
+            # MAC, mis. G02ID). Nama ganda -> buang (ambigu, fail-closed).
+            name_seen[name] = name_seen.get(name, 0) + 1
+            by_name[name] = (in_rate, out_rate)
+        for name, count in name_seen.items():
+            if count > 1:
+                by_name.pop(name, None)
+        # MAC yang muncul di >1 interface BUKAN MAC ONU — itu MAC chassis
+        # yang dipakai bersama (TegalYoso: semua 7 interface berbagi
+        # 00:13:25:00:00:02). Buang, supaya trafiknya tidak salah tempel.
+        for mac, count in mac_seen.items():
+            if count > 1:
+                by_mac.pop(mac, None)
+        return by_mac, by_name
 
     async def _get_many(self, engine, community, target, context, indices, col_oids):
         """Satu getCmd untuk beberapa kolom × beberapa indeks.

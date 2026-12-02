@@ -16,10 +16,13 @@ import sys
 import time
 import uuid
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, update
+from sqlalchemy import BigInteger, and_, case, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+
+WIB = ZoneInfo("Asia/Jakarta")
 
 from app.api.websocket import broadcast_event
 from app.collector.adapters.cdata import build_collectors as build_cdata_collectors
@@ -36,6 +39,7 @@ from app.models import (
     Alarm,
     DeviceStatus,
     ONUOpticalHistory,
+    OnuTrafficDaily,
     PollingInterval,
     PollingLog,
     PollingProtocol,
@@ -513,6 +517,47 @@ def _ordered_collectors(olt: OLT) -> list[Collector]:
     return cols[:snmp_idx] + web + cols[snmp_idx:]
 
 
+def _merge_onu_traffic(snapshot: OLTSnapshot, snap: OLTSnapshot) -> None:
+    """Tempel rate trafik per-ONU (SNMP ifTable) ke ONUData snapshot SSH.
+
+    Join key (keduanya exact-match, TIDAK ADA prefix matching — nama ONU di
+    DB terpotong 10/12 karakter oleh tabel CLI, jadi prefix rawan salah
+    tempel ke pelanggan lain):
+    1. MAC: o.serial_number (MAC dari tabel CLI, mis. '4c:46:d1:f1:fd:16')
+       == key dict snap.onu_traffic (ifPhysAddress). Berlaku untuk 20/21
+       OLT HSGQ (serial MAC-shaped; dibuktikan 43/43 di Pepe, 135/135
+       unik di Gumulan).
+    2. Nama persis: o.name == key snap.onu_traffic_by_name — hanya kalau
+       namanya lengkap di kedua sisi (nama pendek <= 10 karakter, atau
+       G02ID yang namanya utuh 28 karakter). Adapter hanya memasukkan nama
+       yang unik di perangkat, jadi tidak ada tabrakan.
+    ONU yang tidak ketemu di kedua join tetap None (trafiknya tidak ditulis
+    — _upsert_onu tidak menimpa nilai lama dengan None).
+    """
+    if not (snap.onu_traffic or snap.onu_traffic_by_name):
+        return
+    by_mac = {k.lower(): v for k, v in snap.onu_traffic.items()}
+    by_name = snap.onu_traffic_by_name
+    n_mac = n_name = 0
+    for pon in snapshot.pons:
+        for o in pon.onus:
+            rates = None
+            if o.serial_number:
+                rates = by_mac.get(o.serial_number.lower())
+            if rates is not None:
+                n_mac += 1
+            elif o.name:
+                rates = by_name.get(o.name)
+                if rates is not None:
+                    n_name += 1
+            if rates is not None:
+                o.traffic_in_mbps, o.traffic_out_mbps = rates
+    if n_mac or n_name:
+        logger.info(
+            "Trafik per-ONU ditempel: %d via MAC, %d via nama", n_mac, n_name
+        )
+
+
 async def poll_olt(olt_id: uuid.UUID) -> None:
     """Poll satu OLT: SSH -> Telnet -> Web -> SNMP, persist, evaluasi alarm, broadcast."""
     async with async_session() as db:
@@ -559,12 +604,15 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
             # Continue to SNMP as a traffic supplement instead of stopping at
             # the first reachable collector. Preserve SSH ONU data.
             if snapshot is not None and collector.protocol is PollingProtocol.SNMP:
-                if snap.reachable and (snap.uplinks or snap.traffic_in_mbps or snap.traffic_out_mbps):
+                if snap.reachable and (snap.uplinks or snap.traffic_in_mbps or snap.traffic_out_mbps or snap.onu_traffic):
                     snap.uplinks = snap.uplinks
                     snap.pons = snapshot.pons
                     snap.protocol = collector.protocol
                     snap.firmware = snap.firmware or snapshot.firmware
                     snap.uptime = snap.uptime or snapshot.uptime
+                    # Tempel trafik per-ONU (SNMP ifTable, join MAC/nama)
+                    # ke data ONU dari SSH.
+                    _merge_onu_traffic(snapshot, snap)
                 else:
                     continue
             snapshot = snap
@@ -605,8 +653,21 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
             return
 
         # Reachable: persist snapshot penuh + evaluasi alarm di bawahnya.
-        await _persist_snapshot(db, olt, snapshot)
+        traffic_rows = await _persist_snapshot(db, olt, snapshot)
         await db.commit()
+        # Akumulasi GB harian per ONU — transaksi TERPISAH + try/except:
+        # gagal di sini TIDAK BOLEH menggagalkan snapshot yang sudah
+        # tersimpan (Postgres membatalkan seluruh transaksi saat satu
+        # statement error, jadi jangan satukan dengan persist di atas).
+        if traffic_rows:
+            try:
+                await _accumulate_onu_traffic(db, traffic_rows)
+                await db.commit()
+            except Exception:
+                logger.exception(
+                    "Akumulasi trafik harian gagal untuk %s", olt.name
+                )
+                await db.rollback()
         await broadcast_event(
             WS_OLT_STATUS,
             {"olt_id": str(olt.id), "status": DeviceStatus.ONLINE.value, "group": olt.group},
@@ -636,8 +697,16 @@ def _is_degenerate_snapshot(
     return False
 
 
-async def _persist_snapshot(db: AsyncSession, olt: OLT, snap: OLTSnapshot) -> None:
-    """Upsert idempotent snapshot → OLT/PON/ONU + uplink + history trafik."""
+async def _persist_snapshot(
+    db: AsyncSession, olt: OLT, snap: OLTSnapshot
+) -> list[tuple[uuid.UUID, float | None, float | None]]:
+    """Upsert idempotent snapshot → OLT/PON/ONU + uplink + history trafik.
+
+    Kembalikan daftar (onu_id, rate_in_mbps, rate_out_mbps) untuk ONU yang
+    punya rate di snapshot ini — dipakai _accumulate_onu_traffic untuk
+    mengisi tabel harian GB. Bukan bagian dari transaksi snapshot: pemanggil
+    yang menjalankan akumulasinya di transaksi terpisah.
+    """
     now = _now()
 
     # --- Telemetry chassis ---
@@ -667,15 +736,18 @@ async def _persist_snapshot(db: AsyncSession, olt: OLT, snap: OLTSnapshot) -> No
 
     # --- PON → ONU. Snapshot partial (SNMP chassis-only) tidak menyentuh PON. ---
     if not snap.pons:
-        return
+        return []
 
+    traffic_rows: list[tuple[uuid.UUID, float | None, float | None]] = []
     thresholds = await get_thresholds(db)
     seen_pon_ids: set[uuid.UUID] = set()
     for p in snap.pons:
         pon_id = await _upsert_pon(db, olt.id, p, thresholds, now)
         seen_pon_ids.add(pon_id)
         for o in p.onus:
-            await _upsert_onu(db, pon_id, o, now)
+            onu_id = await _upsert_onu(db, pon_id, o, now)
+            if o.traffic_in_mbps is not None or o.traffic_out_mbps is not None:
+                traffic_rows.append((onu_id, o.traffic_in_mbps, o.traffic_out_mbps))
         # NOTE: dulu ada prune ONU-di-dalam-PON di sini, DICABUT 24 Nov 2026.
         # DELETE ONU men-cascade ke onu_optical_history (48 jt baris / 9,1 GB)
         # dan sekali jalan 9+ menit, bikin satu siklus polling macet total.
@@ -742,6 +814,73 @@ async def _persist_snapshot(db: AsyncSession, olt: OLT, snap: OLTSnapshot) -> No
                     low_rx_onu=0,
                 )
             )
+
+    return traffic_rows
+
+
+async def _accumulate_onu_traffic(
+    db: AsyncSession,
+    rows: list[tuple[uuid.UUID, float | None, float | None]],
+) -> None:
+    """Bulk upsert akumulasi GB harian per ONU (tabel onu_traffic_daily).
+
+    SATU statement per OLT per siklus (bukan per ONU — 3.400 ONU akan
+    jadi 3.400 statement). bytes += rate x dt, dt = selang (detik) sejak
+    last_sample_at; dt di luar 1..600 detik menyumbang 0 (jeda polling /
+    restart bukan trafik). Sampel pertama suatu hari menyumbang 0 byte
+    (belum ada selang). rate NULL satu arah di-COALESCE ke 0 supaya tidak
+    meracuni bytes dengan NULL. 1 Mbps = 125.000 byte/detik.
+
+    day = tanggal WIB. bytes_in = upload pelanggan (ONU -> OLT),
+    bytes_out = download pelanggan (OLT -> ONU).
+    """
+    now = _now()
+    day = now.astimezone(WIB).date()
+    stmt = pg_insert(OnuTrafficDaily).values(
+        [
+            {
+                "onu_id": onu_id,
+                "day": day,
+                "bytes_in": 0,
+                "bytes_out": 0,
+                "samples": 1,
+                "first_sample_at": now,
+                "last_sample_at": now,
+                "rate_in_mbps": rate_in,
+                "rate_out_mbps": rate_out,
+            }
+            for onu_id, rate_in, rate_out in rows
+        ]
+    )
+    excluded = stmt.excluded
+    dt = func.extract("epoch", excluded.last_sample_at - OnuTrafficDaily.last_sample_at)
+    in_range = and_(dt >= 1, dt <= 600)
+    # rate (Mbps) x dt (detik) x 125.000 = byte. Dibulatkan ke byte terdekat.
+    add_in = func.round(
+        case(
+            (in_range, func.coalesce(excluded.rate_in_mbps, 0) * dt * 125000),
+            else_=0,
+        )
+    ).cast(BigInteger)
+    add_out = func.round(
+        case(
+            (in_range, func.coalesce(excluded.rate_out_mbps, 0) * dt * 125000),
+            else_=0,
+        )
+    ).cast(BigInteger)
+    stmt = stmt.on_conflict_do_update(
+        constraint="uq_onu_traffic_daily_onu_day",
+        set_={
+            "bytes_in": OnuTrafficDaily.bytes_in + add_in,
+            "bytes_out": OnuTrafficDaily.bytes_out + add_out,
+            "samples": OnuTrafficDaily.samples + 1,
+            "last_sample_at": excluded.last_sample_at,
+            "rate_in_mbps": excluded.rate_in_mbps,
+            "rate_out_mbps": excluded.rate_out_mbps,
+            "updated_at": func.now(),
+        },
+    )
+    await db.execute(stmt)
 
 
 async def _upsert_uplink(db: AsyncSession, olt_id: uuid.UUID, u: UplinkData, now: datetime) -> None:
@@ -841,8 +980,6 @@ async def _upsert_onu(db: AsyncSession, pon_id: uuid.UUID, o: ONUData, now: date
         "olt_rx_power": excluded.olt_rx_power,
         "olt_tx_power": excluded.olt_tx_power,
         "distance": excluded.distance,
-        "traffic_in_mbps": excluded.traffic_in_mbps,
-        "traffic_out_mbps": excluded.traffic_out_mbps,
     }
     # Jangan timpa serial dengan None saat ONU offline, dan jangan geser
     # last_seen ke belakang untuk ONU yang tetap offline.
@@ -850,6 +987,14 @@ async def _upsert_onu(db: AsyncSession, pon_id: uuid.UUID, o: ONUData, now: date
         set_["serial_number"] = excluded.serial_number
     if o.name is not None:
         set_["name"] = excluded.name
+    # Trafik: hanya timpa kalau snapshot punya nilai. Snapshot tanpa suplemen
+    # SNMP (mis. SNMP gagal satu siklus, atau vendor tanpa trafik per-ONU)
+    # membawa None — menimpanya akan menghapus rate terakhir yang masih
+    # valid (pola yang sama seperti serial/name/disconnect_reason).
+    if o.traffic_in_mbps is not None:
+        set_["traffic_in_mbps"] = excluded.traffic_in_mbps
+    if o.traffic_out_mbps is not None:
+        set_["traffic_out_mbps"] = excluded.traffic_out_mbps
     if online:
         set_["last_seen"] = excluded.last_seen
         # ONU sudah kembali online — penyebab putusnya tidak berlaku lagi.

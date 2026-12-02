@@ -84,6 +84,20 @@ class OLTSnapshot:
     pons: list[PONData] = field(default_factory=list)
     uplinks: list[UplinkData] = field(default_factory=list)
 
+    # Trafik per-ONU dari SNMP ifTable (HSGQ, diisi _read_onu_traffic):
+    # tiap interface ONU membawa counter HC + ifPhysAddress = MAC ONU.
+    # key MAC huruf-kecil -> (in Mbps, out Mbps). Rate dari delta counter
+    # dengan _counter_rate yang sama seperti uplink (counter reset -> 0.0,
+    # cap kecepatan interface). Kosong kalau perangkat tidak menyediakan
+    # interface per-ONU (VSOL/HIOSO/C-Data) atau SNMP gagal.
+    onu_traffic: dict[str, tuple[float, float]] = field(default_factory=dict)
+    # Sama, key nama interface persis -> (in, out). Dipakai sebagai fallback
+    # join untuk ONU yang serial-nya BUKAN MAC (mis. G02ID: serial vendor
+    # HWTC..., tapi nama ONT-nya lengkap di kedua sisi). Hanya nama yang
+    # UNIK di perangkat yang dimasukkan — nama ganda dibuang (fail-closed,
+    # supaya trafik tidak salah tempel ke pelanggan lain).
+    onu_traffic_by_name: dict[str, tuple[float, float]] = field(default_factory=dict)
+
     @property
     def onu_count(self) -> int:
         return sum(len(p.onus) for p in self.pons)

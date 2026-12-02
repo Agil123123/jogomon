@@ -183,6 +183,7 @@ OID_STORAGE_USED = "1.3.6.1.2.1.25.2.3.1.6"  # hrStorageUsed (unit alokasi)
 
 # IF-MIB — inventaris & status interface.
 OID_IF_DESCR = "1.3.6.1.2.1.2.2.1.2"  # ifDescr
+OID_IF_PHYS_ADDRESS = "1.3.6.1.2.1.2.2.1.6"  # ifPhysAddress (MAC interface)
 OID_IF_ADMIN_STATUS = "1.3.6.1.2.1.2.2.1.7"  # ifAdminStatus
 OID_IF_OPER_STATUS = "1.3.6.1.2.1.2.2.1.8"  # ifOperStatus
 OID_IF_HIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"  # ifHighSpeed (Mbps)
@@ -365,6 +366,7 @@ __all__ = [
     "OID_STORAGE_SIZE",
     "OID_STORAGE_USED",
     "OID_IF_DESCR",
+    "OID_IF_PHYS_ADDRESS",
     "OID_IF_ADMIN_STATUS",
     "OID_IF_OPER_STATUS",
     "OID_IF_HIGH_SPEED",

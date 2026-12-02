@@ -15,6 +15,7 @@ import uuid
 from datetime import date, datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
@@ -436,6 +437,48 @@ class TrafficHistory(Base):
     __table_args__ = (Index("ix_traffic_history_olt_ts", "olt_id", "timestamp"),)
 
 
+class OnuTrafficDaily(Base):
+    """Akumulasi trafik per ONU per hari (untuk laporan GB per pelanggan).
+
+    Satu baris per (onu_id, day). Diisi inkremental oleh scheduler di tiap
+    siklus poll (satu bulk upsert per OLT): byte ditambah
+    rate_saat_ini x selang_sejak_sampel_terakhir — hanya kalau selang
+    1..600 detik (lebih dari itu dianggap jeda polling, bukan trafik).
+    Sampel pertama suatu hari menyumbang 0 byte (belum ada selang). Karena
+    itu GB hari pertama pengumpulan (2 Des 2026) dan hari-hari dengan
+    polling terputus bersifat PARSIAL — API/UI menampilkannya sebagai
+    estimasi + cakupan data, bukan angka billing.
+
+    day = tanggal WIB. bytes_in = dari pelanggan ke OLT (UPLOAD pelanggan),
+    bytes_out = dari OLT ke pelanggan (DOWNLOAD pelanggan). rate_*_mbps =
+    rate terakhir yang terukur (pembawa perhitungan + info live).
+    """
+
+    __tablename__ = "onu_traffic_daily"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    onu_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("onus.id", ondelete="CASCADE"), nullable=False
+    )
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    bytes_in: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    bytes_out: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    samples: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    first_sample_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_sample_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rate_in_mbps: Mapped[float | None] = mapped_column(Float)
+    rate_out_mbps: Mapped[float | None] = mapped_column(Float)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("onu_id", "day", name="uq_onu_traffic_daily_onu_day"),
+        Index("ix_onu_traffic_daily_onu_day", "onu_id", "day"),
+        Index("ix_onu_traffic_daily_day", "day"),
+    )
+
+
 # --------------------------------------------------------------------------
 # Alarm & logging
 # --------------------------------------------------------------------------
@@ -685,6 +728,7 @@ __all__ = [
     "OnuRxPrediction",
     "UplinkPort",
     "TrafficHistory",
+    "OnuTrafficDaily",
     "Alarm",
     "PollingLog",
     "Threshold",

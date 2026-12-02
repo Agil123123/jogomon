@@ -318,6 +318,103 @@ export async function downloadSlaCsv(params: SlaParams = {}): Promise<string> {
   return filename;
 }
 
+// --- Trafik per pelanggan (GB) ---
+// Dari `onu_traffic_daily`: byte = rate sesaat x selang antar sampel
+// polling (~140 detik). download = OLT -> ONU, upload = ONU -> OLT.
+// 1 GB = 1.000.000.000 byte. Angka ESTIMASI, bukan billing.
+// Data mulai 2 Des 2026, OLT HSGQ saja (counter SNMP per-ONU). VSOL /
+// HIOSO / C-Data belum menyediakan counter per-ONU — pelanggan di OLT
+// itu tidak muncul di laporan ini (bukan 0 GB).
+export type TrafficFleet = {
+  download_gb: number; upload_gb: number; total_gb: number;
+  customers_with_data: number; total_customers: number;
+  avg_gb_per_customer: number;
+  coverage_first: string | null; coverage_last: string | null;
+  data_since: string;
+};
+
+export type TrafficByArea = {
+  area: string; download_gb: number; upload_gb: number; total_gb: number;
+  customers_with_data: number; total_customers: number;
+};
+
+export type TrafficByOlt = {
+  olt_id: string; olt_name: string; olt_ip: string; group: string;
+  download_gb: number; upload_gb: number; total_gb: number;
+  customers_with_data: number; total_customers: number;
+};
+
+export type TrafficTopTalker = {
+  onu_id: string; onu_index: number; onu_name: string | null; status: string;
+  olt_id: string; olt_name: string; olt_ip: string; pon_label: string;
+  group: string; download_gb: number; upload_gb: number; total_gb: number;
+  rate_in_mbps: number | null; rate_out_mbps: number | null;
+};
+
+export type TrafficDailyPoint = {
+  day: string; download_gb: number; upload_gb: number; total_gb: number;
+};
+
+export type TrafficResponse = {
+  period: { label: string; start: string; end: string; days: number };
+  fleet: TrafficFleet;
+  by_area: TrafficByArea[];
+  by_olt: TrafficByOlt[];
+  top_talkers: TrafficTopTalker[];
+  daily: TrafficDailyPoint[];
+  notes: string[];
+};
+
+export type TrafficParams = {
+  period?: '7d' | '30d' | '90d';
+  month?: string; // YYYY-MM
+  group?: string;
+  olt_id?: string;
+  limit_top?: number;
+};
+
+export async function fetchTraffic(params: TrafficParams = {}): Promise<TrafficResponse> {
+  const qs = new URLSearchParams();
+  if (params.period) qs.set('period', params.period);
+  if (params.month) qs.set('month', params.month);
+  if (params.group) qs.set('group', params.group);
+  if (params.olt_id) qs.set('olt_id', params.olt_id);
+  if (params.limit_top) qs.set('limit_top', String(params.limit_top));
+  const q = qs.toString();
+  return apiFetch(`/traffic/${q ? `?${q}` : ''}`);
+}
+
+/** Unduh CSV trafik per pelanggan (satu baris per pelanggan: download /
+ *  upload / total GB, jumlah sampel, cakupan sampel). */
+export async function downloadTrafficCsv(params: TrafficParams = {}): Promise<string> {
+  const qs = new URLSearchParams();
+  if (params.period) qs.set('period', params.period);
+  if (params.month) qs.set('month', params.month);
+  if (params.group) qs.set('group', params.group);
+  if (params.olt_id) qs.set('olt_id', params.olt_id);
+  const q = qs.toString();
+  const res = await fetch(`${getApiBase()}/traffic/export${q ? `?${q}` : ''}`, {
+    credentials: 'same-origin',
+  });
+  if (!res.ok) {
+    if (res.status === 401) throw new Error('Sesi habis — silakan login ulang.');
+    throw new Error(`Gagal mengunduh CSV (${res.status})`);
+  }
+  const blob = await res.blob();
+  const filename =
+    res.headers.get('content-disposition')?.match(/filename="?([^";]+)"?/)?.[1]
+    || 'trafik-pelanggan.csv';
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return filename;
+}
+
 // --- Dashboard ---
 export async function fetchKPI(group?: string): Promise<KPI> {
   if (USE_MOCK) return getMockKPI(group);

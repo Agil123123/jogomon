@@ -302,6 +302,95 @@ class SlaResponse(BaseModel):
     notes: list[str]
 
 
+# --------------------------------------------------------------------------
+# Trafik per pelanggan (GB) — dari `onu_traffic_daily`
+# --------------------------------------------------------------------------
+
+
+class TrafficPeriodOut(BaseModel):
+    """Periode laporan trafik. `start`/`end` dalam UTC (ISO); `day` dihitung
+    dalam WIB (tanggal pengumpulan)."""
+
+    start: datetime
+    end: datetime
+    label: str
+    days: float
+
+
+class TrafficFleetOut(BaseModel):
+    """Ringkasan fleet. download = OLT -> ONU (yang diunduh pelanggan),
+    upload = ONU -> OLT. GB desimal (1 GB = 1.000.000.000 byte), estimasi
+    dari sampel polling ~140 detik — bukan angka billing."""
+
+    download_gb: float
+    upload_gb: float
+    total_gb: float
+    customers_with_data: int
+    total_customers: int
+    avg_gb_per_customer: float
+    coverage_first: datetime | None = None
+    coverage_last: datetime | None = None
+    data_since: str = "2 Des 2026"
+
+
+class TrafficByAreaOut(BaseModel):
+    area: str
+    download_gb: float
+    upload_gb: float
+    total_gb: float
+    customers_with_data: int
+    total_customers: int
+
+
+class TrafficByOltOut(BaseModel):
+    olt_id: uuid.UUID
+    olt_name: str
+    olt_ip: str
+    group: str
+    download_gb: float
+    upload_gb: float
+    total_gb: float
+    customers_with_data: int
+    total_customers: int
+
+
+class TrafficTopTalkerOut(BaseModel):
+    """Pelanggan dengan GB terbanyak. `rate_*_mbps` = rate live terakhir
+    dari `onus` (bukan rata-rata periode)."""
+
+    onu_id: uuid.UUID
+    onu_index: int
+    onu_name: str | None = None
+    status: str
+    olt_id: uuid.UUID
+    olt_name: str
+    olt_ip: str
+    pon_label: str
+    group: str
+    download_gb: float
+    upload_gb: float
+    total_gb: float
+    rate_in_mbps: float | None = None
+    rate_out_mbps: float | None = None
+
+
+class TrafficDailyPointOut(BaseModel):
+    day: date
+    download_gb: float
+    upload_gb: float
+    total_gb: float
+
+
+class TrafficResponse(BaseModel):
+    period: TrafficPeriodOut
+    fleet: TrafficFleetOut
+    by_area: list[TrafficByAreaOut]
+    by_olt: list[TrafficByOltOut]
+    top_talkers: list[TrafficTopTalkerOut]
+    daily: list[TrafficDailyPointOut]
+    notes: list[str]
+
+
 class TrafficHistoryPointOut(BaseModel):
     """Titik grafik trafik. Satuan Gbps (chart frontend memakai Gbps)."""
 

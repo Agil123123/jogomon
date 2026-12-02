@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { useAuthStore } from '@/lib/store';
-import { fetchPollingAudit, fetchAutoNamingAudit, fetchRxPredictions, fetchSla, downloadSlaCsv, type PollingLog, type AutoNamingAudit, type RxPrediction, type SlaResponse } from '@/lib/api';
+import { fetchPollingAudit, fetchAutoNamingAudit, fetchRxPredictions, fetchSla, downloadSlaCsv, fetchTraffic, downloadTrafficCsv, type PollingLog, type AutoNamingAudit, type RxPrediction, type SlaResponse, type TrafficResponse } from '@/lib/api';
 import { useTranslation } from '@/lib/i18n';
 import { useRouter } from 'next/navigation';
 
@@ -36,7 +36,7 @@ export default function AuditPage() {
   const { isAuthenticated, hasHydrated, hydrate } = useAuthStore();
   const router = useRouter();
   const { t } = useTranslation();
-  const [tab, setTab] = useState<'polling' | 'naming' | 'prediction' | 'sla'>('polling');
+  const [tab, setTab] = useState<'polling' | 'naming' | 'prediction' | 'sla' | 'traffic'>('polling');
   const [rows, setRows] = useState<PollingLog[]>([]);
   const [loading, setLoading] = useState(true);
   const [protocol, setProtocol] = useState('all');
@@ -67,6 +67,15 @@ export default function AuditPage() {
   const [slaGroup, setSlaGroup] = useState('all');
   const [slaCsvBusy, setSlaCsvBusy] = useState(false);
   const [slaCsvMsg, setSlaCsvMsg] = useState<string | null>(null);
+  // Trafik per pelanggan (GB) — dari `onu_traffic_daily` (HSGQ saja).
+  const [trafficData, setTrafficData] = useState<TrafficResponse | null>(null);
+  const [trafficLoading, setTrafficLoading] = useState(true);
+  const [trafficError, setTrafficError] = useState<string | null>(null);
+  const [trafficMode, setTrafficMode] = useState<'7d' | '30d' | '90d' | 'month'>('7d');
+  const [trafficMonth, setTrafficMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [trafficGroup, setTrafficGroup] = useState('all');
+  const [trafficCsvBusy, setTrafficCsvBusy] = useState(false);
+  const [trafficCsvMsg, setTrafficCsvMsg] = useState<string | null>(null);
 
   useEffect(() => { hydrate(); }, [hydrate]);
   const load = useCallback(async () => {
@@ -125,6 +134,30 @@ export default function AuditPage() {
     } catch (e) { setSlaCsvMsg(e instanceof Error ? e.message : 'Gagal mengunduh CSV'); }
     finally { setSlaCsvBusy(false); }
   }, [slaMode, slaMonth, slaGroup]);
+  const loadTraffic = useCallback(async () => {
+    try {
+      setTrafficError(null);
+      setTrafficData(await fetchTraffic({
+        period: trafficMode === 'month' ? undefined : trafficMode,
+        month: trafficMode === 'month' ? trafficMonth : undefined,
+        group: trafficGroup === 'all' ? undefined : trafficGroup,
+      }));
+    } catch (e) { setTrafficError(e instanceof Error ? e.message : 'Gagal memuat trafik'); }
+    finally { setTrafficLoading(false); }
+  }, [trafficMode, trafficMonth, trafficGroup]);
+  const handleTrafficCsv = useCallback(async () => {
+    setTrafficCsvBusy(true);
+    setTrafficCsvMsg(null);
+    try {
+      const file = await downloadTrafficCsv({
+        period: trafficMode === 'month' ? undefined : trafficMode,
+        month: trafficMode === 'month' ? trafficMonth : undefined,
+        group: trafficGroup === 'all' ? undefined : trafficGroup,
+      });
+      setTrafficCsvMsg(`CSV terunduh: ${file}`);
+    } catch (e) { setTrafficCsvMsg(e instanceof Error ? e.message : 'Gagal mengunduh CSV'); }
+    finally { setTrafficCsvBusy(false); }
+  }, [trafficMode, trafficMonth, trafficGroup]);
   useEffect(() => {
     if (!hasHydrated) return;
     if (!isAuthenticated) { router.push('/login'); return; }
@@ -132,9 +165,10 @@ export default function AuditPage() {
     loadNaming();
     loadPrediction();
     loadSla();
-    const timer = window.setInterval(() => { load(); loadNaming(); loadPrediction(); loadSla(); }, 30000);
+    loadTraffic();
+    const timer = window.setInterval(() => { load(); loadNaming(); loadPrediction(); loadSla(); loadTraffic(); }, 30000);
     return () => window.clearInterval(timer);
-  }, [hasHydrated, isAuthenticated, router, load, loadNaming, loadPrediction, loadSla]);
+  }, [hasHydrated, isAuthenticated, router, load, loadNaming, loadPrediction, loadSla, loadTraffic]);
 
   if (!hasHydrated || !isAuthenticated) return <MainLayout><div className="min-h-[60vh]" /></MainLayout>;
   const success = rows.filter(r => r.status === 'success').length;
@@ -174,14 +208,14 @@ export default function AuditPage() {
       || r.olt_name.toLowerCase().includes(needle)
       || r.olt_ip.toLowerCase().includes(needle);
   });
-  const refresh = () => { if (tab === 'polling') load(); else if (tab === 'naming') loadNaming(); else if (tab === 'sla') loadSla(); else loadPrediction(); };
+  const refresh = () => { if (tab === 'polling') load(); else if (tab === 'naming') loadNaming(); else if (tab === 'sla') loadSla(); else if (tab === 'traffic') loadTraffic(); else loadPrediction(); };
   return (
     <MainLayout>
       <div className="space-y-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="page-title">{tab === 'polling' ? 'Audit Polling' : tab === 'naming' ? t.auditAutoNamingTitle : tab === 'sla' ? 'Laporan SLA / QoS' : 'Prediksi Sinyal Melemah'}</h1>
-            <p className="page-subtitle">{tab === 'polling' ? 'Riwayat koneksi SSH dan SNMP setiap OLT' : tab === 'naming' ? t.auditAutoNamingSubtitle : tab === 'sla' ? 'Berapa lama pelanggan bisa internetan, berapa lama matinya, dan kenapa — per OLT, PON, dan ONU. Dihitung dari data alarm.' : 'Sinyal melemah — bukan prediksi putus. Proyeksi dihitung jika tren berlanjut.'}</p>
+            <h1 className="page-title">{tab === 'polling' ? 'Audit Polling' : tab === 'naming' ? t.auditAutoNamingTitle : tab === 'sla' ? 'Laporan SLA / QoS' : tab === 'traffic' ? 'Trafik per Pelanggan' : 'Prediksi Sinyal Melemah'}</h1>
+            <p className="page-subtitle">{tab === 'polling' ? 'Riwayat koneksi SSH dan SNMP setiap OLT' : tab === 'naming' ? t.auditAutoNamingSubtitle : tab === 'sla' ? 'Berapa lama pelanggan bisa internetan, berapa lama matinya, dan kenapa — per OLT, PON, dan ONU. Dihitung dari data alarm.' : tab === 'traffic' ? 'Berapa GB yang diunduh dan diunggah tiap pelanggan — per hari, minggu, dan bulan. Estimasi dari sampel polling.' : 'Sinyal melemah — bukan prediksi putus. Proyeksi dihitung jika tren berlanjut.'}</p>
           </div>
           <button onClick={refresh} className="rounded-md border border-white/10 bg-white/[.04] px-4 py-2 font-mono text-xs uppercase tracking-wider text-text-secondary hover:text-text-primary">Refresh</button>
         </div>
@@ -190,6 +224,7 @@ export default function AuditPage() {
           <button role="tab" aria-selected={tab === 'naming'} onClick={() => setTab('naming')} className={`rounded-md border px-4 py-2 font-mono text-xs uppercase tracking-wider ${tab === 'naming' ? 'border-white/10 bg-surface-2 text-text-primary' : 'border-transparent text-text-muted hover:text-text-primary'}`}>{t.auditAutoNamingTab}</button>
           <button role="tab" aria-selected={tab === 'prediction'} onClick={() => setTab('prediction')} className={`rounded-md border px-4 py-2 font-mono text-xs uppercase tracking-wider ${tab === 'prediction' ? 'border-white/10 bg-surface-2 text-text-primary' : 'border-transparent text-text-muted hover:text-text-primary'}`}>Prediksi</button>
           <button role="tab" aria-selected={tab === 'sla'} onClick={() => setTab('sla')} className={`rounded-md border px-4 py-2 font-mono text-xs uppercase tracking-wider ${tab === 'sla' ? 'border-white/10 bg-surface-2 text-text-primary' : 'border-transparent text-text-muted hover:text-text-primary'}`}>SLA</button>
+          <button role="tab" aria-selected={tab === 'traffic'} onClick={() => setTab('traffic')} className={`rounded-md border px-4 py-2 font-mono text-xs uppercase tracking-wider ${tab === 'traffic' ? 'border-white/10 bg-surface-2 text-text-primary' : 'border-transparent text-text-muted hover:text-text-primary'}`}>Trafik</button>
         </div>
         {tab === 'polling' ? (
           <>
@@ -323,6 +358,84 @@ export default function AuditPage() {
                   <summary className="cursor-pointer font-mono text-xs uppercase tracking-wider text-text-secondary">Cara menghitung angka di atas (lengkap)</summary>
                   <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-text-secondary">
                     {slaData.notes.map((n, i) => <li key={i}>{n}</li>)}
+                  </ul>
+                </details>
+              </>
+            )}
+          </>
+        ) : tab === 'traffic' ? (
+          <>
+            <div className="panel flex flex-wrap items-end gap-3 p-4">
+              <div>
+                <label htmlFor="traffic-period" className="label-caps mb-1.5 block">Periode</label>
+                <select id="traffic-period" value={trafficMode} onChange={(e) => setTrafficMode(e.target.value as '7d' | '30d' | '90d' | 'month')} className="rounded-md border border-white/10 bg-surface-2 px-3 py-2 text-sm">
+                  <option value="7d">7 hari terakhir</option>
+                  <option value="30d">30 hari terakhir</option>
+                  <option value="90d">90 hari terakhir</option>
+                  <option value="month">Bulan tertentu</option>
+                </select>
+              </div>
+              {trafficMode === 'month' && (
+                <div>
+                  <label htmlFor="traffic-month" className="label-caps mb-1.5 block">Bulan</label>
+                  <input id="traffic-month" type="month" value={trafficMonth} onChange={(e) => setTrafficMonth(e.target.value)} className="rounded-md border border-white/10 bg-surface-2 px-3 py-2 text-sm" />
+                </div>
+              )}
+              <div>
+                <label htmlFor="traffic-group" className="label-caps mb-1.5 block">Area</label>
+                <select id="traffic-group" value={trafficGroup} onChange={(e) => setTrafficGroup(e.target.value)} className="rounded-md border border-white/10 bg-surface-2 px-3 py-2 text-sm">
+                  <option value="all">Semua area</option>
+                  <option value="Klaten">Klaten</option>
+                  <option value="Kebumen">Kebumen</option>
+                </select>
+              </div>
+              <button onClick={handleTrafficCsv} disabled={trafficCsvBusy} className="rounded-md border border-white/10 bg-white/[.04] px-4 py-2 font-mono text-xs uppercase tracking-wider text-text-secondary hover:text-text-primary disabled:opacity-50">
+                {trafficCsvBusy ? 'Mengunduh…' : 'Unduh CSV'}
+              </button>
+              {trafficCsvMsg && <span className="text-xs text-text-muted">{trafficCsvMsg}</span>}
+            </div>
+            {trafficError && <div className="rounded-md border border-rose-400/20 bg-rose-400/10 p-4 text-sm text-rose-200">{trafficError}</div>}
+            {trafficLoading && !trafficData ? (
+              <div className="panel p-10 text-center text-text-muted">Memuat laporan trafik…</div>
+            ) : trafficData && (
+              <>
+                {trafficData.fleet.customers_with_data === 0 && (
+                  <div className="rounded-md border border-amber-400/20 bg-amber-400/10 p-4 text-sm text-amber-200">Periode ini ({trafficData.period.label}) belum ada data trafik per pelanggan. Data mulai dikumpulkan 2 Des 2026 — pilih periode yang mencakup tanggal itu atau sesudahnya.</div>
+                )}
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                  <div className="panel p-4"><div className="label-caps text-text-muted">Total download</div><div className="mt-2 text-2xl font-mono">{trafficData.fleet.download_gb.toLocaleString('id-ID', { maximumFractionDigits: 2 })} GB</div><div className="mt-1 text-xs text-text-muted">Yang diunduh pelanggan</div></div>
+                  <div className="panel p-4"><div className="label-caps text-text-muted">Total upload</div><div className="mt-2 text-2xl font-mono">{trafficData.fleet.upload_gb.toLocaleString('id-ID', { maximumFractionDigits: 2 })} GB</div><div className="mt-1 text-xs text-text-muted">Yang diunggah pelanggan</div></div>
+                  <div className="panel p-4"><div className="label-caps text-text-muted">Total trafik</div><div className="mt-2 text-2xl font-mono">{trafficData.fleet.total_gb.toLocaleString('id-ID', { maximumFractionDigits: 2 })} GB</div><div className="mt-1 text-xs text-text-muted">{trafficData.period.label}</div></div>
+                  <div className="panel p-4"><div className="label-caps text-text-muted">Pelanggan dengan data</div><div className="mt-2 text-2xl font-mono">{trafficData.fleet.customers_with_data.toLocaleString('id-ID')}</div><div className="mt-1 text-xs text-text-muted">dari {trafficData.fleet.total_customers.toLocaleString('id-ID')} pelanggan</div></div>
+                  <div className="panel p-4"><div className="label-caps text-text-muted">Rata-rata per pelanggan</div><div className="mt-2 text-2xl font-mono">{trafficData.fleet.avg_gb_per_customer.toLocaleString('id-ID', { maximumFractionDigits: 3 })} GB</div><div className="mt-1 text-xs text-text-muted">Yang punya data saja</div></div>
+                  <div className="panel p-4"><div className="label-caps text-text-muted">Cakupan data</div><div className="mt-2 text-lg font-mono">{trafficData.fleet.coverage_first ? new Date(trafficData.fleet.coverage_first).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' }) : '—'}</div><div className="mt-1 text-xs text-text-muted">s.d. {trafficData.fleet.coverage_last ? new Date(trafficData.fleet.coverage_last).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'} WIB</div></div>
+                </div>
+                <div className="panel p-4">
+                  <p className="text-sm text-text-secondary">GB dihitung dari counter SNMP per-ONU di OLT HSGQ — byte = rate sesaat × selang antar sampel polling (sekitar 140 detik). Angka ini estimasi, bukan angka billing. Data mulai 2 Des 2026; hari pertama bersifat parsial. Pelanggan di OLT VSOL, HIOSO, dan C-Data belum masuk laporan ini karena perangkatnya tidak menyediakan counter trafik per-ONU.</p>
+                </div>
+                <div className="panel overflow-hidden">
+                  <div className="border-b border-white/[.06] px-4 py-3 font-mono text-[.65rem] uppercase tracking-wider text-text-muted">Pelanggan terberat — diurutkan total GB terbanyak</div>
+                  <div className="max-h-[40vh] overflow-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="sticky top-0 z-10 border-b border-white/[.06] bg-[#0A1622] font-mono text-[.65rem] uppercase tracking-wider text-text-muted"><tr><th className="px-4 py-3">Pelanggan</th><th className="px-4 py-3">OLT</th><th className="px-4 py-3">PON</th><th className="px-4 py-3">Download</th><th className="px-4 py-3">Upload</th><th className="px-4 py-3">Total</th><th className="px-4 py-3">Rate saat ini</th></tr></thead><tbody className="divide-y divide-white/[.04]">{trafficData.top_talkers.map(t => <tr key={t.onu_id} className="hover:bg-white/[.02]"><td className="px-4 py-3 font-medium">{t.onu_name || '—'}<div className="font-mono text-xs text-text-muted">ONU {t.onu_index} · {t.status}</div></td><td className="px-4 py-3 font-medium">{t.olt_name}<div className="font-mono text-xs text-text-muted">{t.olt_ip}</div></td><td className="whitespace-nowrap px-4 py-3 font-mono text-xs">PON {t.pon_label}</td><td className="px-4 py-3 font-mono text-xs">{t.download_gb.toLocaleString('id-ID', { maximumFractionDigits: 3 })} GB</td><td className="px-4 py-3 font-mono text-xs">{t.upload_gb.toLocaleString('id-ID', { maximumFractionDigits: 3 })} GB</td><td className="px-4 py-3 font-mono text-xs font-semibold">{t.total_gb.toLocaleString('id-ID', { maximumFractionDigits: 3 })} GB</td><td className="whitespace-nowrap px-4 py-3 font-mono text-xs">{t.rate_out_mbps == null && t.rate_in_mbps == null ? '—' : <>Unduh {t.rate_out_mbps == null ? '—' : `${t.rate_out_mbps.toFixed(1)} Mbps`} · Unggah {t.rate_in_mbps == null ? '—' : `${t.rate_in_mbps.toFixed(1)} Mbps`}</>}</td></tr>)}</tbody></table></div>
+                  {!trafficData.top_talkers.length && <div className="p-10 text-center text-text-muted">Belum ada pelanggan dengan data trafik di periode ini.</div>}
+                </div>
+                <div className="grid gap-3 lg:grid-cols-2">
+                  <div className="panel overflow-hidden">
+                    <div className="border-b border-white/[.06] px-4 py-3 font-mono text-[.65rem] uppercase tracking-wider text-text-muted">Per OLT — diurutkan total GB terbanyak</div>
+                    <div className="max-h-[40vh] overflow-auto"><table className="w-full min-w-[520px] text-left text-sm"><thead className="sticky top-0 z-10 border-b border-white/[.06] bg-[#0A1622] font-mono text-[.65rem] uppercase tracking-wider text-text-muted"><tr><th className="px-4 py-3">OLT</th><th className="px-4 py-3">Area</th><th className="px-4 py-3">Pelanggan</th><th className="px-4 py-3">Download</th><th className="px-4 py-3">Upload</th><th className="px-4 py-3">Total</th></tr></thead><tbody className="divide-y divide-white/[.04]">{trafficData.by_olt.map(o => <tr key={o.olt_id} className="hover:bg-white/[.02]"><td className="px-4 py-3 font-medium">{o.olt_name}<div className="font-mono text-xs text-text-muted">{o.olt_ip}</div></td><td className="px-4 py-3">{o.group}</td><td className="px-4 py-3 font-mono text-xs">{o.customers_with_data.toLocaleString('id-ID')} / {o.total_customers.toLocaleString('id-ID')}</td><td className="px-4 py-3 font-mono text-xs">{o.download_gb.toLocaleString('id-ID', { maximumFractionDigits: 2 })} GB</td><td className="px-4 py-3 font-mono text-xs">{o.upload_gb.toLocaleString('id-ID', { maximumFractionDigits: 2 })} GB</td><td className="px-4 py-3 font-mono text-xs font-semibold">{o.total_gb.toLocaleString('id-ID', { maximumFractionDigits: 2 })} GB</td></tr>)}</tbody></table></div>
+                  </div>
+                  <div className="panel overflow-hidden">
+                    <div className="border-b border-white/[.06] px-4 py-3 font-mono text-[.65rem] uppercase tracking-wider text-text-muted">Per hari</div>
+                    <div className="max-h-[40vh] overflow-auto"><table className="w-full min-w-[420px] text-left text-sm"><thead className="sticky top-0 z-10 border-b border-white/[.06] bg-[#0A1622] font-mono text-[.65rem] uppercase tracking-wider text-text-muted"><tr><th className="px-4 py-3">Tanggal</th><th className="px-4 py-3">Download</th><th className="px-4 py-3">Upload</th><th className="px-4 py-3">Total</th></tr></thead><tbody className="divide-y divide-white/[.04]">{trafficData.daily.map(d => <tr key={d.day} className="hover:bg-white/[.02]"><td className="px-4 py-3 font-medium">{new Date(d.day + 'T00:00:00').toLocaleDateString('id-ID', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })}</td><td className="px-4 py-3 font-mono text-xs">{d.download_gb.toLocaleString('id-ID', { maximumFractionDigits: 2 })} GB</td><td className="px-4 py-3 font-mono text-xs">{d.upload_gb.toLocaleString('id-ID', { maximumFractionDigits: 2 })} GB</td><td className="px-4 py-3 font-mono text-xs font-semibold">{d.total_gb.toLocaleString('id-ID', { maximumFractionDigits: 2 })} GB</td></tr>)}</tbody></table></div>
+                  </div>
+                </div>
+                <div className="panel overflow-hidden">
+                  <div className="border-b border-white/[.06] px-4 py-3 font-mono text-[.65rem] uppercase tracking-wider text-text-muted">Per area</div>
+                  <div className="overflow-auto"><table className="w-full min-w-[520px] text-left text-sm"><thead className="border-b border-white/[.06] bg-[#0A1622] font-mono text-[.65rem] uppercase tracking-wider text-text-muted"><tr><th className="px-4 py-3">Area</th><th className="px-4 py-3">Pelanggan</th><th className="px-4 py-3">Download</th><th className="px-4 py-3">Upload</th><th className="px-4 py-3">Total</th></tr></thead><tbody className="divide-y divide-white/[.04]">{trafficData.by_area.map(a => <tr key={a.area} className="hover:bg-white/[.02]"><td className="px-4 py-3 font-medium">{a.area}</td><td className="px-4 py-3 font-mono text-xs">{a.customers_with_data.toLocaleString('id-ID')} / {a.total_customers.toLocaleString('id-ID')}</td><td className="px-4 py-3 font-mono text-xs">{a.download_gb.toLocaleString('id-ID', { maximumFractionDigits: 2 })} GB</td><td className="px-4 py-3 font-mono text-xs">{a.upload_gb.toLocaleString('id-ID', { maximumFractionDigits: 2 })} GB</td><td className="px-4 py-3 font-mono text-xs font-semibold">{a.total_gb.toLocaleString('id-ID', { maximumFractionDigits: 2 })} GB</td></tr>)}</tbody></table></div>
+                </div>
+                <details className="panel p-4">
+                  <summary className="cursor-pointer font-mono text-xs uppercase tracking-wider text-text-secondary">Cara menghitung angka di atas (lengkap)</summary>
+                  <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-text-secondary">
+                    {trafficData.notes.map((n, i) => <li key={i}>{n}</li>)}
                   </ul>
                 </details>
               </>

@@ -328,9 +328,11 @@ async def traffic_history(db: DB, _: CurrentUser, group: GroupScope = None) -> l
     # Batas 10 Gbps per arah per OLT jauh di atas laju nyata tertinggi
     # (~0,5 Gbps) tapi membunuh nilai mustahil; arah yang di-glitch
     # diabaikan (NULL, tidak ikut SUM) sementara arah normalnya tetap
-    # terhitung. Akar masalah di kolektor (delta counter) dicatat
-    # sebagai follow-up terpisah — baris historis yang sudah buruk
-    # tetap butuh guard ini.
+    # terhitung. Akar masalah di kolektor SUDAH diperbaiki 2 Des 2026
+    # (_counter_rate di adapters/hsgq/snmp.py: counter reset -> 0.0,
+    # cap kecepatan interface) dan 93 baris historis sudah dibersihkan
+    # (backup traffic_history_glitch_backup_20261202) — guard ini tetap
+    # dipertahankan sebagai pertahanan berlapis.
     sane_in = case(
         (and_(TrafficHistory.traffic_in_mbps >= 0, TrafficHistory.traffic_in_mbps < 10000),
          TrafficHistory.traffic_in_mbps),

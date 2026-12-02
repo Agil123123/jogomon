@@ -257,7 +257,17 @@ async def get_olt(olt_id: uuid.UUID, db: DB, _: CurrentUser) -> OLTDetailOut:
             for row in (
                 await db.execute(
                     select(TrafficHistory)
-                    .where(TrafficHistory.olt_id == olt_id)
+                    .where(
+                        TrafficHistory.olt_id == olt_id,
+                        # Guard yang sama seperti dashboard: buang baris
+                        # glitch (> 10 Gbps per arah — mustahil di fleet ini,
+                        # semua uplink 1 Gbps). Akar masalah di kolektor
+                        # sudah diperbaiki 2 Des 2026 (_counter_rate di
+                        # adapters/hsgq/snmp.py) dan 93 baris historis
+                        # sudah dibersihkan; guard ini pertahanan berlapis.
+                        TrafficHistory.traffic_in_mbps < 10000,
+                        TrafficHistory.traffic_out_mbps < 10000,
+                    )
                     .order_by(TrafficHistory.timestamp.desc())
                     .limit(60)
                 )
