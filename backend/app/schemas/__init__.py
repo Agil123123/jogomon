@@ -957,9 +957,15 @@ class RenameOut(BaseModel):
 
 
 class DeleteIn(BaseModel):
-    """Hapus ONU (A4) — konfirmasi 2 lapis: ketik nama ONU."""
+    """Hapus ONU (A4) — konfirmasi 1 lapis di UI; confirm_name opsional.
 
-    confirm_name: str = Field(min_length=1, max_length=100, description="Ketik nama ONU persis seperti di database (server memverifikasi)")
+    Revisi 2 Des 20:54 (user): konfirmasi delete TIDAK perlu ketik nama.
+    Bila confirm_name diberikan (tidak kosong), server tetap memverifikasi
+    cocok dengan nama ONU di DB (case-insensitive) — tidak cocok -> 422.
+    Bila tidak diberikan / kosong, validasi dilewati.
+    """
+
+    confirm_name: str | None = Field(default=None, max_length=100, description="Opsional: nama ONU untuk verifikasi tambahan (bila diisi, harus cocok dengan nama di DB)")
 
 
 class DeleteOut(BaseModel):

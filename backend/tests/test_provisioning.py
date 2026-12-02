@@ -18,16 +18,21 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from fastapi import HTTPException  # noqa: E402
+from app.api.provisioning import _check_delete_confirm  # noqa: E402
 from app.models import OLT  # noqa: E402
-from app.schemas import RebootOut  # noqa: E402
+from app.schemas import DeleteIn, RebootOut  # noqa: E402
 from app.services import provisioning as prov_mod  # noqa: E402
 from app.services.crypto import encrypt  # noqa: E402
 from app.services.provisioning import (  # noqa: E402
     MAX_BATCH,
     HsgqProvisioningSession,
     ProvisioningError,
+    SaveFailedError,
+    _assert_whitelisted,
     _check_write_output,
     build_commands,
+    delete_onu_blocking,
     expected_after,
     is_sraten,
     onu_matches_conditions,
@@ -713,6 +718,157 @@ class TestRenameManual(unittest.TestCase):
         out = self._run_rename(save_code=1013, save_msg="seg-fail")
         self.assertEqual(out["result"], "failed")
         self.assertIn("1013", out["error"])
+
+
+class TestDeleteOnu(unittest.TestCase):
+    """A4: whitelist delete terpisah + deregister + verifikasi 2x."""
+
+    def test_deregister_rejected_by_write_whitelist(self):
+        # Gate 5: preset/reboot TIDAK BOLEH deregister.
+        with self.assertRaises(ProvisioningError):
+            _assert_whitelisted("deregister")
+        sess = HsgqProvisioningSession.__new__(HsgqProvisioningSession)
+        with self.assertRaises(ProvisioningError):
+            sess._run_write("deregister")
+
+    def test_deregister_accepted_only_by_delete_whitelist(self):
+        sess = HsgqProvisioningSession.__new__(HsgqProvisioningSession)
+        sess._run = lambda cmd, **kw: "ok"
+        self.assertEqual(sess._run_delete("deregister"), "ok")
+        self.assertEqual(sess._run_delete("save"), "ok")
+        # Perintah lain tetap ditolak di jalur delete.
+        with self.assertRaises(ProvisioningError):
+            sess._run_delete("reboot")
+        with self.assertRaises(ProvisioningError):
+            sess._run_delete('name "FOO"')
+
+    def test_onu_exists_on_pon_parsing(self):
+        sess = HsgqProvisioningSession.__new__(HsgqProvisioningSession)
+        sample = (
+            "ONU : 1\n"
+            " 1/1   Online  c0:d0:ff:0e:f8:70\n"
+            " 1/8   Online  80:f1:a8:b6:dc:b6\n"
+            " 1/10  Offline aa:bb:cc:dd:ee:ff\n"
+        )
+        sess._run = lambda cmd, **kw: sample
+        self.assertTrue(sess.onu_exists_on_pon(1, 1))
+        self.assertTrue(sess.onu_exists_on_pon(1, 8))
+        self.assertTrue(sess.onu_exists_on_pon(1, 10))
+        self.assertFalse(sess.onu_exists_on_pon(1, 2))
+        # "1/1" bukan prefix dari "1/11".
+        self.assertFalse(sess.onu_exists_on_pon(1, 11))
+        self.assertFalse(sess.onu_exists_on_pon(2, 1))
+
+    def _run_delete(self, read=None, dereg_exc=None, exists_seq=(False, False)):
+        """Jalankan delete_onu_blocking dengan sesi palsu.
+
+        exists_seq = (ada_di_cek1, ada_di_cek2). `time.sleep(10)` dimock
+        agar test tidak benar-benar menunggu 10 detik.
+        """
+        fake_sess = mock.MagicMock()
+        fake_sess.read_onu_config.return_value = (
+            read if read is not None else {"name": "ONU01/08", "status": "online"}
+        )
+        if dereg_exc is not None:
+            fake_sess.deregister_onu.side_effect = dereg_exc
+        else:
+            fake_sess.deregister_onu.return_value = "deregister ok"
+        fake_sess.onu_exists_on_pon.side_effect = list(exists_seq)
+        with mock.patch.object(prov_mod, "HsgqProvisioningSession") as MockSess, \
+             mock.patch.object(prov_mod.time, "sleep") as mock_sleep:
+            MockSess.return_value.__enter__.return_value = fake_sess
+            out = delete_onu_blocking(
+                olt=_olt(),
+                target={"pon_port": 1, "onu_index": 8},
+                performed_by="admin",
+            )
+        return out, fake_sess, mock_sleep
+
+    def test_delete_applied_stays_gone(self):
+        out, _sess, mock_sleep = self._run_delete(exists_seq=(False, False))
+        self.assertEqual(out["result"], "applied")
+        self.assertIsNone(out["error"])
+        self.assertFalse(out["detail"]["reregistered"])
+        self.assertTrue(out["detail"]["verify1_gone"])
+        self.assertTrue(out["detail"]["verify2_gone"])
+        self.assertIn("tidak muncul kembali", out["detail"]["note"])
+        mock_sleep.assert_called_once_with(10)
+
+    def test_delete_applied_reregistered(self):
+        # Hilang di cek 1, muncul lagi di cek 2 (masih tercolok).
+        out, _sess, _sleep = self._run_delete(exists_seq=(False, True))
+        self.assertEqual(out["result"], "applied")
+        self.assertTrue(out["detail"]["reregistered"])
+        self.assertIn("terdaftar ulang", out["detail"]["note"])
+        self.assertIn("cabut fisik", out["detail"]["note"])
+
+    def test_delete_not_found_skipped(self):
+        out, _sess, _sleep = self._run_delete(read={})
+        self.assertEqual(out["result"], "skipped")
+        self.assertIn("tidak ditemukan", out["error"])
+
+    def test_delete_failed_verify_still_present(self):
+        # ONU masih ada langsung sesudah deregister.
+        out, _sess, _sleep = self._run_delete(exists_seq=(True, True))
+        self.assertEqual(out["result"], "failed-verify")
+        self.assertIn("masih ada", out["error"])
+
+    def test_delete_save_failed(self):
+        out, _sess, _sleep = self._run_delete(
+            dereg_exc=SaveFailedError("Save gagal di Ngawen: (tanpa output)"))
+        self.assertEqual(out["result"], "failed")
+        self.assertIn("Save gagal", out["error"])
+
+    def test_delete_read_failed(self):
+        fake_sess = mock.MagicMock()
+        fake_sess.read_onu_config.side_effect = ProvisioningError("SSH putus")
+        with mock.patch.object(prov_mod, "HsgqProvisioningSession") as MockSess:
+            MockSess.return_value.__enter__.return_value = fake_sess
+            out = delete_onu_blocking(
+                olt=_olt(),
+                target={"pon_port": 1, "onu_index": 8},
+                performed_by="admin",
+            )
+        self.assertEqual(out["result"], "failed")
+        self.assertIn("baca konfigurasi gagal", out["error"])
+
+
+class TestDeleteConfirm(unittest.TestCase):
+    """A4 revisi 2 Des 20:54 (user): confirm_name opsional — konfirmasi
+    delete TIDAK perlu ketik nama. Bila diberikan, tetap divalidasi cocok
+    dengan nama ONU di DB (case-insensitive); bila tidak diberikan / kosong,
+    validasi dilewati."""
+
+    def test_delete_in_without_confirm_parses(self):
+        body = DeleteIn()
+        self.assertIsNone(body.confirm_name)
+
+    def test_delete_in_empty_confirm_parses(self):
+        body = DeleteIn(confirm_name="")
+        self.assertEqual(body.confirm_name, "")
+
+    def test_delete_in_with_confirm_parses(self):
+        body = DeleteIn(confirm_name="ONU01/08")
+        self.assertEqual(body.confirm_name, "ONU01/08")
+
+    def test_check_delete_confirm_correct_passes(self):
+        # Cocok case-insensitive.
+        _check_delete_confirm("ONU01/08", "onu01/08")
+
+    def test_check_delete_confirm_none_skips(self):
+        _check_delete_confirm("ONU01/08", None)
+
+    def test_check_delete_confirm_empty_skips(self):
+        _check_delete_confirm("ONU01/08", "")
+
+    def test_check_delete_confirm_whitespace_only_skips(self):
+        _check_delete_confirm("ONU01/08", "   ")
+
+    def test_check_delete_confirm_wrong_raises_422(self):
+        # Nama yang sengaja salah (tidak mungkin cocok) — guard menolak.
+        with self.assertRaises(HTTPException) as ctx:
+            _check_delete_confirm("ONU01/08", "NAMA-SALAH-XYZ")
+        self.assertEqual(ctx.exception.status_code, 422)
 
 
 if __name__ == "__main__":

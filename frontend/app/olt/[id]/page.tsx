@@ -8,7 +8,7 @@ import { OLTUplinkTrafficCard } from '@/components/olt/OLTUplinkTrafficCard';
 import { PONTrafficBreakdown } from '@/components/olt/PONTrafficBreakdown';
 import { useAuthStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
-import { deleteProvisioningOnu, fetchOLTDetail, fetchPONONUs, renameProvisioningOnu } from '@/lib/api';
+import { deleteProvisioningOnu, fetchOLTDetail, fetchPONONUs, rebootProvisioningOnu, renameProvisioningOnu } from '@/lib/api';
 import { OLTEditModal } from '@/components/olt/OLTEditModal';
 import {
   cn, formatDbm, formatPercent, formatTemp, formatUptime, formatTraffic,
@@ -48,11 +48,13 @@ export default function OLTDetailPage() {
   const [renameTarget, setRenameTarget] = useState<{ ponId: string; onu: ONUDetail } | null>(null);
   const [renameName, setRenameName] = useState('');
   const [renameBusy, setRenameBusy] = useState(false);
-  // Hapus ONU (A4) — konfirmasi 2 lapis: layer 1 = peringatan, layer 2 = ketik nama.
+  // Hapus ONU (A4) — konfirmasi 1 lapis (revisi 2 Des 20:54: tidak perlu ketik nama).
   const [deleteTarget, setDeleteTarget] = useState<{ ponId: string; onu: ONUDetail } | null>(null);
-  const [deleteLayer, setDeleteLayer] = useState<1 | 2>(1);
-  const [deleteConfirm, setDeleteConfirm] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
+  // Dropdown aksi ONU (Reboot / Rename / Delete) — fixed position agar tidak
+  // terpotong container scroll tabel; anchor = posisi tombol yang diklik.
+  const [menuAnchor, setMenuAnchor] = useState<{ top: number; left: number; ponId: string; onu: ONUDetail } | null>(null);
+  const [rebootBusy, setRebootBusy] = useState<string | null>(null);
   const [onuActionMsg, setOnuActionMsg] = useState<string | null>(null);
 
   useEffect(() => { hydrate(); }, [hydrate]);
@@ -140,24 +142,46 @@ export default function OLTDetailPage() {
     }
   };
 
-  // Hapus ONU (A4) — 2 lapis: layer 1 = peringatan, layer 2 = ketik nama.
+  // Reboot ONU (A1) — dari dropdown aksi; hanya untuk ONU online.
+  const submitReboot = async (ponId: string, onu: ONUDetail) => {
+    if (!window.confirm(`Reboot ONU ${onu.onu_id} (${onu.name || 'tanpa nama'})? ONU akan mati sebentar lalu online lagi.`)) return;
+    setRebootBusy(onu.id);
+    setOnuActionMsg(null);
+    try {
+      const r = await rebootProvisioningOnu(onu.id);
+      setOnuActionMsg(r.result === 'applied'
+        ? (r.note || `Perintah reboot terkirim ke ONU ${onu.onu_id} — verifikasi ONU kembali online di polling berikutnya.`)
+        : `Reboot ${r.result}: ${r.error || ''}`);
+      await reloadPonOnus(ponId);
+    } catch (e) {
+      setOnuActionMsg(e instanceof Error ? e.message : 'Gagal reboot ONU');
+    } finally {
+      setRebootBusy(null);
+    }
+  };
+
+  // Dropdown aksi ONU — buka menu di posisi tombol (fixed, tidak terpotong
+  // scroll tabel); buka ke atas bila ruang di bawah tidak cukup.
+  const openMenu = (e: React.MouseEvent<HTMLButtonElement>, ponId: string, onu: ONUDetail) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const menuH = 124;
+    const top = (r.bottom + menuH > window.innerHeight) ? Math.max(8, r.top - menuH - 4) : r.bottom + 4;
+    setMenuAnchor({ top, left: Math.max(8, r.right - 144), ponId, onu });
+    setOnuActionMsg(null);
+  };
+
+  // Hapus ONU (A4) — konfirmasi 1 lapis (tidak perlu ketik nama).
   const openDelete = (ponId: string, onu: ONUDetail) => {
     setDeleteTarget({ ponId, onu });
-    setDeleteLayer(1);
-    setDeleteConfirm('');
     setOnuActionMsg(null);
   };
 
   const submitDelete = async () => {
     if (!deleteTarget) return;
-    const typed = deleteConfirm.trim().toUpperCase();
-    const expected = (deleteTarget.onu.name || '').trim().toUpperCase();
-    if (!typed) { setOnuActionMsg('Ketik nama ONU untuk mengonfirmasi hapus.'); return; }
-    if (typed !== expected) { setOnuActionMsg('Nama yang diketik tidak cocok dengan nama ONU.'); return; }
     setDeleteBusy(true);
     setOnuActionMsg(null);
     try {
-      const r = await deleteProvisioningOnu(deleteTarget.onu.id, { confirm_name: deleteConfirm.trim() });
+      const r = await deleteProvisioningOnu(deleteTarget.onu.id);
       if (r.result === 'applied') {
         const note = r.reregistered
           ? ' ONU hilang sesaat lalu terdaftar ulang otomatis — cabut fisik bila ingin permanen.'
@@ -546,23 +570,15 @@ export default function OLTDetailPage() {
                                   <td className="text-text-muted font-mono text-xs">{timeAgo(onu.last_seen)}</td>
                                   {user?.role === 'admin' && (
                                     <td>
-                                      <div className="flex items-center gap-1.5">
-                                        <button
-                                          onClick={() => openRename(pon.id, onu)}
-                                          disabled={onu.status !== 'online'}
-                                          className="px-2 py-1 text-[0.68rem] rounded border border-white/10 bg-white/[0.03] text-text-secondary hover:text-noc-cyan hover:border-noc-cyan/40 transition-colors disabled:opacity-40"
-                                          title={onu.status !== 'online' ? 'Rename hanya untuk ONU online' : 'Rename ONU manual'}
-                                        >
-                                          Rename
-                                        </button>
-                                        <button
-                                          onClick={() => openDelete(pon.id, onu)}
-                                          className="px-2 py-1 text-[0.68rem] rounded border border-red-500/30 bg-red-500/10 text-red-300 hover:border-red-500/60 transition-colors"
-                                          title="Hapus ONU (deregister) — destruktif, konfirmasi 2 lapis"
-                                        >
-                                          Hapus
-                                        </button>
-                                      </div>
+                                      <button
+                                        onClick={(e) => openMenu(e, pon.id, onu)}
+                                        className="px-2.5 py-1 text-[0.68rem] rounded border border-white/10 bg-white/[0.03] text-text-secondary hover:text-noc-cyan hover:border-noc-cyan/40 transition-colors"
+                                        aria-haspopup="menu"
+                                        aria-expanded={menuAnchor?.onu.id === onu.id}
+                                        title="Aksi ONU: Reboot / Rename / Delete"
+                                      >
+                                        Aksi ▾
+                                      </button>
                                     </td>
                                   )}
                                 </tr>
@@ -635,7 +651,7 @@ export default function OLTDetailPage() {
           </div>
         </div>
       )}
-      {/* Modal Hapus ONU (A4) — konfirmasi 2 lapis, destruktif. */}
+      {/* Modal Hapus ONU (A4) — konfirmasi 1 lapis, destruktif (tidak perlu ketik nama). */}
       {deleteTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => !deleteBusy && setDeleteTarget(null)}>
           <div className="w-full max-w-md rounded-lg border border-red-500/30 bg-surface-1 p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
@@ -644,45 +660,63 @@ export default function OLTDetailPage() {
               <p>Nama: <span className="font-mono text-text-primary">{deleteTarget.onu.name || '— tanpa nama'}</span></p>
               <p>ONU: <span className="font-mono">{deleteTarget.onu.onu_id}</span> · Status: <span className="font-mono">{deleteTarget.onu.status}</span></p>
             </div>
-            {deleteLayer === 1 ? (
-              <>
-                <div className="mt-3 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-[0.8rem] text-amber-200">
-                  <p>• Internet pelanggan ONU ini akan <strong>putus</strong> (deregister dari OLT).</p>
-                  <p className="mt-1">• Kalau ONU masih tercolok, ONU akan <strong>terdaftar ulang otomatis dalam hitungan detik</strong> — hapus permanen butuh cabut fisik dulu.</p>
-                  <p className="mt-1">• Baris ONU di JOGO-MON tidak langsung hilang (dibersihkan pruning job). Aksi ini tercatat di audit dan tidak bisa dihapus.</p>
-                </div>
-                <div className="mt-4 flex items-center justify-end gap-2">
-                  <button onClick={() => !deleteBusy && setDeleteTarget(null)} className="btn-secondary">Batal</button>
-                  <button onClick={() => setDeleteLayer(2)} className="px-4 py-2 rounded bg-red-600 text-white text-sm font-medium hover:bg-red-500 transition-colors">Lanjut — ketik nama</button>
-                </div>
-              </>
-            ) : (
-              <>
-                <label className="mt-3 block text-xs font-medium text-text-secondary">
-                  Ketik nama ONU persis untuk mengonfirmasi: <span className="font-mono text-text-primary">{(deleteTarget.onu.name || '').trim().toUpperCase()}</span>
-                </label>
-                <input
-                  value={deleteConfirm}
-                  onChange={(e) => setDeleteConfirm(e.target.value.toUpperCase())}
-                  placeholder={(deleteTarget.onu.name || '').trim().toUpperCase()}
-                  className="noc-input mt-1 w-full font-mono"
-                  autoFocus
-                  disabled={deleteBusy}
-                />
-                <div className="mt-4 flex items-center justify-end gap-2">
-                  <button onClick={() => !deleteBusy && setDeleteLayer(1)} className="btn-secondary" disabled={deleteBusy}>Kembali</button>
-                  <button
-                    onClick={submitDelete}
-                    className="px-4 py-2 rounded bg-red-600 text-white text-sm font-medium hover:bg-red-500 transition-colors disabled:opacity-40"
-                    disabled={deleteBusy || deleteConfirm.trim().toUpperCase() !== (deleteTarget.onu.name || '').trim().toUpperCase()}
-                  >
-                    {deleteBusy ? 'Menghapus…' : 'Ya, Hapus'}
-                  </button>
-                </div>
-              </>
-            )}
+            <div className="mt-3 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-[0.8rem] text-amber-200">
+              <p>• Internet pelanggan ONU ini akan <strong>putus</strong> (deregister dari OLT).</p>
+              <p className="mt-1">• Kalau ONU masih tercolok, ONU akan <strong>terdaftar ulang otomatis dalam hitungan detik</strong> — hapus permanen butuh cabut fisik dulu.</p>
+              <p className="mt-1">• Baris ONU di JOGO-MON tidak langsung hilang (dibersihkan pruning job). Aksi ini tercatat di audit dan tidak bisa dihapus.</p>
+            </div>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button onClick={() => !deleteBusy && setDeleteTarget(null)} className="btn-secondary" disabled={deleteBusy}>Batal</button>
+              <button
+                onClick={submitDelete}
+                className="px-4 py-2 rounded bg-red-600 text-white text-sm font-medium hover:bg-red-500 transition-colors disabled:opacity-40"
+                disabled={deleteBusy}
+              >
+                {deleteBusy ? 'Menghapus…' : 'Ya, Hapus'}
+              </button>
+            </div>
           </div>
         </div>
+      )}
+
+      {/* Dropdown aksi ONU (Reboot / Rename / Delete) — fixed position. */}
+      {menuAnchor && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setMenuAnchor(null)} />
+          <div
+            className="fixed z-50 w-36 overflow-hidden rounded-md border border-white/10 bg-surface-1 shadow-xl"
+            style={{ top: menuAnchor.top, left: menuAnchor.left }}
+            role="menu"
+            aria-label={`Aksi ONU ${menuAnchor.onu.onu_id}`}
+          >
+            <button
+              role="menuitem"
+              disabled={menuAnchor.onu.status !== 'online' || rebootBusy === menuAnchor.onu.id}
+              onClick={() => { const a = menuAnchor; setMenuAnchor(null); submitReboot(a.ponId, a.onu); }}
+              className="block w-full px-3 py-2 text-left text-[0.78rem] text-text-secondary hover:bg-white/[0.06] hover:text-noc-cyan transition-colors disabled:opacity-40"
+              title={menuAnchor.onu.status !== 'online' ? 'Reboot hanya untuk ONU online' : 'Reboot ONU'}
+            >
+              Reboot
+            </button>
+            <button
+              role="menuitem"
+              disabled={menuAnchor.onu.status !== 'online'}
+              onClick={() => { const a = menuAnchor; setMenuAnchor(null); openRename(a.ponId, a.onu); }}
+              className="block w-full px-3 py-2 text-left text-[0.78rem] text-text-secondary hover:bg-white/[0.06] hover:text-noc-cyan transition-colors disabled:opacity-40"
+              title={menuAnchor.onu.status !== 'online' ? 'Rename hanya untuk ONU online' : 'Rename ONU manual'}
+            >
+              Rename
+            </button>
+            <button
+              role="menuitem"
+              onClick={() => { const a = menuAnchor; setMenuAnchor(null); openDelete(a.ponId, a.onu); }}
+              className="block w-full px-3 py-2 text-left text-[0.78rem] text-red-300 hover:bg-red-500/10 transition-colors"
+              title="Hapus ONU (deregister) — destruktif"
+            >
+              Delete
+            </button>
+          </div>
+        </>
       )}
     </MainLayout>
   );

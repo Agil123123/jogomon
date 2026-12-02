@@ -778,8 +778,16 @@ export async function applyProvisioningPreset(presetId: string, onuIds: string[]
   });
 }
 
-export async function rebootProvisioningOnu(onuId: string): Promise<{ onu_id: string; pon_label: string; onu_index: number; onu_name: string | null; result: string; error: string | null }> {
+export async function rebootProvisioningOnu(onuId: string): Promise<{ onu_id: string; pon_label: string; onu_index: number; onu_name: string | null; result: string; error: string | null; note?: string | null }> {
   return apiFetch(`/provisioning/onu/${onuId}/reboot`, { method: 'POST' });
+}
+
+export async function renameProvisioningOnu(onuId: string, body: { name: string; description?: string | null }): Promise<{ onu_id: string; pon_label: string; onu_index: number; onu_name: string | null; onu_name_old: string | null; onu_name_new: string | null; result: string; error: string | null }> {
+  return apiFetch(`/provisioning/onu/${onuId}/rename`, { method: 'POST', body: JSON.stringify(body) });
+}
+
+export async function deleteProvisioningOnu(onuId: string, body: { confirm_name?: string } = {}): Promise<{ onu_id: string; pon_label: string; onu_index: number; onu_name: string | null; result: string; error: string | null; reregistered?: boolean | null; note?: string | null }> {
+  return apiFetch(`/provisioning/onu/${onuId}/delete`, { method: 'POST', body: JSON.stringify(body) });
 }
 
 export async function fetchProvisioningAudit(filters: { preset_id?: string; olt_id?: string; onu_id?: string; result?: string; limit?: number } = {}): Promise<ProvisioningAuditRow[]> {

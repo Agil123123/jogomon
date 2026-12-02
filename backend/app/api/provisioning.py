@@ -929,6 +929,24 @@ async def rename_onu(
 # --------------------------------------------------------------------------
 
 
+def _check_delete_confirm(db_name: str | None, confirm: str | None) -> None:
+    """Validasi nama konfirmasi hapus (A4).
+
+    confirm_name opsional (revisi 2 Des 20:54, user: tidak perlu ketik
+    nama). Bila confirm diberikan (tidak kosong), harus cocok dengan nama
+    ONU di DB (case-insensitive) — tidak cocok -> 422. Bila tidak
+    diberikan / kosong, validasi dilewati.
+    """
+    c = (confirm or "").strip().upper()
+    if not c:
+        return
+    if c != (db_name or "").strip().upper():
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Nama konfirmasi tidak cocok (diharapkan {db_name!r}).",
+        )
+
+
 @router.post("/onu/{onu_id}/delete", response_model=DeleteOut)
 async def delete_onu(
     db: DB,
@@ -936,12 +954,13 @@ async def delete_onu(
     onu_id: uuid.UUID,
     body: DeleteIn,
 ) -> DeleteOut:
-    """Hapus (deregister) satu ONU. Destruktif — konfirmasi 2 lapis.
+    """Hapus (deregister) satu ONU. Destruktif — konfirmasi 1 lapis.
 
-    Lapisan 1 = modal konfirmasi di UI (menampilkan nama/PON/status +
-    peringatan auto-re-register + internet pelanggan putus).
-    Lapisan 2 = ketik nama ONU (body.confirm_name); server memverifikasi
-    cocok dengan nama ONU di DB (case-insensitive) — tidak cocok -> 422.
+    Modal konfirmasi di UI menampilkan nama/PON/status + peringatan
+    auto-re-register + internet pelanggan putus. confirm_name opsional
+    (revisi 2 Des 20:54): bila diberikan, server memverifikasi cocok
+    dengan nama ONU di DB (case-insensitive) — tidak cocok -> 422; bila
+    tidak diberikan / kosong, validasi dilewati.
 
     TIDAK ada gate online-only (ONU offline justru kasus umum). SATU ONU
     per aksi — tidak ada batch delete (tidak ada endpoint batch; path hanya
@@ -961,19 +980,8 @@ async def delete_onu(
     onu, pon_port, pon_slot, olt = row
     _reject_sraten(olt)
     _require_hsgq_epon(olt)
-    # Lapisan 2: nama konfirmasi harus cocok dengan nama ONU di DB.
-    db_name = (onu.name or "").strip().upper()
-    confirm = (body.confirm_name or "").strip().upper()
-    if not confirm:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "Nama konfirmasi wajib diisi (ketik nama ONU untuk mengonfirmasi hapus).",
-        )
-    if confirm != db_name:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            f"Nama konfirmasi tidak cocok (diharapkan {onu.name!r}).",
-        )
+    # confirm_name opsional: hanya divalidasi bila diberikan (tidak kosong).
+    _check_delete_confirm(onu.name, body.confirm_name)
     target = {
         "onu_id": onu.id,
         "pon_label": f"{pon_slot}/{pon_port}",
