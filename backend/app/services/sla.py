@@ -1,25 +1,27 @@
-"""SLA/QoS dari tabel `alarms` — uptime, downtime, MTTR, insiden.
+"""SLA/QoS dari tabel `alarms` — uptime, waktu mati, rata-rata perbaikan,
+jumlah kejadian putus.
 
-Definisi (lengkap di ~/workspace/sla-report/DESIGN.md; ringkasnya juga
-ditampilkan di UI):
-- Downtime per ONU = gabungan (union) interval LOS miliknya sendiri +
-  LOS level-PON untuk PON-nya + `olt_unreachable` untuk OLT-nya, di-clip
-  ke periode. Interval yang tumpang tindih digabung supaya tidak dihitung
-  dua kali.
-- Uptime % = (periode - downtime) / periode. Penyebut = panjang periode
-  penuh untuk semua ONU di fleet saat ini (`onus.created_at` tidak bisa
-  dipakai — collector membuat ulang baris, jadi tidak bisa tahu kapan ONU
+Cara hitung (lengkap di ~/workspace/sla-report/DESIGN.md; ringkasnya juga
+ditampilkan di UI, pakai bahasa yang mudah dibaca):
+- Waktu mati per ONU = gabungan interval LOS miliknya sendiri + LOS
+  level-PON untuk PON-nya + `olt_unreachable` untuk OLT-nya, dibatasi ke
+  periode yang dipilih. Interval yang waktunya bersamaan digabung supaya
+  tidak dihitung dua kali.
+- Uptime % = (periode - waktu mati) / periode. Dihitung dari periode penuh
+  untuk semua ONU di fleet saat ini (`onus.created_at` tidak bisa dipakai
+  — collector membuat ulang baris, jadi tidak bisa tahu kapan ONU
   benar-benar ditambah).
-- MTTR = mean DAN median (closed_at - created_at) atas alarm LOS yang
-  TUTUP dalam periode (waktu sampai CLOSE, bukan sampai ACK). Alarm aktif
-  tidak masuk.
-- Insiden = baris alarm (satu baris = satu insiden). PON down = 1 insiden,
-  OLT down = 1 insiden. `occurrence_count` tidak dikali.
-- high_attenuation = "degraded", BUKAN downtime (ONU tetap online).
+- Rata-rata perbaikan = mean DAN median (closed_at - created_at) atas alarm
+  LOS yang TUTUP dalam periode (waktu sampai pulih, bukan sampai ada yang
+  menanggapi). Alarm yang masih aktif tidak masuk.
+- Kejadian = baris alarm (satu baris = satu kejadian). PON mati = 1
+  kejadian, OLT mati = 1 kejadian. `occurrence_count` tidak dikali.
+- high_attenuation = "sinyal lemah", BUKAN waktu mati (ONU tetap online).
   Dilaporkan terpisah.
 - Koreksi alarm aktif: kalau alarm LOS masih aktif dan `onus.last_seen`
-  ada + lebih tua dari `created_at`, pakai `last_seen` sebagai awal outage
-  (alarm di-raise ulang massal 25 Nov 2026 saat evaluator di-restart).
+  ada + lebih tua dari `created_at`, pakai `last_seen` sebagai awal waktu
+  mati (alarm sempat dibuat ulang massal 25 Nov 2026 saat evaluator
+  di-restart).
 
 Tidak ada tabel DB baru — agregasi live dari `alarms` (84 ribu baris).
 Fungsi-fungsi di sini murni (tidak menyentuh DB) kecuali `compute_sla`,
@@ -45,8 +47,28 @@ WIB = ZoneInfo("Asia/Jakarta")
 # Alasan LOS yang tidak tercatat (alarm dari sebelum wiring
 # disconnect_reason, 25 Nov 2026, atau collector tidak tahu alasannya).
 REASON_UNKNOWN = "(tanpa alasan tercatat)"
-REASON_PON_DOWN = "pon_down (port PON mati)"
-REASON_OLT_DOWN = "olt_unreachable (OLT mati)"
+REASON_PON_DOWN = "PON mati (pon_down)"
+REASON_OLT_DOWN = "OLT tidak terjangkau (olt_unreachable)"
+
+# Label yang mudah dibaca untuk kode alasan putus (disconnect_reason).
+# Format: "arti dalam bahasa sehari-hari (kode asli)" — kodenya tetap
+# ditampilkan supaya yang teknis tetap bisa mencocokkan ke alarm.
+REASON_LABELS = {
+    "dying_gasp": "Listrik mati (dying gasp)",
+    "laser_out": "Fiber putus / LOS (laser out)",
+    "timeout": "Timeout — ONU tidak merespons",
+    "onu_dereg": "ONU lepas registrasi (onu_dereg)",
+    "manual_reboot": "Reboot manual (manual_reboot)",
+    "pon_down": REASON_PON_DOWN,
+    "olt_unreachable": REASON_OLT_DOWN,
+}
+
+
+def reason_label(raw: str | None) -> str:
+    """Ubah kode alasan putus menjadi label yang mudah dibaca."""
+    if not raw:
+        return REASON_UNKNOWN
+    return REASON_LABELS.get(raw, raw)
 
 # ONU dengan downtime di atas ambang ini dicurigai idle/nonaktif,
 # bukan pelanggan yang sedang komplain.
@@ -273,7 +295,7 @@ async def compute_sla(
                         last_seen_corrected += 1
                 iv = _clip(begin, effective_end, start, end)
                 if iv:
-                    key = reason or REASON_UNKNOWN
+                    key = reason_label(reason)
                     per_onu_los[oid].append((iv, key))
                     reason_incidents[key] += 1
                     reason_intervals[key].append((oid, iv))
@@ -551,35 +573,41 @@ async def compute_sla(
     by_reason.sort(key=lambda x: x["downtime_seconds"], reverse=True)
 
     notes = [
-        "Downtime = LOS (per-ONU + level-PON + OLT mati), di-clip ke periode; "
-        "interval tumpang tindih digabung supaya tidak dihitung dua kali.",
-        "MTTR = waktu sampai CLOSE (pulih), bukan sampai ACK; dilaporkan mean dan "
-        "median karena distribusinya miring (kebanyakan insiden cuma flap ~2 menit).",
-        "high_attenuation (Rx jelek) dilaporkan terpisah sebagai 'waktu degraded' "
-        "— ONU tetap online, jadi bukan downtime.",
-        "Uptime memakai penyebut periode penuh untuk semua ONU di fleet saat ini; "
-        "onus.created_at tidak bisa dipakai (collector membuat ulang baris), jadi "
-        "ONU yang baru ditambah di tengah periode terlihat sedikit lebih bagus. "
-        "ONU yang dihapus sebelum query (cleanup baris stale) ikut hilang bersama "
-        "alarmnya.",
-        "Jumlah insiden per-ONU tidak dijumlahkan menjadi total fleet: satu outage "
-        "PON/OLT = satu insiden fleet tapi mengenai banyak ONU.",
-        "'OLT mati' (olt_unreachable) dihitung sebagai downtime untuk semua ONU di "
-        "OLT itu — poller benar-benar tidak bisa mencapai OLT (0 sukses dari "
-        "257.636 percobaan Ngawen 7 Okt–21 Nov). Angka 'uptime tanpa OLT-mati' "
-        "menunjukkan reliabilitas level-ONU terpisah dari outage OLT.",
-        "Angka sebelum 25 Nov 2026 dihitung dari cakupan polling yang lebih kecil "
-        "(~320 ONU/hari vs ~3.000 sesudahnya), jadi downtime/insiden sebelum tanggal "
-        "itu kemungkinan undercount. Angka 7 hari terakhir adalah gambaran paling "
-        "akurat kondisi saat ini.",
-        "Downtime per alasan diatribusikan ke alasan dominan tiap ONU, supaya "
-        "jumlah breakdown = total downtime fleet secara persis.",
+        "Waktu mati dihitung dari saat pelanggan putus sampai pulih. Termasuk "
+        "saat satu PON mati atau satu OLT mati. Kalau ada dua alarm yang "
+        "waktunya bersamaan, dihitung sekali saja. Hanya waktu di dalam "
+        "periode yang dipilih yang dihitung.",
+        "Rata-rata waktu perbaikan dihitung dari waktu putus sampai pulih "
+        "(bukan sampai ada yang menanggapi). Ditampilkan rata-rata dan nilai "
+        "tengah, karena kebanyakan kejadian cuma putus sebentar (~2 menit), "
+        "tapi ada juga yang berhari-hari.",
+        "Sinyal lemah (Rx jelek) dilaporkan terpisah sebagai 'waktu sinyal "
+        "lemah' — pelanggannya masih online, jadi bukan waktu mati.",
+        "Uptime dihitung dari periode penuh untuk semua ONU yang ada sekarang. "
+        "ONU yang baru ditambah di tengah periode akan terlihat sedikit lebih "
+        "bagus (karena dihitung seolah-olah sudah ada sejak awal periode). "
+        "ONU yang sudah dihapus tidak ikut dihitung lagi.",
+        "Jumlah kejadian per-ONU tidak bisa dijumlahkan menjadi total fleet: "
+        "satu kali PON atau OLT mati dihitung satu kejadian, tapi mengenai "
+        "banyak ONU sekaligus.",
+        "Saat OLT tidak bisa dihubungi, semua ONU di OLT itu dihitung mati — "
+        "karena JOGO-MON tidak bisa melihat mereka. (Contoh: Ngawen 7 Okt–21 "
+        "Nov, poller mencoba 257.636 kali dan tidak ada yang berhasil.) Angka "
+        "'Uptime tanpa OLT mati' menunjukkan seberapa andal fiber dan ONU-nya "
+        "saja, tanpa pengaruh OLT yang tidak bisa dihubungi.",
+        "Angka sebelum 25 Nov 2026 dihitung dari pantauan yang lebih sedikit "
+        "(~320 ONU/hari, sekarang ~3.000/hari), jadi waktu mati dan jumlah "
+        "kejadian sebelum tanggal itu kemungkinan kurang lengkap. Angka 7 hari "
+        "terakhir adalah gambaran paling akurat kondisi saat ini.",
+        "Waktu mati per penyebab dihitung dari penyebab yang paling lama "
+        "dialami tiap ONU, supaya jumlahnya sama persis dengan total waktu "
+        "mati fleet.",
     ]
     if last_seen_corrected:
         notes.append(
-            f"Koreksi last_seen diterapkan ke {last_seen_corrected} alarm LOS aktif "
-            "(awal outage diambil dari terakhir online, karena alarm di-raise ulang "
-            "massal 25 Nov 2026)."
+            f"Untuk {last_seen_corrected} alarm LOS yang masih aktif, awal waktu "
+            "matinya diambil dari terakhir kali ONU terlihat online (karena alarm "
+            "sempat dibuat ulang massal pada 25 Nov 2026)."
         )
     if group:
         notes.append(f"Cakupan: area {group} saja.")
