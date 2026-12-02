@@ -47,6 +47,7 @@ import asyncio
 import base64
 import logging
 import re
+import time
 import urllib.error
 import urllib.request
 
@@ -58,6 +59,18 @@ logger = logging.getLogger(__name__)
 
 _TOTAL_BUDGET = 60.0
 _HTTP_TIMEOUT = 10
+
+# Retry error transien (2 Des 2026 — Gantiwarno): web server GoAhead HIOSO
+# kadang menolak request yang sah dengan HTTP 401 sesaat (~13% poll gagal
+# 401, padahal probe 10x berurutan + 3x konkuren sesudahnya 100% HTTP 200).
+# Tanpa retry, satu 401 menandai OLT offline + membuka alarm, padahal OLT
+# sehat dan poll berikutnya sukses. 3 percobaan (2 retry) x 2 detik jeda
+# menurunkan peluang gagal dari ~13% menjadi ~0,2% (0,13^3).
+_RETRY_ATTEMPTS = 3
+_RETRY_DELAY = 2.0
+# Kode HTTP yang layak di-retry (transien). 403 (forbidden — kredensial salah)
+# dan 404 (tidak ditemukan — permanen) TIDAK di-retry.
+_RETRYABLE_HTTP = frozenset({401, 408, 429, 500, 502, 503, 504})
 
 _SYSINFO_RE = re.compile(
     r"var\s+sysInfo\s*=\s*new\s+Array\((.*?)\);", re.DOTALL
@@ -119,25 +132,53 @@ class HiosoWebCollector:
 
     # -- HTTP plumbing (blocking, dijalankan via to_thread) --
     def _get(self, path: str) -> str:
-        """GET satu halaman .asp dengan Basic Auth. Kembalikan body sebagai teks."""
+        """GET satu halaman .asp dengan Basic Auth. Kembalikan body sebagai teks.
+
+        Retry error transien (401/408/429/5xx + gagal jaringan): web server
+        GoAhead HIOSO kadang menolak request yang sah dengan 401 sesaat.
+        403/404 dan error tak terduga TIDAK di-retry (bukan transien).
+        """
         req = urllib.request.Request(
             self._base + path,
             headers={"Authorization": self._auth, "User-Agent": "JOGO-MON/1.0"},
         )
-        try:
-            with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
-                return resp.read().decode("utf-8", "replace")
-        except urllib.error.HTTPError as exc:
-            raise CollectorError(
-                f"{self._name}: Web HTTP {exc.code} {path}"
-            ) from exc
-        except Exception as exc:
-            raise CollectorError(f"{self._name}: Web {path} gagal: {exc}") from exc
+        for attempt in range(1, _RETRY_ATTEMPTS + 1):
+            try:
+                with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
+                    return resp.read().decode("utf-8", "replace")
+            except urllib.error.HTTPError as exc:
+                if exc.code in _RETRYABLE_HTTP and attempt < _RETRY_ATTEMPTS:
+                    logger.warning(
+                        "Web poll %s (HIOSO): %s HTTP %s (percobaan %d/%d), retry %.0f dtk",
+                        self._name, path, exc.code, attempt, _RETRY_ATTEMPTS, _RETRY_DELAY,
+                    )
+                    time.sleep(_RETRY_DELAY)
+                    continue
+                raise CollectorError(
+                    f"{self._name}: Web HTTP {exc.code} {path}"
+                ) from exc
+            except urllib.error.URLError as exc:
+                if attempt < _RETRY_ATTEMPTS:
+                    logger.warning(
+                        "Web poll %s (HIOSO): %s gagal jaringan (%s, percobaan %d/%d), retry %.0f dtk",
+                        self._name, path, exc.reason, attempt, _RETRY_ATTEMPTS, _RETRY_DELAY,
+                    )
+                    time.sleep(_RETRY_DELAY)
+                    continue
+                raise CollectorError(f"{self._name}: Web {path} gagal: {exc}") from exc
+            except Exception as exc:
+                raise CollectorError(f"{self._name}: Web {path} gagal: {exc}") from exc
+        # Tidak terjangkau (loop selalu raise di percobaan terakhir).
+        raise CollectorError(f"{self._name}: Web {path} gagal setelah {_RETRY_ATTEMPTS}x")
 
     def _collect_blocking(self) -> OLTSnapshot:
         snap = OLTSnapshot(protocol=self.protocol, reachable=True)
 
         # Identitas perangkat (best-effort: gagal parse tidak menggagalkan ONU).
+        # JUGA best-effort kalau /system.asp tetap gagal setelah retry (2 Des 2026:
+        # 401 transien di /system.asp sempat membatalkan seluruh poll padahal daftar
+        # ONU-nya bisa diambil — firmware/uptime/CPU dibiarkan None, poll lanjut).
+        # Yang fatal hanya kalau daftar ONU-nya sendiri gagal.
         try:
             info = self._parse_sysinfo(self._get("/system.asp"))
             model = info.get(3) or ""
@@ -151,8 +192,11 @@ class HiosoWebCollector:
             snap.uptime = self._parse_duration(info.get(8))
             snap.cpu_usage = self._fnum(info.get(11))
             snap.memory_usage = self._fnum(info.get(12))
-        except CollectorError:
-            raise
+        except CollectorError as exc:
+            logger.warning(
+                "Web poll %s (HIOSO): system.asp gagal (%s), lanjut ambil daftar ONU",
+                self._name, exc,
+            )
         except Exception as exc:  # noqa: BLE001 — identitas gagal, ONU tetap dicoba
             logger.warning("Web poll %s (HIOSO): system.asp gagal diparse: %s", self._name, exc)
 
