@@ -421,7 +421,14 @@ async def _run_pruning_subprocess() -> dict:
         "ONU_PRUNE_AUTO_APPLY",
         str(getattr(settings, "onu_prune_auto_apply", False)),
     ).lower() in ("1", "true", "yes", "on")
-    cmd = [sys.executable, "-m", "app.services.onu_pruning", "--live"]
+    cmd = [
+        sys.executable,
+        "-m",
+        "app.services.onu_pruning",
+        "--live",
+        "--mode",
+        "scheduled",
+    ]
     if auto_apply:
         cmd.append("--apply")
     started = datetime.now(timezone.utc)
