@@ -130,6 +130,10 @@ AUTO_APPLY = os.environ.get(
 ).lower() in ("1", "true", "yes", "on")
 # Jeda antar OLT saat fetch (detik) — jangan membanjiri perangkat.
 PACE_SECONDS = 0.5
+
+# Jumlah ONU per statement DELETE (lihat CATATAN 2 di backup_and_delete).
+# Satu statement 20 ONU terbukti timeout 600 dtk di Gumulan (run 07315dae).
+DELETE_ONU_CHUNK = 5
 # Budget fetch per OLT (detik) — kolektor punya timeout sendiri; ini pengaman
 # supaya satu OLT yang menggantung tidak menahan seluruh run.
 FETCH_BUDGET_SECONDS = 120.0
@@ -446,14 +450,27 @@ async def backup_and_delete(
     apply kedua terpaksa dihentikan setelah 77 ONU) daripada cascade
     langsung (apply pertama: 231 ONU dalam ~7 menit). Explicit delete itu
     DIHAPUS lagi; cascade + timeout 600 dtk adalah pendekatan yang benar.
+    CATATAN 2 (run 07315dae, Gumulan 20 ONU): satu statement
+    `DELETE FROM onus WHERE id IN (20 UUID)` MASIH timeout di 600 dtk —
+    cascade 20 ONU sekaligus terlalu berat. Perbaikan: DELETE dipecah jadi
+    chunk 5 ONU per statement (`DELETE_ONU_CHUNK`). statement_timeout
+    dihitung PER STATEMENT, jadi tiap chunk 5 ONU punya budget sendiri.
+    CATATAN 3 (run apply kelima, Gumulan): chunk 5 ONU pun MASIH timeout
+    di 600 dtk — cascade riwayat optik Gumulan jauh lebih berat dari OLT
+    lain (satu chunk 5 ONU >9 menit). Timeout per-statement dinaikkan jadi
+    1800 dtk (30 menit) agar chunk 5 ONU punya cukup headroom. Bila ini
+    masih gagal, akar masalahnya adalah volume riwayat optik Gumulan
+    (bukan kode pruning) — perlu job pembersihan riwayat terpisah atau
+    retensi/partitioning tabel `onu_optical_history` (di luar scope).
     """
     to_delete = candidates[:max_per_olt]
     if not to_delete:
         return 0, []
     ids = tuple(c.onu_uuid for c in to_delete)
     ids_param = bindparam("ids", expanding=True)
-    # Timeout 10 menit hanya untuk transaksi ini (lihat docstring di atas).
-    await db.execute(text("SET LOCAL statement_timeout = '600s'"))
+    # Timeout 30 menit hanya untuk transaksi ini (lihat CATATAN 3 di atas).
+    # Poller global tetap 60 dtk.
+    await db.execute(text("SET LOCAL statement_timeout = '1800s'"))
     # Backup alarm yang menempel pada ONU kandidat (sebelum cascade).
     await db.execute(
         text(
@@ -469,7 +486,12 @@ async def backup_and_delete(
         ).bindparams(bindparam("ids", expanding=True)),
         {"ids": ids},
     )
-    await db.execute(delete(ONU).where(ONU.id.in_(ids)))
+    # DELETE dipecah per chunk 5 ONU — tiap statement punya budget 600 dtk
+    # sendiri (lihat CATATAN 2 di docstring). Satu statement 20 ONU terbukti
+    # timeout di Gumulan (run 07315dae).
+    for i in range(0, len(ids), DELETE_ONU_CHUNK):
+        chunk = ids[i : i + DELETE_ONU_CHUNK]
+        await db.execute(delete(ONU).where(ONU.id.in_(chunk)))
     now = _now()
     for c in to_delete:
         db.add(
