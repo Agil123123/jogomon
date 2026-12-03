@@ -215,7 +215,7 @@ class TestBackupAndDeleteEmpty(unittest.TestCase):
 
         n, ids = asyncio.run(
             prune.backup_and_delete(
-                db, run_id=uuid.uuid4(), olt=_olt(), candidates=[],
+                db, run_id=uuid.uuid4(), olt_id=uuid.uuid4(), candidates=[],
                 onu_backup_table="onus_prune_backup_20261203",
                 alarm_backup_table="alarms_prune_backup_20261203",
                 max_per_olt=20,
@@ -259,6 +259,9 @@ class TestDryRunNeverDeletes(unittest.TestCase):
         async def _rollback():
             return None
 
+        async def _refresh(olt_):
+            return None
+
         async def fake_execute(stmt, *args, **kwargs):
             # Catat statement apa pun yang dieksekusi (untuk audit).
             try:
@@ -275,6 +278,7 @@ class TestDryRunNeverDeletes(unittest.TestCase):
         db.flush.side_effect = _flush
         db.commit.side_effect = _commit
         db.rollback.side_effect = _rollback
+        db.refresh.side_effect = _refresh
         db.execute.side_effect = fake_execute
         return db
 
@@ -340,6 +344,158 @@ class TestDryRunNeverDeletes(unittest.TestCase):
             any("PRUNE_BACKUP" in s for s in stmts),
             f"dry-run menyentuh tabel backup: {db._executed}",
         )
+
+
+class TestRunCycleMissingGreenlet(unittest.TestCase):
+    """Reproduksi insiden run 76620b1d (3 Des 2026).
+
+    Skenario: apply (dry_run=False) 2 OLT. OLT-A punya kandidat ONU yang
+    menempel alarm + riwayat optik besar; DELETE-nya timeout (QueryCanceled)
+    -> rollback meng-expire objek ORM `olt` yang sudah dimuat sekali di awal
+    run. OLT-B kemudian mengakses `olt.name` yang sudah expired -> SQLAlchemy
+    async melempar MissingGreenlet.
+
+    KODE LAMA: baris `OltPruneResult(olt_id=olt.id, olt_name=olt.name, ...)`
+    ada DI LUAR try per-OLT, jadi MissingGreenlet merambat ke outer except
+    dan menggagalkan SELURUH run (4 OLT tidak terproses, status failed).
+
+    KODE BARU: konstruksi result + akses `olt.name` DI DALAM try, dan
+    except handler memakai variabel lokal `olt_name` (bukan `olt.name`).
+    MissingGreenlet hanya menandai OLT-B error; run selesai dan
+    `summary.error` tetap None.
+    """
+
+    def _expiring_olt(self, name, **kw):
+        from sqlalchemy.exc import MissingGreenlet
+
+        class _ExpiringOlt:
+            def __init__(self, nm):
+                self.id = kw.get("id", uuid.uuid4())
+                self._name = nm
+                self._expired = False
+                self.ip_address = kw.get("ip_address", "10.0.0.1")
+                self.status = kw.get("status", DeviceStatus.ONLINE)
+                self.last_poll = kw.get("last_poll", _now())
+
+            @property
+            def name(self):
+                if self._expired:
+                    raise MissingGreenlet(
+                        "greenlet_spawn has not been called; can't call "
+                        "await_only() here. Was IO attempted in an "
+                        "unexpected place?"
+                    )
+                return self._name
+
+            @name.setter
+            def name(self, value):
+                self._name = value
+
+            def expire(self):
+                self._expired = True
+
+        return _ExpiringOlt(name)
+
+    def test_apply_tetap_selesai_setelah_timeout_dan_expired_olt(self):
+        import asyncio
+
+        # Timeout statement asyncpg dibungkus SQLAlchemy jadi OperationalError
+        # (tidak ada sqlalchemy.exc.QueryCanceledError).
+        from sqlalchemy.exc import OperationalError
+
+        olt_a = self._expiring_olt("OLT-A DANGURAN", ip_address="10.2.1.2")
+        olt_b = self._expiring_olt("OLT-B GANTIWARNO", ip_address="10.2.1.3")
+        olts = [olt_a, olt_b]
+
+        # Tiap OLT: DB punya 3 baris, snapshot live hanya 2 -> 1 kandidat.
+        def _rows():
+            return [
+                _row(1, last_seen=_now() - timedelta(minutes=2)),
+                _row(2, last_seen=_now() - timedelta(minutes=2)),
+                _row(3, status="offline",
+                     last_seen=_now() - timedelta(days=5)),
+            ]
+
+        snap = _snap([(0, 1, 1), (0, 1, 2)])
+        db = mock.MagicMock()
+        executed: list[str] = []
+        added: list[object] = []
+
+        async def _flush():
+            from app.models import OnuPruningRun
+
+            for obj in added:
+                if isinstance(obj, OnuPruningRun) and getattr(obj, "id", None) is None:
+                    obj.id = uuid.uuid4()
+
+        async def _commit():
+            return None
+
+        async def _rollback():
+            # Meniru efek rollback setelah DELETE timeout: objek ORM yang
+            # sudah dimuat di-expire -> akses atribut berikutnya MissingGreenlet.
+            olt_b.expire()
+            return None
+
+        async def _refresh(olt_):
+            # run_cycle memanggil db.refresh(olt) di awal tiap iterasi untuk
+            # menyegarkan atribut ORM pasca-rollback. Di test ini refresh
+            # adalah no-op (objek _ExpiringOlt tidak benar-benar di-refresh),
+            # tapi TIDAK me-reset flag expired — supaya simulasi tetap jalan.
+            return None
+
+        async def fake_execute(stmt, *args, **kwargs):
+            try:
+                executed.append(str(stmt))
+            except Exception:
+                executed.append("?")
+            res = mock.MagicMock()
+            s = str(stmt)
+            if "FROM olts" in s:
+                res.scalars.return_value.all.return_value = olts
+            return res
+
+        db.add.side_effect = lambda obj: added.append(obj)
+        db.flush.side_effect = _flush
+        db.commit.side_effect = _commit
+        db.rollback.side_effect = _rollback
+        db.refresh.side_effect = _refresh
+        db.execute.side_effect = fake_execute
+
+        async def fake_load(db_, olt_id):
+            return _rows()
+
+        async def fake_fetch(olt_):
+            return snap
+
+        async def fake_ensure(db_, suffix):
+            return ("onus_prune_backup_test", "alarms_prune_backup_test")
+
+        async def fake_delete(db_, **kw):
+            # OLT-A: DELETE timeout (kasus Danguran — cascade 135 ribu baris
+            # riwayat optik menabrak statement_timeout 60 dtk).
+            if kw.get("olt_id") == olt_a.id:
+                raise OperationalError(
+                    "DELETE FROM onus WHERE onus.id IN (...)",
+                    None,
+                    Exception("canceling statement due to statement timeout"),
+                )
+            return (1, ["00000000-0000-0000-0000-000000000001"])
+
+        with mock.patch.object(prune, "_load_db_onu_rows", side_effect=fake_load), \
+                mock.patch.object(prune, "fetch_live_snapshot", side_effect=fake_fetch), \
+                mock.patch.object(prune, "ensure_backup_tables", side_effect=fake_ensure), \
+                mock.patch.object(prune, "backup_and_delete", side_effect=fake_delete):
+            summary = asyncio.run(prune.run_cycle(db, dry_run=False, mode="test"))
+
+        # Run TIDAK gagal total — MissingGreenlet di OLT-B ditangkap per-OLT.
+        self.assertIsNone(summary.error, f"run gagal total: {summary.error}")
+        # Kedua OLT tetap diproses (tidak berhenti di OLT-A).
+        self.assertEqual(len(summary.per_olt), 2)
+        self.assertEqual(summary.per_olt[0].status, "error")
+        self.assertIn("OperationalError", summary.per_olt[0].error)
+        self.assertEqual(summary.per_olt[1].status, "error")
+        self.assertIn("MissingGreenlet", summary.per_olt[1].error)
 
 
 if __name__ == "__main__":

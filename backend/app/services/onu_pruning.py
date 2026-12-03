@@ -421,7 +421,7 @@ async def backup_and_delete(
     db: AsyncSession,
     *,
     run_id: uuid.UUID,
-    olt: OLT,
+    olt_id: uuid.UUID,
     candidates: list[PruneCandidate],
     onu_backup_table: str,
     alarm_backup_table: str,
@@ -433,12 +433,27 @@ async def backup_and_delete(
     backup ONU, DELETE ONU (cascade ke alarms + onu_optical_history — riwayat
     optik TIDAK di-backup, by design), lalu audit. Kembalikan
     (jumlah_dihapus, [id ONU yang dihapus]).
+
+    PERBAIKAN 3 Des 2026 (run 76620b1d gagal): DELETE onus men-cascade ke
+    `onu_optical_history` (57 jt baris / 11 GB). Dua ONU Danguran saja punya
+    135.199 baris riwayat — cascade-nya menabrak statement_timeout 60 dtk
+    bawaan aplikasi (database.py) dan menggagalkan run. Perbaikan:
+    `SET LOCAL statement_timeout = '600s'` — hanya untuk transaksi ini,
+    timeout 60 dtk global untuk poller TIDAK berubah. Cascade 135 ribu baris
+    selesai dalam ~1-2 menit, jauh di bawah 600 dtk.
+    CATATAN: sempat dicoba hapus riwayat optik DULU secara eksplisit per chunk
+    5 ONU (3 Des sore) — ternyata JAUH lebih lambat (satu chunk >9 menit,
+    apply kedua terpaksa dihentikan setelah 77 ONU) daripada cascade
+    langsung (apply pertama: 231 ONU dalam ~7 menit). Explicit delete itu
+    DIHAPUS lagi; cascade + timeout 600 dtk adalah pendekatan yang benar.
     """
     to_delete = candidates[:max_per_olt]
     if not to_delete:
         return 0, []
     ids = tuple(c.onu_uuid for c in to_delete)
     ids_param = bindparam("ids", expanding=True)
+    # Timeout 10 menit hanya untuk transaksi ini (lihat docstring di atas).
+    await db.execute(text("SET LOCAL statement_timeout = '600s'"))
     # Backup alarm yang menempel pada ONU kandidat (sebelum cascade).
     await db.execute(
         text(
@@ -460,7 +475,7 @@ async def backup_and_delete(
         db.add(
             OnuPruningAudit(
                 run_id=run_id,
-                olt_id=olt.id,
+                olt_id=olt_id,
                 onu_id=None,  # Baris ONU sudah dihapus — FK SET NULL.
                 pon_label=c.pon_label,
                 onu_number=c.onu_number,
@@ -554,11 +569,33 @@ async def run_cycle(
         if olt_ids:
             stmt = stmt.where(OLT.id.in_(olt_ids))
         olts = (await db.execute(stmt)).scalars().all()
+        # PERBAIKAN 3 Des 2026 (run 76620b1d + 675b0bbb): snapshot id/nama OLT
+        # ke data POLOS segera setelah load. `async_session` memang
+        # expire_on_commit=False, tapi ROLLBACK (mis. setelah DELETE timeout)
+        # tetap meng-expire SEMUA objek ORM di session — termasuk PRIMARY KEY
+        # `olt.id` (terbukti di run 675b0bbb: traceback menunjukkan
+        # `OltPruneResult(olt_id=olt.id, ...)` di baris 586 melempar
+        # MissingGreenlet karena `_load_expired` butuh greenlet yang tidak
+        # ada di luar konteks await). Atribut polos (UUID/str) yang disnapshot
+        # di sini TIDAK PERNAH expired, jadi konstruksi result + log + audit
+        # tidak pernah menyentuh atribut ORM yang bisa expired. Objek ORM
+        # `olt` sendiri hanya dipakai di DALAM try (check_eligible,
+        # fetch_live_snapshot, backup_and_delete) — bila atributnya expired
+        # dan melempar MissingGreenlet di sana, itu ditangkap per-OLT.
+        olt_ctx = [(olt, olt.id, olt.name) for olt in olts]
 
-        for olt in olts:
+        for olt, olt_id, olt_name in olt_ctx:
             t0 = time.monotonic()
-            result = OltPruneResult(olt_id=olt.id, olt_name=olt.name, status="checked")
+            result = OltPruneResult(olt_id=olt_id, olt_name=olt_name, status="checked")
             try:
+                # Segarkan atribut ORM dari DB. Rollback di iterasi sebelumnya
+                # meng-expire SEMUA objek di session (termasuk `olt` ini);
+                # tanpa refresh, check_eligible/fetch_live_snapshot di bawah
+                # melempar MissingGreenlet saat membaca atribut expired.
+                # refresh() async dan memakai PK dari identity map, jadi
+                # bekerja meski atribut sudah expired. Gagal refresh =
+                # ditangkap per-OLT di except di bawah.
+                await db.refresh(olt)
                 skip = check_eligible(olt, started, snapshot_fresh_hours)
                 if skip is not None:
                     result.status = "skipped"
@@ -574,7 +611,7 @@ async def run_cycle(
                     summary.per_olt.append(result)
                     continue
                 result.live_onu_count = snapshot.onu_count
-                db_rows = await _load_db_onu_rows(db, olt.id)
+                db_rows = await _load_db_onu_rows(db, olt_id)
                 result.db_onu_count = len(db_rows)
                 known_pon_count = len({(r["slot"], r["port"]) for r in db_rows})
                 if is_degenerate(snapshot, known_pon_count, len(db_rows)):
@@ -590,8 +627,8 @@ async def run_cycle(
                 candidates = find_candidates(
                     db_rows,
                     keys,
-                    olt_id=olt.id,
-                    olt_name=olt.name,
+                    olt_id=olt_id,
+                    olt_name=olt_name,
                     threshold_hours=threshold_hours,
                     now=started,
                 )
@@ -600,7 +637,7 @@ async def run_cycle(
                     deleted, deleted_ids = await backup_and_delete(
                         db,
                         run_id=run_id,
-                        olt=olt,
+                        olt_id=olt_id,
                         candidates=candidates,
                         onu_backup_table=onu_backup_table,
                         alarm_backup_table=alarm_backup_table,
@@ -612,7 +649,7 @@ async def run_cycle(
                 # lain; backup+delete satu OLT bersifat atomik.
                 await db.commit()
             except Exception as exc:  # noqa: BLE001 — satu OLT gagal ≠ run gagal
-                logger.exception("Pruning %s gagal", olt.name)
+                logger.exception("Pruning %s gagal", olt_name)
                 result.status = "error"
                 result.error = f"{type(exc).__name__}: {exc}"
                 try:
