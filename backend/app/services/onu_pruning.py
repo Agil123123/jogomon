@@ -12,23 +12,28 @@ menghapus data lagi." Akibatnya baris stale menumpuk (Bulus Ayam Putih 3 Des
 2026: 16 baris; Ngawen 2 Des: 18; Ongkleh ~55; Gantiwarno ~12). Job ini adalah
 "background job" yang direncanakan sejak saat itu — baru dibangun sekarang.
 
-Desain (disetujui user 3 Des 2026)
------------------------------------
-- Sumber kebenaran = snapshot LIVE OLT (daftar ONU yang SEKARANG ada di
-  perangkat). Baris DB yang tidak ada di snapshot live = calon hapus. Yang
-  masih ada di snapshot = tetap. ONU yang cuma offline tapi masih terdaftar
-  (muncul di snapshot sebagai offline) TIDAK dihapus — hanya yang benar-benar
-  HILANG dari daftar yang dihapus.
-- Ambang last_seen = 1 JAM (configurable, env ONU_PRUNE_LAST_SEEN_HOURS).
+Desain (disetujui user 3 Des 2026; SEKALI JALAN 4 Des 2026)
+----------------------------------------------------------
+- Sumber kebenaran = kolom `onus.last_seen_live` — terakhir ONU muncul di
+  snapshot live OLT (status APA PUN: online, offline, UNKNOWN). Poller
+  menulis kolom ini untuk SETIAP ONU yang ada di snapshot, lewat satu kolom
+  tambahan di upsert yang sudah ada (scheduler `_upsert_onu`). ONU yang
+  cuma offline tapi masih terdaftar (muncul di snapshot sebagai offline)
+  TIDAK dihapus — hanya yang benar-benar HILANG dari snapshot (last_seen_live
+  menua melewati ambang) yang dihapus.
+- Ambang last_seen_live = 1 JAM (configurable, env ONU_PRUNE_LAST_SEEN_HOURS).
   Poll ~2-3 menit/siklus, jadi 1 jam = ~25 poll berturut-turut hilang; satu
   snapshot rusak (1-2 poll) tidak bisa menghapus apa-apa.
-- JANGAN PERNAH di dalam siklus polling. Job terpisah (loop scheduler +
-  subprocess, tiap 6 jam, configurable) supaya DELETE lama tidak membekukan
-  polling. Loop terjadwal default DRY-RUN saja (ONU_PRUNE_AUTO_APPLY=false);
-  DELETE sungguhan hanya lewat API eksplisit `dry_run=false` (menunggu "gas"
-  user untuk apply pertama).
-- Guard snapshot degenerat: `_is_degenerate_snapshot` dari scheduler
-  (snapshot < 50% dari DB = rusak) → SKIP OLT itu pada run tersebut.
+- JANGAN PERNAH DELETE di dalam siklus polling. Poller hanya MENGIDENTIFIKASI
+  (menulis last_seen_live — read-only terhadap penghapusan). DELETE tetap di
+  job terpisah (loop scheduler + subprocess, tiap 1 jam, configurable)
+  supaya DELETE lama tidak membekukan polling. Loop terjadwal default
+  DRY-RUN saja (ONU_PRUNE_AUTO_APPLY=false); DELETE sungguhan hanya lewat
+  API eksplisit `dry_run=false` atau setelah flag dinyalakan user.
+- Guard snapshot degenerat (DB-based, tanpa fetch live): hitung ONU yang
+  terlihat di poll terakhir (`last_seen_live` >= last_poll - 5 mnt) vs
+  total DB OLT itu. Bila < 50% -> SKIP OLT itu pada run tersebut (poller
+  sedang mengembalikan snapshot parsial — bukan ONU yang benar-benar hilang).
 - Hanya OLT yang poll terakhirnya SUKSES dan fresh (last_poll < 1 jam, status
   online). OLT yang poll-nya gagal / snapshot kosong = SKIP.
 - Sraten DIKECUALIKAN selamanya (IP + nama, pola `is_sraten` provisioning).
@@ -38,27 +43,25 @@ Desain (disetujui user 3 Des 2026)
   `onu_optical_history` (11 GB / 57 jt baris) — riwayat optik baris yang
   dihapus ikut ter-cascade-delete TANPA backup (by design, seperti Ngawen).
 
-DEVIASI PENTING dari brief (didokumentasikan jujur)
-----------------------------------------------------
-Brief meminta job ini membandingkan DB vs "snapshot terakhir yang sudah ada"
-(TANPA fetch ulang ke OLT). Setelah diperiksa, ternyata TIDAK ADA snapshot
-per-ONU yang tersimpan di DB:
-- `onus.updated_at` BEKU (semua baris Bulus PON 2 = 2026-11-26 03:47:05,
-  bahkan yang online dan baru di-poll) — upsert Core
-  `pg_insert(...).on_conflict_do_update(...)` tidak memicu ORM `onupdate`,
-  dan `updated_at` tidak ada di `set_` upsert. Jadi `updated_at` BUKAN
-  penanda "terakhir di-poll".
+SEJARAH — kenapa dulu fetch live (3 Des 2026) dan kenapa sekarang tidak lagi
+--------------------------------------------------------------------------
+Brief awal meminta job ini membandingkan DB vs "snapshot terakhir yang sudah
+ada" (TANPA fetch ulang ke OLT). Setelah diperiksa, ternyata TIDAK ADA
+snapshot per-ONU yang tersimpan di DB:
+- `onus.updated_at` BEKU — upsert Core tidak memicu ORM `onupdate`, dan
+  `updated_at` tidak ada di `set_` upsert. Jadi `updated_at` BUKAN penanda
+  "terakhir di-poll".
 - `onus.last_seen` hanya diperbarui saat ONU ONLINE — tidak bisa membedakan
   "offline tapi masih ada di perangkat" dari "sudah tidak ada di perangkat".
-- `onu_optical_history` (11 GB) memang mencatat tiap poll, tapi hanya untuk
-  ONU yang punya Rx/Tx (ONU offline sering tidak punya baris), dan query ke
-  tabel itu berisiko (full scan > 5 menit, membunuh sesi — pelajaran Ngawen).
-Jadi SATU-SATUNYA sumber akurat "ONU apa yang sekarang ada di OLT" adalah
-fetch live via collector yang sama dengan poller. Job ini fetch live (read-only,
-tanpa persist/record/broadcast), memakai `_ordered_collectors` yang sama,
-sekali per OLT per run (tiap 6 jam — beban < 1% dibanding poller yang fetch
-tiap ~2-3 menit). Tanpa fetch, job ini harus menebak dari `last_seen` dan
-bisa salah hapus ONU yang masih ada (offline) atau melewatkan yang stale.
+- `onu_optical_history` (11 GB) hanya mencatat ONU yang punya Rx/Tx, dan
+  query ke tabel itu berisiko (full scan > 5 menit — pelajaran Ngawen).
+Jadi SATU-SATUNYA sumber akurat saat itu adalah fetch live via collector
+yang sama dengan poller — job 3 Des fetch live (read-only), sekali per OLT
+per run tiap 6 jam. Kolom `last_seen_live` (migrasi 20261204_1f824f7665b8)
+MENYELESAIKAN masalah ini: poller kini menyimpan "terakhir terlihat live"
+untuk tiap ONU, sehingga deleter tidak perlu fetch lagi. SATU login + SATU
+fetch per OLT (oleh poller); deleter hanya baca DB. Interval deleter kini
+1 jam (dulu 6 jam — tidak masuk akal lagi karena deleter sudah murah).
 
 Jalankan sebagai:  python -m app.services.onu_pruning [--live] [--apply]
     [--dry-run] [--olt-id UUID ...] [--max-per-olt N] [--threshold-hours H]
@@ -82,10 +85,9 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sqlalchemy import bindparam, delete, select, text, update  # noqa: E402
+from sqlalchemy import bindparam, delete, func, select, text, update  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
-from app.collector.base import CollectorError, OLTSnapshot  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.database import async_session  # noqa: E402
 from app.models import (  # noqa: E402
@@ -173,10 +175,16 @@ async def try_acquire_prune_lock(db: AsyncSession) -> bool:
 
 async def release_prune_lock(db: AsyncSession) -> None:
     """Lepas advisory lock (best-effort; koneksi yang tertutup juga
-    melepas lock saat dikembalikan ke pool)."""
-    await db.execute(
+    melepas lock saat dikembalikan ke pool).
+
+    PENTING: hasil SELECT HARUS dibaca (.scalar()) — tanpa itu, di
+    SQLAlchemy async, statement bisa tidak dieksekusi penuh di server
+    sebelum session ditutup, dan unlock tidak terjadi.
+    """
+    result = await db.execute(
         text("SELECT pg_advisory_unlock(:key)"), {"key": PRUNE_ADVISORY_LOCK_KEY}
     )
+    result.scalar()
 
 
 async def _find_running_run_id(db: AsyncSession) -> uuid.UUID | None:
@@ -194,9 +202,15 @@ async def _find_running_run_id(db: AsyncSession) -> uuid.UUID | None:
 # Jumlah ONU per statement DELETE (lihat CATATAN 2 di backup_and_delete).
 # Satu statement 20 ONU terbukti timeout 600 dtk di Gumulan (run 07315dae).
 DELETE_ONU_CHUNK = 5
-# Budget fetch per OLT (detik) — kolektor punya timeout sendiri; ini pengaman
-# supaya satu OLT yang menggantung tidak menahan seluruh run.
-FETCH_BUDGET_SECONDS = 120.0
+# Jendela "terlihat di poll terakhir" untuk guard degenerat DB-based
+# (check_snapshot_health): last_seen_live dianggap dari poll terakhir bila
+# tidak lebih tua dari last_poll - jendela ini. Poll satu OLT selesai dalam
+# hitungan detik; 5 menit memberi margin untuk upsert yang lambat / jam
+# yang sedikit miring.
+LAST_POLL_SLACK_MINUTES = 5.0
+# Ambang guard degenerat: bila ONU yang terlihat di poll terakhir < 50%
+# dari total DB OLT itu, poller dianggap mengembalikan snapshot parsial.
+DEGENERATE_RATIO = 0.5
 
 
 def _now() -> datetime:
@@ -336,56 +350,49 @@ def check_eligible(
     return None
 
 
-def live_onu_keys(snapshot: OLTSnapshot) -> set[tuple[int, int, int]]:
-    """Kunci (slot, port, onu_id) dari snapshot live. Murni."""
-    keys: set[tuple[int, int, int]] = set()
-    for p in snapshot.pons:
-        for o in p.onus:
-            keys.add((p.slot, p.port, o.onu_id))
-    return keys
-
-
 def find_candidates(
     db_rows: list[dict[str, Any]],
-    live_keys: set[tuple[int, int, int]],
     *,
     olt_id: uuid.UUID,
     olt_name: str,
     threshold_hours: float,
     now: datetime,
 ) -> list[PruneCandidate]:
-    """Bandingkan baris DB vs snapshot live. Murni — tidak ada I/O/DB.
+    """Cari kandidat dari DB — TANPA fetch live (sekali jalan, 4 Des 2026).
 
     db_rows: tiap baris punya kunci id, slot, port, onu_id, name, status,
-    last_seen, created_at. Baris yang (slot, port, onu_id)-nya TIDAK ADA di
-    live_keys adalah calon hapus, DENGAN SYARAT recency-nya sudah lewat
-    ambang: last_seen (atau created_at kalau last_seen NULL) lebih tua dari
-    `threshold_hours`. Ini melindungi dari satu snapshot yang kebetulan
-    kehilangan satu ONU sesaat — ONU yang baru hilang (last_seen masih
-    fresh) tidak ikut terhapus.
+    last_seen, last_seen_live, created_at. Baris yang `last_seen_live`-nya
+    lebih tua dari `threshold_hours` (atau NULL dengan created_at yang
+    sudah tua) adalah calon hapus — artinya ONU itu sudah tidak muncul di
+    snapshot live selama lebih dari ambang (~25 poll berturut-turut).
+    ONU yang masih muncul di snapshot (online ATAU offline) punya
+    last_seen_live fresh dan BUKAN kandidat.
+
+    Murni — tidak ada I/O/DB.
     """
     threshold = timedelta(hours=threshold_hours)
     out: list[PruneCandidate] = []
     for r in db_rows:
-        key = (r["slot"], r["port"], r["onu_id"])
-        if key in live_keys:
-            continue
+        last_seen_live = r.get("last_seen_live")
         last_seen = r.get("last_seen")
         created_at = r.get("created_at")
-        ref = last_seen if last_seen is not None else created_at
+        # Penanda utama: terakhir terlihat di snapshot live. Fallback ke
+        # created_at bila last_seen_live NULL (baris lama sebelum migrasi
+        # yang lolos backfill, atau insert dari jalur yang tidak menandai).
+        ref = last_seen_live if last_seen_live is not None else created_at
         if ref is None:
             continue  # Tidak ada penanda waktu sama sekali — jangan tebak.
         ref_utc = ref if ref.tzinfo is not None else ref.replace(tzinfo=timezone.utc)
         if now - ref_utc < threshold:
-            continue  # Baru hilang — tunggu ambang lewat.
-        if last_seen is not None:
+            continue  # Masih terlihat baru-baru ini — bukan kandidat.
+        if last_seen_live is not None:
             reason = (
-                f"tidak ada di snapshot live; last_seen "
-                f"{last_seen.isoformat()} (> {threshold_hours} jam lalu)"
+                f"tidak terlihat di snapshot live sejak "
+                f"{last_seen_live.isoformat()} (> {threshold_hours} jam lalu)"
             )
         else:
             reason = (
-                f"tidak ada di snapshot live; last_seen NULL, dibuat "
+                f"tidak terlihat di snapshot live; last_seen_live NULL, dibuat "
                 f"{created_at.isoformat()} (> {threshold_hours} jam lalu)"
             )
         out.append(
@@ -405,65 +412,135 @@ def find_candidates(
     return out
 
 
-async def fetch_live_snapshot(olt: OLT) -> OLTSnapshot | None:
-    """Fetch snapshot live (read-only) via kolektor yang sama dengan poller.
+async def check_snapshot_health(
+    db: AsyncSession,
+    olt_id: uuid.UUID,
+    last_poll: datetime | None,
+    now: datetime,
+) -> tuple[str | None, int, int]:
+    """Guard degenerat DB-based (pengganti is_degenerate + fetch live).
 
-    Mencoba kolektor berurutan (SSH -> Telnet -> Web -> SNMP); ambil snapshot
-    pertama yang reachable DAN punya data PON/ONU. SNMP chassis-only (tanpa
-    PON) dilewati — tidak ada daftar ONU untuk dibandingkan. TIDAK persist,
-    TIDAK record poll, TIDAK broadcast, TIDAK evaluasi alarm. Kembalikan None
-    kalau tidak ada snapshot yang bisa dipakai.
+    Hitung ONU yang terlihat di poll terakhir (`last_seen_live` >=
+    last_poll - 5 mnt) vs total DB OLT itu. Bila yang terlihat < 50% dari
+    total, poller dianggap mengembalikan snapshot parsial (mis. output
+    SSH terpotong sesaat — insiden Gumulan 26 Nov 2026) dan OLT itu
+    DILEWATI pada run ini. Tanpa guard ini, snapshot parsial yang
+    berulang akan membuat last_seen_live mayoritas ONU menua lalu
+    terhapus secara salah.
+
+    Kembalikan (alasan_skip_atau_None, jumlah_terlihat_terakhir,
+    total_db). OLT baru (total DB 0) tidak pernah dianggap degenerat.
+    last_poll None -> skip (check_eligible seharusnya sudah menangkap ini,
+    tapi dipertahankan defensif di sini).
     """
-    # Lazy import — menghindari import cycle saat modul ini diimpor dari API
-    # (scheduler mengimpor banyak service; service ini hanya butuh selector
-    # kolektor dari scheduler).
-    from app.collector.scheduler import _ordered_collectors
-
-    collectors = _ordered_collectors(olt)
-    if not collectors:
-        logger.warning("Pruning %s: tidak punya protokol aktif", olt.name)
-        return None
-    for collector in collectors:
-        try:
-            snap = await asyncio.wait_for(
-                collector.collect(), timeout=FETCH_BUDGET_SECONDS
-            )
-        except (CollectorError, asyncio.TimeoutError) as exc:
-            logger.warning(
-                "Pruning %s: %s gagal (%s)", olt.name, collector.protocol.value, exc
-            )
-            continue
-        except Exception:  # noqa: BLE001 — bug adapter tidak membunuh run
-            logger.exception(
-                "Pruning %s: %s error tak terduga", olt.name, collector.protocol.value
-            )
-            continue
-        if not snap.reachable:
-            continue
-        if not snap.pons:
-            # Snapshot chassis-only (SNMP) — tidak ada daftar ONU.
-            continue
-        return snap
-    return None
-
-
-def is_degenerate(
-    snapshot: OLTSnapshot, known_pon_count: int, db_onu_total: int
-) -> bool:
-    """Wrapper tipis `_is_degenerate_snapshot` (mudah di-test/di-mock)."""
-    from app.collector.scheduler import _is_degenerate_snapshot
-
-    return _is_degenerate_snapshot(
-        len(snapshot.pons), snapshot.onu_count, known_pon_count, db_onu_total
+    if last_poll is None:
+        return ("belum pernah poll sukses (last_poll NULL)", 0, 0)
+    last = last_poll if last_poll.tzinfo is not None else last_poll.replace(
+        tzinfo=timezone.utc
     )
+    since = last - timedelta(minutes=LAST_POLL_SLACK_MINUTES)
+    total = (
+        await db.execute(
+            select(func.count())
+            .select_from(ONU)
+            .join(PON, ONU.pon_id == PON.id)
+            .where(PON.olt_id == olt_id)
+        )
+    ).scalar_one()
+    if total == 0:
+        return (None, 0, 0)
+    recent = (
+        await db.execute(
+            select(func.count())
+            .select_from(ONU)
+            .join(PON, ONU.pon_id == PON.id)
+            .where(PON.olt_id == olt_id, ONU.last_seen_live >= since)
+        )
+    ).scalar_one()
+    if recent < DEGENERATE_RATIO * total:
+        return (
+            f"snapshot live tidak sehat (terlihat di poll terakhir "
+            f"{recent}/{total} ONU < 50%) — dilewati demi keamanan",
+            recent,
+            total,
+        )
+    return (None, recent, total)
 
 
 # ---------------------------------------------------------------------------
 # Backup + delete (satu transaksi per OLT)
 # ---------------------------------------------------------------------------
+async def _sync_backup_columns(
+    db: AsyncSession, backup_table: str, source_table: str
+) -> None:
+    """Tambah kolom yang hilang di tabel backup (skema sumber berubah).
+
+    PERBAIKAN 4 Des 2026 (hipotesis bug-analysis "INSERT... SELECT *
+    backup fragile against schema" — TERBUKTI): tabel backup dibuat
+    sekali per hari via `CREATE TABLE ... AS SELECT * FROM <sumber>
+    WHERE 1=0`. Bila skema sumber berubah sesudah tabel backup dibuat
+    (mis. migrasi menambah `onus.last_seen_live` 4 Des), `INSERT INTO
+    <backup> SELECT * FROM <sumber>` GAGAL ("INSERT has more expressions
+    than target columns") dan SELURUH apply batal — terbukti run
+    c2f7363c 4 Des 00:58 WIB (kandidat ghost Banjurpasar ketemu, tapi
+    DELETE 0 karena backup gagal). Fungsi ini menyinkronkan kolom:
+    untuk tiap kolom sumber yang belum ada di backup, ALTER TABLE ADD
+    COLUMN dengan tipe persis sumber (via pg_catalog.format_type).
+    Baris backup lama mendapat NULL untuk kolom baru (benar — mereka
+    di-backup sebelum kolom itu ada). Tanpa constraint/PK, jadi aman
+    dipanggil berulang (idempotent).
+    """
+    src_cols = (
+        await db.execute(
+            text(
+                "SELECT a.attname AS name, "
+                "pg_catalog.format_type(a.atttypid, a.atttypmod) AS typ "
+                "FROM pg_catalog.pg_attribute a "
+                "JOIN pg_catalog.pg_class c ON c.oid = a.attrelid "
+                "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE c.relname = :tbl AND n.nspname = 'public' "
+                "AND a.attnum > 0 AND NOT a.attisdropped "
+                "ORDER BY a.attnum"
+            ),
+            {"tbl": source_table},
+        )
+    ).all()
+    dst_cols = (
+        await db.execute(
+            text(
+                "SELECT a.attname AS name "
+                "FROM pg_catalog.pg_attribute a "
+                "JOIN pg_catalog.pg_class c ON c.oid = a.attrelid "
+                "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                "WHERE c.relname = :tbl AND n.nspname = 'public' "
+                "AND a.attnum > 0 AND NOT a.attisdropped"
+            ),
+            {"tbl": backup_table},
+        )
+    ).all()
+    dst_names = {r[0] for r in dst_cols}
+    for name, typ in src_cols:
+        if name not in dst_names:
+            await db.execute(
+                text(
+                    f'ALTER TABLE {backup_table} '
+                    f'ADD COLUMN IF NOT EXISTS "{name}" {typ}'
+                )
+            )
+            logger.info(
+                "Pruning: tambah kolom %s %s ke tabel backup %s",
+                name, typ, backup_table,
+            )
+
+
 async def ensure_backup_tables(db: AsyncSession, suffix: str) -> tuple[str, str]:
     """Buat tabel backup tanggal ini kalau belum ada (tanpa constraint — CTAS
-    tidak menyalin PK, jadi insert lintas run tidak bentrok id)."""
+    tidak menyalin PK, jadi insert lintas run tidak bentrok id).
+
+    Sesudah CREATE, sinkronkan kolom dengan tabel sumber
+    (_sync_backup_columns) supaya perubahan skema (mis. kolom baru di
+    `onus`) tidak mematahkan INSERT backup pada run berikutnya.
+    """
     onu_table = f"onus_prune_backup_{suffix}"
     alarm_table = f"alarms_prune_backup_{suffix}"
     await db.execute(
@@ -478,6 +555,8 @@ async def ensure_backup_tables(db: AsyncSession, suffix: str) -> tuple[str, str]
             f"SELECT * FROM alarms WHERE 1 = 0"
         )
     )
+    await _sync_backup_columns(db, onu_table, "onus")
+    await _sync_backup_columns(db, alarm_table, "alarms")
     return onu_table, alarm_table
 
 
@@ -602,6 +681,7 @@ async def _load_db_onu_rows(
                 ONU.name,
                 ONU.status,
                 ONU.last_seen,
+                ONU.last_seen_live,
                 ONU.created_at,
             )
             .join(PON, ONU.pon_id == PON.id)
@@ -617,7 +697,8 @@ async def _load_db_onu_rows(
             "name": r[4],
             "status": r[5].value if hasattr(r[5], "value") else str(r[5]),
             "last_seen": r[6],
-            "created_at": r[7],
+            "last_seen_live": r[7],
+            "created_at": r[8],
         }
         for r in rows
     ]
@@ -718,7 +799,7 @@ async def _run_cycle_locked(
         # di sini TIDAK PERNAH expired, jadi konstruksi result + log + audit
         # tidak pernah menyentuh atribut ORM yang bisa expired. Objek ORM
         # `olt` sendiri hanya dipakai di DALAM try (check_eligible,
-        # fetch_live_snapshot, backup_and_delete) — bila atributnya expired
+        # check_snapshot_health, backup_and_delete) — bila atributnya expired
         # dan melempar MissingGreenlet di sana, itu ditangkap per-OLT.
         olt_ctx = [(olt, olt.id, olt.name) for olt in olts]
 
@@ -728,11 +809,11 @@ async def _run_cycle_locked(
             try:
                 # Segarkan atribut ORM dari DB. Rollback di iterasi sebelumnya
                 # meng-expire SEMUA objek di session (termasuk `olt` ini);
-                # tanpa refresh, check_eligible/fetch_live_snapshot di bawah
-                # melempar MissingGreenlet saat membaca atribut expired.
-                # refresh() async dan memakai PK dari identity map, jadi
-                # bekerja meski atribut sudah expired. Gagal refresh =
-                # ditangkap per-OLT di except di bawah.
+                # tanpa refresh, check_eligible di bawah melempar
+                # MissingGreenlet saat membaca atribut expired. refresh()
+                # async dan memakai PK dari identity map, jadi bekerja meski
+                # atribut sudah expired. Gagal refresh = ditangkap per-OLT
+                # di except di bawah.
                 await db.refresh(olt)
                 skip = check_eligible(olt, started, snapshot_fresh_hours)
                 if skip is not None:
@@ -740,31 +821,28 @@ async def _run_cycle_locked(
                     result.skipped_reason = skip
                     summary.per_olt.append(result)
                     continue
-                snapshot = await fetch_live_snapshot(olt)
-                if snapshot is None:
+                # SEKALI JALAN (4 Des 2026): TIDAK ADA fetch live ke OLT di
+                # sini. Kandidat dibaca dari DB via kolom last_seen_live
+                # yang ditulis poller tiap siklus. Guard degenerat kini
+                # DB-based (check_snapshot_health): bila poller sedang
+                # mengembalikan snapshot parsial, OLT dilewati.
+                health_skip, recent_count, db_total = await check_snapshot_health(
+                    db, olt_id, olt.last_poll, started
+                )
+                if health_skip is not None:
                     result.status = "skipped"
-                    result.skipped_reason = (
-                        "fetch snapshot live gagal di semua protokol"
-                    )
+                    result.skipped_reason = health_skip
+                    result.live_onu_count = recent_count
+                    result.db_onu_count = db_total
                     summary.per_olt.append(result)
                     continue
-                result.live_onu_count = snapshot.onu_count
                 db_rows = await _load_db_onu_rows(db, olt_id)
                 result.db_onu_count = len(db_rows)
-                known_pon_count = len({(r["slot"], r["port"]) for r in db_rows})
-                if is_degenerate(snapshot, known_pon_count, len(db_rows)):
-                    result.status = "skipped"
-                    result.skipped_reason = (
-                        f"snapshot degenerat (live {snapshot.onu_count} ONU / "
-                        f"{len(snapshot.pons)} PON vs DB {len(db_rows)} ONU / "
-                        f"{known_pon_count} PON) — dilewati demi keamanan"
-                    )
-                    summary.per_olt.append(result)
-                    continue
-                keys = live_onu_keys(snapshot)
+                # live_onu_count = ONU yang terlihat di poll terakhir
+                # (padanan "live" dari desain lama yang fetch snapshot).
+                result.live_onu_count = recent_count
                 candidates = find_candidates(
                     db_rows,
-                    keys,
                     olt_id=olt_id,
                     olt_name=olt_name,
                     threshold_hours=threshold_hours,
@@ -843,17 +921,34 @@ async def run_pruning_cycle(
     snapshot_fresh_hours: float = SNAPSHOT_FRESH_HOURS,
     max_per_olt: int = MAX_PER_OLT,
 ) -> dict[str, Any]:
-    """Entry point (dipakai API + CLI + loop). Buka session sendiri."""
-    async with async_session() as db:
-        summary = await run_cycle(
-            db,
-            dry_run=dry_run,
-            mode=mode,
-            olt_ids=olt_ids,
-            threshold_hours=threshold_hours,
-            snapshot_fresh_hours=snapshot_fresh_hours,
-            max_per_olt=max_per_olt,
-        )
+    """Entry point (dipakai API + CLI + loop). Buka session sendiri.
+
+    PERBAIKAN 4 Des 2026 (lock advisory nyangkut — bug #4 lanjutan):
+    session HARUS terikat ke SATU koneksi khusus selama siklus.
+    Advisory lock itu session-level (= koneksi-level): bila session
+    ganti koneksi di tengah jalan (habis commit per OLT, pool bisa
+    mengembalikan koneksi lain), `release` jalan di koneksi yang SALAH
+    dan lock nyangkut di koneksi lama yang kembali ke pool — terbukti
+    4 Des 00:32 + 00:56: dua dry-run API meninggalkan lock, loop
+    terjadwal 00:44 + apply 00:57 kena 409 ("run pruning lain sedang
+    berjalan") padahal tidak ada run yang jalan. Dengan session yang
+    di-bind ke satu koneksi eksplisit (`engine.connect()` +
+    `async_session(bind=conn)`), acquire + release DIJAMIN di koneksi
+    yang sama. Koneksi dikembalikan ke pool saat `async with` selesai.
+    """
+    from app.database import engine
+
+    async with engine.connect() as conn:
+        async with async_session(bind=conn) as db:
+            summary = await run_cycle(
+                db,
+                dry_run=dry_run,
+                mode=mode,
+                olt_ids=olt_ids,
+                threshold_hours=threshold_hours,
+                snapshot_fresh_hours=snapshot_fresh_hours,
+                max_per_olt=max_per_olt,
+            )
     return summary.to_dict()
 
 

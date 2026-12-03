@@ -92,8 +92,10 @@ class Settings(BaseSettings):
     onu_prune_snapshot_fresh_hours: float = 1.0
     # Maks baris yang dihapus per OLT per run (apply).
     onu_prune_max_per_olt: int = 20
-    # Interval loop terjadwal (jam). Default 6 jam.
-    onu_prune_interval_hours: float = 6.0
+    # Interval loop terjadwal (jam). Default 1 jam (sekali jalan, 4 Des
+    # 2026 — deleter kini murah karena tidak fetch live; dulu 6 jam karena
+    # tiap siklus fetch ulang 26 OLT ~4,5 menit). Env ONU_PRUNE_INTERVAL_HOURS.
+    onu_prune_interval_hours: float = 1.0
     # False = loop terjadwal hanya dry-run. True = loop terjadwal
     # boleh DELETE. Default False — apply pertama menunggu 'gas' user.
     onu_prune_auto_apply: bool = False

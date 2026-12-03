@@ -75,6 +75,7 @@ def _excluded() -> types.SimpleNamespace:
         traffic_in_mbps="<traffic_in>",
         traffic_out_mbps="<traffic_out>",
         last_seen="<last_seen>",
+        last_seen_live="<last_seen_live>",
     )
 
 

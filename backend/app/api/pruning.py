@@ -1,15 +1,19 @@
 """Pruning ONU otomatis — API admin-only (baris stale di tabel `onus`).
 
-- `GET /dry-run` — jalankan satu siklus dry-run live (fetch snapshot OLT,
-  TANPA hapus) dan kembalikan kandidat per OLT. Lama (fetch fleet ~2-3 mnt).
+Sekali jalan (4 Des 2026): kandidat dibaca dari DB via kolom
+`onus.last_seen_live` (ditulis poller tiap siklus) — TIDAK ADA fetch live
+ke OLT di jalur mana pun (dry-run, apply, loop terjadwal).
+
+- `GET /dry-run` — jalankan satu siklus dry-run (baca DB saja, TANPA hapus)
+  dan kembalikan kandidat per OLT. Cepat (tidak fetch OLT).
 - `POST /run` — trigger manual; body `dry_run` (default true). Apply
   (DELETE sungguhan) HANYA bila `dry_run=false` eksplisit.
 - `GET /runs` — riwayat run (terbaru dulu).
 - `GET /runs/{run_id}` — detail run + ONU yang dihapus pada run itu.
 
-Semua endpoint admin-only. Loop terjadwal (tiap 6 jam, subprocess) default
+Semua endpoint admin-only. Loop terjadwal (tiap 1 jam, subprocess) default
 dry-run saja (ONU_PRUNE_AUTO_APPLY=false); DELETE terjadwal hanya aktif
-setelah user menyetujui apply pertama dan flag itu dinyalakan.
+setelah user menyalakannya.
 """
 from __future__ import annotations
 
@@ -91,7 +95,7 @@ async def dry_run_pruning(
     _: AdminUser,
     olt_ids: list[uuid.UUID] | None = Query(default=None),
 ) -> PruningRunOut:
-    """Satu siklus dry-run live (fetch snapshot, TANPA hapus)."""
+    """Satu siklus dry-run (baca DB via last_seen_live, TANPA hapus)."""
     try:
         result = await run_pruning_cycle(
             dry_run=True, mode="api", olt_ids=olt_ids

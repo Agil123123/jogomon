@@ -395,7 +395,10 @@ async def run_pruning_loop() -> None:
     Kegagalan apa pun dicatat dan loop lanjut — tidak pernah membunuh
     backend atau polling.
     """
-    logger.info("Loop pruning ONU dimulai (interval 6 jam, cek tiap 60 dtk)")
+    logger.info(
+        "Loop pruning ONU dimulai (interval %.1f jam, cek tiap 60 dtk)",
+        _pruning_interval_seconds() / 3600,
+    )
     while not _pruning_stop.is_set():
         try:
             if _pruning_due():
@@ -1166,6 +1169,15 @@ def _onu_conflict_set(o: ONUData, excluded) -> dict[str, object]:
         "olt_rx_power": excluded.olt_rx_power,
         "olt_tx_power": excluded.olt_tx_power,
         "distance": excluded.distance,
+        # Sekali jalan (4 Des 2026): SETIAP ONU yang ada di snapshot live
+        # ditandai last_seen_live=now — TANPA SYARAT status (online,
+        # offline, maupun UNKNOWN). Kehadiran di snapshot = terlihat live.
+        # Inilah yang memungkinkan deleter pruning menemukan baris stale
+        # dari DB tanpa fetch live kedua: yang ABSEN dari snapshot tidak
+        # ditandai, last_seen_live-nya menua, dan setelah ambang 1 jam
+        # menjadi kandidat. Murah: satu kolom tambahan di SET clause
+        # upsert yang sudah ada (tidak ada query tambahan).
+        "last_seen_live": excluded.last_seen_live,
     }
     # Status: hanya timpa kalau snapshot tahu (ONLINE/OFFLINE).
     if not unknown:
@@ -1214,6 +1226,9 @@ async def _upsert_onu(db: AsyncSession, pon_id: uuid.UUID, o: ONUData, now: date
         traffic_in_mbps=o.traffic_in_mbps,
         traffic_out_mbps=o.traffic_out_mbps,
         last_seen=now if online else None,
+        # Sekali jalan (4 Des 2026): ONU baru yang pertama kali terlihat
+        # langsung ditandai last_seen_live=now (ada di snapshot live).
+        last_seen_live=now,
         # Alasan disconnect episode terakhir — sudah ternormalisasi
         # (lowercase_underscore, mis. dying_gasp / laser_out) oleh
         # collector (HSGQ: parse_alarm_history; JL04-L3: "Power Off";

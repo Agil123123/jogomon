@@ -1,19 +1,22 @@
-"""Unit test pruning ONU otomatis (baris stale).
+"""Unit test pruning ONU otomatis (baris stale) — SEKALI JALAN (4 Des 2026).
 
 Murni logika + mock — tidak ada akses jaringan/device/DB di sini.
 Satu-satunya yang menyentuh "DB" adalah fake session (MagicMock) untuk
 membuktikan dry-run TIDAK PERNAH mengeksekusi DELETE.
 
 Kasus yang diuji:
-- find_candidates: hadir di snapshot -> bukan kandidat; hilang + last_seen
-  lama -> kandidat; hilang + last_seen baru -> bukan; hilang + last_seen NULL
-  + created_at lama -> kandidat; hilang + last_seen NULL + created_at baru
-  -> bukan; PON tidak ada di snapshot -> kandidat; tanpa penanda waktu ->
-  bukan (jangan tebak).
-- live_onu_keys: membangun set (slot, port, onu_id).
+- find_candidates (DB-based, via last_seen_live): last_seen_live lama ->
+  kandidat; last_seen_live fresh -> bukan; last_seen_live NULL + created_at
+  lama -> kandidat; last_seen_live NULL + created_at baru -> bukan; tanpa
+  penanda waktu -> bukan (jangan tebak); ambang bisa diubah.
+- last_seen_live marking (poller): _onu_conflict_set SELALU menandai
+  last_seen_live (online, offline, UNKNOWN); _upsert_onu menulisnya di
+  INSERT + SET clause.
+- check_snapshot_health (guard degenerat DB-based): terlihat di poll
+  terakhir >= 50% DB -> layak; < 50% -> skip; DB kosong -> layak;
+  last_poll NULL -> skip.
 - check_eligible: Sraten ditolak; OLT offline ditolak; last_poll NULL / basi
   ditolak; OLT sehat -> layak.
-- _is_degenerate_snapshot: ambang 50% (snapshot kecil -> degenerat).
 - Dry-run: run_cycle(dry_run=True) TIDAK PERNAH memanggil backup_and_delete
   dan TIDAK mengeksekusi DELETE / INSERT backup (fake session mencatat).
 - backup_and_delete([]) -> (0, []) tanpa menyentuh DB.
@@ -34,8 +37,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.collector.base import OLTSnapshot, ONUData, PONData  # noqa: E402
-from app.collector.scheduler import _is_degenerate_snapshot  # noqa: E402
+from app.collector.scheduler import _onu_conflict_set  # noqa: E402
 from app.models import OLT, DeviceStatus  # noqa: E402
 from app.services import onu_pruning as prune  # noqa: E402
 
@@ -65,97 +67,165 @@ def _row(onu_id: int, slot: int = 0, port: int = 1, **kw) -> dict:
         "name": kw.get("name", f"ONU{port:02d}/{onu_id:02d}"),
         "status": kw.get("status", "online"),
         "last_seen": kw.get("last_seen", _now() - timedelta(days=2)),
+        # Sekali jalan: penanda utama kandidat adalah last_seen_live.
+        # Default "lama" (2 hari) supaya _row lama yang mengandalkan
+        # last_seen tetap berperilaku sebagai kandidat bila last_seen_live
+        # tidak di-override — test yang butuh "fresh" harus set eksplisit.
+        "last_seen_live": kw.get("last_seen_live", _now() - timedelta(days=2)),
         "created_at": kw.get("created_at", _now() - timedelta(days=30)),
     }
 
 
-def _snap(pairs: list[tuple[int, int, int]]) -> OLTSnapshot:
-    """Bangun snapshot dari daftar (slot, port, onu_id)."""
-    from app.collector.base import PollingProtocol
+class TestLastSeenLiveMarking(unittest.TestCase):
+    """Sekali jalan (4 Des 2026): poller menandai last_seen_live untuk
+    SETIAP ONU di snapshot — tanpa syarat status (online, offline, UNKNOWN).
+    Kehadiran di snapshot = terlihat live."""
 
-    pons: dict[tuple[int, int], PONData] = {}
-    for slot, port, onu_id in pairs:
-        pons.setdefault((slot, port), PONData(slot=slot, port=port))
-        pons[(slot, port)].onus.append(ONUData(onu_id=onu_id))
-    return OLTSnapshot(protocol=PollingProtocol.SSH, reachable=True,
-                       pons=list(pons.values()))
+    def _excluded(self):
+        import types
 
-
-class TestLiveOnuKeys(unittest.TestCase):
-    def test_membangun_set(self):
-        snap = _snap([(0, 1, 1), (0, 1, 2), (0, 2, 1)])
-        self.assertEqual(
-            prune.live_onu_keys(snap), {(0, 1, 1), (0, 1, 2), (0, 2, 1)}
+        return types.SimpleNamespace(
+            status="<status>",
+            rx_power="<rx_power>",
+            tx_power="<tx_power>",
+            olt_rx_power="<olt_rx_power>",
+            olt_tx_power="<olt_tx_power>",
+            distance="<distance>",
+            serial_number="<serial_number>",
+            name="<name>",
+            traffic_in_mbps="<traffic_in>",
+            traffic_out_mbps="<traffic_out>",
+            last_seen="<last_seen>",
+            last_seen_live="<last_seen_live>",
         )
 
-    def test_snapshot_kosong(self):
-        snap = _snap([])
-        self.assertEqual(prune.live_onu_keys(snap), set())
+    def _onu(self, onu_id, status, **kw):
+        from app.collector.base import ONUData
+
+        return ONUData(onu_id=onu_id, status=status, **kw)
+
+    def test_online_menandai_last_seen_live(self):
+        o = self._onu(1, DeviceStatus.ONLINE)
+        s = _onu_conflict_set(o, self._excluded())
+        self.assertIn("last_seen_live", s)
+        self.assertEqual(s["last_seen_live"], "<last_seen_live>")
+
+    def test_offline_menandai_last_seen_live(self):
+        # ONU offline-tapi-terdaftar ADA di snapshot -> tetap ditandai.
+        o = self._onu(2, DeviceStatus.OFFLINE)
+        s = _onu_conflict_set(o, self._excluded())
+        self.assertIn("last_seen_live", s)
+
+    def test_unknown_menandai_last_seen_live(self):
+        # UNKNOWN pun ada di snapshot (punya data optik) -> tetap ditandai.
+        o = self._onu(3, DeviceStatus.UNKNOWN)
+        s = _onu_conflict_set(o, self._excluded())
+        self.assertIn("last_seen_live", s)
+        # Tapi status UNKNOWN tetap tidak menimpa status DB (bug #1).
+        self.assertNotIn("status", s)
+
+    def test_upsert_onu_menulis_last_seen_live_di_insert_dan_set(self):
+        # Inspeksi SQL ter-compile: last_seen_live ada di VALUES INSERT
+        # dan di ON CONFLICT DO UPDATE SET.
+        import asyncio
+
+        from sqlalchemy.dialects import postgresql
+
+        from app.collector.scheduler import _upsert_onu
+
+        class _FakeSession:
+            def __init__(self):
+                self.statements = []
+
+            async def execute(self, stmt, *a, **kw):
+                self.statements.append(stmt)
+                res = mock.MagicMock()
+                res.scalar_one.return_value = uuid.uuid4()
+                return res
+
+            def add(self, obj):
+                pass
+
+        async def _run():
+            db = _FakeSession()
+            pon_id = uuid.uuid4()
+            o = self._onu(1, DeviceStatus.ONLINE)
+            await _upsert_onu(db, pon_id, o, _now())
+            return db.statements[0]
+
+        stmt = asyncio.run(_run())
+        sql = str(
+            stmt.compile(
+                dialect=postgresql.dialect(),
+                compile_kwargs={"literal_binds": True},
+            )
+        )
+        self.assertIn("last_seen_live", sql)
 
 
 class TestFindCandidates(unittest.TestCase):
+    """Kandidat dari DB via last_seen_live — TANPA fetch live."""
+
     def setUp(self):
         self.olt_id = uuid.uuid4()
         self.now = _now()
 
-    def _find(self, rows, live, threshold=1.0):
+    def _find(self, rows, threshold=1.0):
         return prune.find_candidates(
-            rows, live, olt_id=self.olt_id, olt_name="OLT TEST",
+            rows, olt_id=self.olt_id, olt_name="OLT TEST",
             threshold_hours=threshold, now=self.now,
         )
 
-    def test_hadir_di_snapshot_bukan_kandidat(self):
-        rows = [_row(1), _row(2)]
-        live = {(0, 1, 1), (0, 1, 2)}
-        self.assertEqual(self._find(rows, live), [])
-
-    def test_hilang_last_seen_lama_jadi_kandidat(self):
-        rows = [_row(1), _row(2, last_seen=_now() - timedelta(hours=5))]
-        live = {(0, 1, 1)}
-        out = self._find(rows, live)
+    def test_last_seen_live_lama_jadi_kandidat(self):
+        rows = [_row(1, last_seen_live=_now() - timedelta(hours=5))]
+        out = self._find(rows)
         self.assertEqual(len(out), 1)
-        self.assertEqual(out[0].onu_number, 2)
+        self.assertEqual(out[0].onu_number, 1)
         self.assertEqual(out[0].pon_label, "0/1")
 
-    def test_hilang_last_seen_baru_bukan_kandidat(self):
-        # Baru hilang 10 menit lalu (< ambang 1 jam) — tunggu dulu.
-        rows = [_row(2, last_seen=_now() - timedelta(minutes=10))]
-        live = {(0, 1, 1)}
-        self.assertEqual(self._find(rows, live), [])
+    def test_last_seen_live_fresh_bukan_kandidat(self):
+        # Terlihat 2 menit lalu (di snapshot poll terakhir) — bukan kandidat,
+        # walau last_seen-nya (terakhir ONLINE) sudah 2 hari lalu.
+        rows = [_row(1, status="offline",
+                     last_seen=_now() - timedelta(days=2),
+                     last_seen_live=_now() - timedelta(minutes=2))]
+        self.assertEqual(self._find(rows), [])
 
-    def test_hilang_last_seen_null_created_lama_jadi_kandidat(self):
-        rows = [_row(29, slot=26, port=11, last_seen=None,
+    def test_offline_tapi_terdaftar_bukan_kandidat(self):
+        # Kasus kunci: ONU offline tapi masih terdaftar ADA di snapshot
+        # (sebagai offline) -> last_seen_live fresh -> TIDAK dihapus.
+        rows = [_row(2, status="offline",
+                     last_seen=_now() - timedelta(days=5),
+                     last_seen_live=_now() - timedelta(minutes=2))]
+        self.assertEqual(self._find(rows), [])
+
+    def test_last_seen_live_baru_bukan_kandidat(self):
+        # Baru hilang 10 menit lalu (< ambang 1 jam) — tunggu dulu.
+        rows = [_row(2, last_seen_live=_now() - timedelta(minutes=10))]
+        self.assertEqual(self._find(rows), [])
+
+    def test_last_seen_live_null_created_lama_jadi_kandidat(self):
+        rows = [_row(29, slot=26, port=11, last_seen=None, last_seen_live=None,
                      created_at=_now() - timedelta(days=10))]
-        live = {(0, 1, 1)}
-        out = self._find(rows, live)
+        out = self._find(rows)
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0].pon_label, "26/11")
 
-    def test_hilang_last_seen_null_created_baru_bukan_kandidat(self):
-        rows = [_row(5, last_seen=None, created_at=_now() - timedelta(minutes=5))]
-        live = {(0, 1, 1)}
-        self.assertEqual(self._find(rows, live), [])
+    def test_last_seen_live_null_created_baru_bukan_kandidat(self):
+        rows = [_row(5, last_seen=None, last_seen_live=None,
+                     created_at=_now() - timedelta(minutes=5))]
+        self.assertEqual(self._find(rows), [])
 
     def test_tanpa_penanda_waktu_bukan_kandidat(self):
-        rows = [_row(5, last_seen=None, created_at=None)]
-        live = {(0, 1, 1)}
-        self.assertEqual(self._find(rows, live), [])
-
-    def test_pon_tidak_ada_di_snapshot(self):
-        # PON 12 (slot 26) tidak ada di snapshot sama sekali — barisnya
-        # kandidat (kasus nyata Bulus PON 12 ONU 1).
-        rows = [_row(1, slot=26, port=12, last_seen=_now() - timedelta(days=3))]
-        live = {(0, 1, 1), (0, 1, 2)}
-        out = self._find(rows, live)
-        self.assertEqual(len(out), 1)
-        self.assertEqual(out[0].pon_label, "26/12")
+        rows = [_row(5, last_seen=None, last_seen_live=None, created_at=None)]
+        self.assertEqual(self._find(rows), [])
 
     def test_ambang_bisa_diubah(self):
-        rows = [_row(2, last_seen=_now() - timedelta(hours=2))]
-        live = {(0, 1, 1)}
-        # Ambang 1 jam -> kandidat; ambang 24 jam -> belum.
-        self.assertEqual(len(self._find(rows, live, threshold=1.0)), 1)
-        self.assertEqual(len(self._find(rows, live, threshold=24.0)), 0)
+        # last_seen_live 90 menit lalu: kandidat di ambang 1 jam,
+        # bukan kandidat di ambang 2 jam.
+        rows = [_row(7, last_seen_live=_now() - timedelta(minutes=90))]
+        self.assertEqual(len(self._find(rows, threshold=1.0)), 1)
+        self.assertEqual(self._find(rows, threshold=2.0), [])
 
 
 class TestCheckEligible(unittest.TestCase):
@@ -187,25 +257,84 @@ class TestCheckEligible(unittest.TestCase):
         self.assertIsNone(prune.check_eligible(o, _now()))
 
 
-class TestDegenerate(unittest.TestCase):
-    def test_snapshot_normal_bukan_degenerat(self):
-        self.assertFalse(_is_degenerate_snapshot(4, 165, 4, 181))
+class TestSnapshotHealth(unittest.TestCase):
+    """Guard degenerat DB-based (pengganti is_degenerate + fetch live).
 
-    def test_snapshot_kecil_degenerat(self):
-        # Gumulan 26 Nov: 1 ONU dari normal 145.
-        self.assertTrue(_is_degenerate_snapshot(1, 1, 4, 145))
+    check_snapshot_health(db, olt_id, last_poll, now) -> (skip_atau_None,
+    terlihat_terakhir, total_db). Terlihat = last_seen_live >= last_poll
+    - 5 mnt. Bila terlihat < 50% total -> poller mengembalikan snapshot
+    parsial -> SKIP OLT itu.
+    """
 
-    def test_pon_hilang_separuh_degenerat(self):
-        self.assertTrue(_is_degenerate_snapshot(1, 100, 4, 165))
+    def _fake_db(self, total, recent):
+        # Fake session yang menjawab dua query COUNT (total lalu recent)
+        # secara berurutan. Nilai dikembalikan lewat scalar_one().
+        db = mock.MagicMock()
+        calls = {"n": 0}
+        values = [total, recent]
 
-    def test_olt_baru_db_kosong_bukan_degenerat(self):
-        self.assertFalse(_is_degenerate_snapshot(0, 0, 0, 0))
+        async def fake_execute(stmt, *args, **kwargs):
+            res = mock.MagicMock()
+            idx = calls["n"]
+            calls["n"] += 1
+            res.scalar_one.return_value = values[idx]
+            return res
 
-    def test_wrapper_pruning(self):
-        snap = _snap([(0, 1, i) for i in range(1, 4)])
-        self.assertTrue(prune.is_degenerate(snap, 4, 165))
-        snap2 = _snap([(0, p, i) for p in (1, 2, 3, 4) for i in range(1, 42)])
-        self.assertFalse(prune.is_degenerate(snap2, 4, 165))
+        db.execute.side_effect = fake_execute
+        return db
+
+    def _check(self, total, recent, last_poll=None):
+        import asyncio
+
+        db = self._fake_db(total, recent)
+        if last_poll is None:
+            last_poll = _now() - timedelta(minutes=2)
+        return asyncio.run(
+            prune.check_snapshot_health(db, uuid.uuid4(), last_poll, _now())
+        )
+
+    def test_sehat_tidak_dilewati(self):
+        # 145/145 terlihat di poll terakhir -> layak.
+        skip, recent, total = self._check(145, 145)
+        self.assertIsNone(skip)
+        self.assertEqual((recent, total), (145, 145))
+
+    def test_sebagian_kecil_hilang_tidak_dilewati(self):
+        # 143/145 terlihat (2 stale) -> tetap layak, rasio 98%.
+        skip, _, _ = self._check(145, 143)
+        self.assertIsNone(skip)
+
+    def test_snapshot_parsial_dilewati(self):
+        # Kasus Gumulan 26 Nov 2026: 1/145 terlihat -> degenerat -> SKIP.
+        skip, recent, total = self._check(145, 1)
+        self.assertIsNotNone(skip)
+        self.assertIn("tidak sehat", skip)
+        self.assertEqual((recent, total), (1, 145))
+
+    def test_tepat_setengah_tidak_dilewati(self):
+        # 50% persis bukan degenerat (ambang < 50%).
+        skip, _, _ = self._check(100, 50)
+        self.assertIsNone(skip)
+
+    def test_di_bawah_setengah_dilewati(self):
+        skip, _, _ = self._check(100, 49)
+        self.assertIsNotNone(skip)
+
+    def test_db_kosong_tidak_dilewati(self):
+        # OLT baru (total 0) tidak pernah dianggap degenerat.
+        skip, recent, total = self._check(0, 0)
+        self.assertIsNone(skip)
+        self.assertEqual((recent, total), (0, 0))
+
+    def test_last_poll_null_dilewati(self):
+        import asyncio
+
+        db = self._fake_db(10, 10)
+        skip, _, _ = asyncio.run(
+            prune.check_snapshot_health(db, uuid.uuid4(), None, _now())
+        )
+        self.assertIsNotNone(skip)
+        self.assertIn("last_poll NULL", skip)
 
 
 class TestBackupAndDeleteEmpty(unittest.TestCase):
@@ -286,42 +415,47 @@ class TestDryRunNeverDeletes(unittest.TestCase):
         import asyncio
 
         olt = _olt(name="OLT BULUS ARAH AYAM PUTIH")
-        # DB punya 3 baris; snapshot live hanya 2 -> 1 kandidat (last_seen lama).
+        # DB punya 3 baris; 2 terlihat di poll terakhir (last_seen_live
+        # fresh), 1 tidak terlihat 5 hari -> 1 kandidat.
         rows = [
             {"id": uuid.uuid4(), "slot": 0, "port": 1, "onu_id": 1,
              "name": "A", "status": "online",
              "last_seen": _now() - timedelta(minutes=2),
+             "last_seen_live": _now() - timedelta(minutes=2),
              "created_at": _now() - timedelta(days=30)},
             {"id": uuid.uuid4(), "slot": 0, "port": 1, "onu_id": 2,
              "name": "B", "status": "online",
              "last_seen": _now() - timedelta(minutes=2),
+             "last_seen_live": _now() - timedelta(minutes=2),
              "created_at": _now() - timedelta(days=30)},
             {"id": uuid.uuid4(), "slot": 0, "port": 1, "onu_id": 3,
              "name": "C", "status": "offline",
              "last_seen": _now() - timedelta(days=5),
+             "last_seen_live": _now() - timedelta(days=5),
              "created_at": _now() - timedelta(days=30)},
         ]
-        snap = _snap([(0, 1, 1), (0, 1, 2)])
         db = self._fake_session([olt], {str(olt.id): rows})
 
         # Patch _load_db_onu_rows supaya memakai baris di atas (bypass SQL),
-        # dan patch fetch_live_snapshot supaya tidak menyentuh perangkat.
+        # dan patch check_snapshot_health supaya tidak butuh query COUNT
+        # (2 dari 3 terlihat -> sehat). TIDAK ADA fetch live di jalur ini.
         async def fake_load(db_, olt_id):
             return [
                 {"id": r["id"], "slot": r["slot"], "port": r["port"],
                  "onu_id": r["onu_id"], "name": r["name"],
                  "status": r["status"], "last_seen": r["last_seen"],
+                 "last_seen_live": r["last_seen_live"],
                  "created_at": r["created_at"]}
                 for r in rows
             ]
 
-        async def fake_fetch(olt_):
-            return snap
+        async def fake_health(db_, olt_id, last_poll, now):
+            return (None, 2, 3)
 
         with mock.patch.object(
             prune, "_load_db_onu_rows", side_effect=fake_load
         ), mock.patch.object(
-            prune, "fetch_live_snapshot", side_effect=fake_fetch
+            prune, "check_snapshot_health", side_effect=fake_health
         ), mock.patch.object(
             prune, "backup_and_delete",
             side_effect=AssertionError("backup_and_delete tidak boleh dipanggil di dry-run"),
@@ -407,16 +541,19 @@ class TestRunCycleMissingGreenlet(unittest.TestCase):
         olt_b = self._expiring_olt("OLT-B GANTIWARNO", ip_address="10.2.1.3")
         olts = [olt_a, olt_b]
 
-        # Tiap OLT: DB punya 3 baris, snapshot live hanya 2 -> 1 kandidat.
+        # Tiap OLT: DB punya 3 baris; 2 terlihat di poll terakhir,
+        # 1 tidak terlihat 5 hari -> 1 kandidat.
         def _rows():
             return [
-                _row(1, last_seen=_now() - timedelta(minutes=2)),
-                _row(2, last_seen=_now() - timedelta(minutes=2)),
+                _row(1, last_seen=_now() - timedelta(minutes=2),
+                     last_seen_live=_now() - timedelta(minutes=2)),
+                _row(2, last_seen=_now() - timedelta(minutes=2),
+                     last_seen_live=_now() - timedelta(minutes=2)),
                 _row(3, status="offline",
-                     last_seen=_now() - timedelta(days=5)),
+                     last_seen=_now() - timedelta(days=5),
+                     last_seen_live=_now() - timedelta(days=5)),
             ]
 
-        snap = _snap([(0, 1, 1), (0, 1, 2)])
         db = mock.MagicMock()
         executed: list[str] = []
         added: list[object] = []
@@ -465,8 +602,8 @@ class TestRunCycleMissingGreenlet(unittest.TestCase):
         async def fake_load(db_, olt_id):
             return _rows()
 
-        async def fake_fetch(olt_):
-            return snap
+        async def fake_health(db_, olt_id, last_poll, now):
+            return (None, 2, 3)
 
         async def fake_ensure(db_, suffix):
             return ("onus_prune_backup_test", "alarms_prune_backup_test")
@@ -483,7 +620,7 @@ class TestRunCycleMissingGreenlet(unittest.TestCase):
             return (1, ["00000000-0000-0000-0000-000000000001"])
 
         with mock.patch.object(prune, "_load_db_onu_rows", side_effect=fake_load), \
-                mock.patch.object(prune, "fetch_live_snapshot", side_effect=fake_fetch), \
+                mock.patch.object(prune, "check_snapshot_health", side_effect=fake_health), \
                 mock.patch.object(prune, "ensure_backup_tables", side_effect=fake_ensure), \
                 mock.patch.object(prune, "backup_and_delete", side_effect=fake_delete):
             summary = asyncio.run(prune.run_cycle(db, dry_run=False, mode="test"))
@@ -611,23 +748,25 @@ class TestRunCycleLock(unittest.TestCase):
 
         olt = _olt(name="OLT TEST LOCK")
         rows = [
-            _row(1, last_seen=_now() - timedelta(minutes=2)),
-            _row(2, last_seen=_now() - timedelta(minutes=2)),
-            _row(3, status="offline", last_seen=_now() - timedelta(days=5)),
+            _row(1, last_seen=_now() - timedelta(minutes=2),
+                 last_seen_live=_now() - timedelta(minutes=2)),
+            _row(2, last_seen=_now() - timedelta(minutes=2),
+                 last_seen_live=_now() - timedelta(minutes=2)),
+            _row(3, status="offline", last_seen=_now() - timedelta(days=5),
+                 last_seen_live=_now() - timedelta(days=5)),
         ]
-        snap = _snap([(0, 1, 1), (0, 1, 2)])
         db = self._fake_session_dry_run([olt])
 
         async def fake_load(db_, olt_id):
             return rows
 
-        async def fake_fetch(olt_):
-            return snap
+        async def fake_health(db_, olt_id, last_poll, now):
+            return (None, 2, 3)
 
         with mock.patch.object(
             prune, "_load_db_onu_rows", side_effect=fake_load
         ), mock.patch.object(
-            prune, "fetch_live_snapshot", side_effect=fake_fetch
+            prune, "check_snapshot_health", side_effect=fake_health
         ), mock.patch.object(
             prune, "try_acquire_prune_lock",
             wraps=prune.try_acquire_prune_lock,
@@ -646,22 +785,23 @@ class TestRunCycleLock(unittest.TestCase):
 
         olt = _olt(name="OLT TEST LOCK RELEASE")
         rows = [
-            _row(1, last_seen=_now() - timedelta(minutes=2)),
-            _row(3, status="offline", last_seen=_now() - timedelta(days=5)),
+            _row(1, last_seen=_now() - timedelta(minutes=2),
+                 last_seen_live=_now() - timedelta(minutes=2)),
+            _row(3, status="offline", last_seen=_now() - timedelta(days=5),
+                 last_seen_live=_now() - timedelta(days=5)),
         ]
-        snap = _snap([(0, 1, 1)])
         db = self._fake_session_dry_run([olt])
 
         async def fake_load(db_, olt_id):
             return rows
 
-        async def fake_fetch(olt_):
-            return snap
+        async def fake_health(db_, olt_id, last_poll, now):
+            return (None, 1, 2)
 
         with mock.patch.object(
             prune, "_load_db_onu_rows", side_effect=fake_load
         ), mock.patch.object(
-            prune, "fetch_live_snapshot", side_effect=fake_fetch
+            prune, "check_snapshot_health", side_effect=fake_health
         ), mock.patch.object(
             prune, "try_acquire_prune_lock",
             new=mock.AsyncMock(return_value=True),
@@ -846,3 +986,147 @@ class TestPruningRunInValidation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestPruneLockRelease(unittest.TestCase):
+    """Perbaikan 4 Des 2026 (lock advisory nyangkut — bug #4 lanjutan).
+
+    Dua penyebab lock nyangkut:
+    (a) `release_prune_lock` tidak membaca hasil SELECT unlock — di
+        SQLAlchemy async, statement bisa tidak dieksekusi penuh sebelum
+        session ditutup;
+    (b) `run_pruning_cycle` memakai session pool biasa — habis commit
+        per OLT, pool bisa memberi koneksi LAIN, sehingga release jalan
+        di koneksi yang salah dan lock nyangkut di koneksi lama.
+    """
+
+    def test_release_membaca_hasil_select(self):
+        # release HARUS memanggil .scalar() pada hasil SELECT unlock.
+        import asyncio
+
+        db = mock.MagicMock()
+        result = mock.MagicMock()
+
+        async def fake_execute(stmt, *args, **kwargs):
+            return result
+
+        db.execute.side_effect = fake_execute
+        asyncio.run(prune.release_prune_lock(db))
+        result.scalar.assert_called_once()
+
+    def test_run_pruning_cycle_memakai_koneksi_khusus(self):
+        # run_pruning_cycle HARUS membuka satu koneksi eksplisit dan
+        # me-bind session ke koneksi itu (acquire + release dijamin
+        # di koneksi yang sama).
+        import asyncio
+
+        fake_conn = mock.MagicMock()
+        fake_conn_ctx = mock.AsyncMock()
+        fake_conn_ctx.__aenter__.return_value = fake_conn
+        fake_conn_ctx.__aexit__.return_value = False
+
+        fake_db = mock.MagicMock()
+        fake_db_ctx = mock.AsyncMock()
+        fake_db_ctx.__aenter__.return_value = fake_db
+        fake_db_ctx.__aexit__.return_value = False
+
+        fake_summary = mock.MagicMock()
+        fake_summary.to_dict.return_value = {"ok": True}
+
+        async def fake_run_cycle(db_, **kwargs):
+            return fake_summary
+
+        with mock.patch(
+            "app.database.engine"
+        ) as mock_engine, mock.patch.object(
+            prune, "async_session"
+        ) as mock_sessionmaker, mock.patch.object(
+            prune, "run_cycle", side_effect=fake_run_cycle
+        ):
+            mock_engine.connect.return_value = fake_conn_ctx
+            mock_sessionmaker.return_value = fake_db_ctx
+            out = asyncio.run(prune.run_pruning_cycle(dry_run=True, mode="test"))
+        # engine.connect() dipanggil (satu koneksi khusus dibuka)...
+        mock_engine.connect.assert_called_once()
+        # ...dan sessionmaker dipanggil dengan bind=koneksi itu.
+        mock_sessionmaker.assert_called_once()
+        _, kwargs = mock_sessionmaker.call_args
+        self.assertIs(kwargs.get("bind"), fake_conn)
+        self.assertEqual(out, {"ok": True})
+
+class TestSyncBackupColumns(unittest.TestCase):
+    """Perbaikan 4 Des 2026: backup `INSERT ... SELECT *` patah bila
+    skema sumber berubah sesudah tabel backup dibuat (run c2f7363c:
+    `onus` dapat kolom `last_seen_live`, tapi backup 20261203 tidak
+    punya — INSERT gagal, DELETE 0). `_sync_backup_columns` menambah
+    kolom yang hilang."""
+
+    def _fake_db(self, src_cols, dst_cols):
+        """Fake session: dua query pg_catalog pertama = kolom sumber,
+        dua berikutnya = kolom backup; ALTER dicatat."""
+        db = mock.MagicMock()
+        alters = []
+        calls = {"n": 0}
+
+        async def fake_execute(stmt, params=None, *args, **kwargs):
+            text_stmt = str(stmt)
+            if "ALTER TABLE" in text_stmt:
+                alters.append(text_stmt)
+                res = mock.MagicMock()
+                res.all.return_value = []
+                return res
+            idx = calls["n"]
+            calls["n"] += 1
+            res = mock.MagicMock()
+            # Urutan pemanggilan: src (onus) lalu dst (backup).
+            res.all.return_value = src_cols if idx % 2 == 0 else dst_cols
+            return res
+
+        db.execute.side_effect = fake_execute
+        db._alters = alters
+        return db
+
+    def test_kolom_hilang_ditambah(self):
+        import asyncio
+
+        src = [("id", "uuid"), ("name", "character varying(64)"),
+               ("last_seen_live", "timestamp with time zone")]
+        dst = [("id",), ("name",)]
+        db = self._fake_db(src, dst)
+        asyncio.run(
+            prune._sync_backup_columns(db, "onus_prune_backup_20261203", "onus")
+        )
+        self.assertEqual(len(db._alters), 1)
+        self.assertIn("last_seen_live", db._alters[0])
+        self.assertIn("timestamp with time zone", db._alters[0])
+
+    def test_tidak_ada_kolom_hilang_tidak_alter(self):
+        import asyncio
+
+        src = [("id", "uuid"), ("name", "character varying(64)")]
+        dst = [("id",), ("name",)]
+        db = self._fake_db(src, dst)
+        asyncio.run(
+            prune._sync_backup_columns(db, "onus_prune_backup_20261203", "onus")
+        )
+        self.assertEqual(db._alters, [])
+
+    def test_idempotent_dua_kali(self):
+        # Panggil dua kali (seolah dua run): kali kedua tidak ada ALTER
+        # karena kolom sudah ada (simulasi: dst sudah berisi kolom baru).
+        import asyncio
+
+        src = [("id", "uuid"), ("last_seen_live", "timestamp with time zone")]
+        dst = [("id",)]
+        db = self._fake_db(src, dst)
+        asyncio.run(
+            prune._sync_backup_columns(db, "onus_prune_backup_20261203", "onus")
+        )
+        self.assertEqual(len(db._alters), 1)
+        # Kali kedua: dst sudah lengkap.
+        db2 = self._fake_db(src, [("id",), ("last_seen_live",)])
+        asyncio.run(
+            prune._sync_backup_columns(db2, "onus_prune_backup_20261203", "onus")
+        )
+        self.assertEqual(db2._alters, [])
+
+

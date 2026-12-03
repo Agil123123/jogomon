@@ -271,6 +271,15 @@ class ONU(TimestampMixin, Base):
     traffic_in_mbps: Mapped[float | None] = mapped_column(Float)
     traffic_out_mbps: Mapped[float | None] = mapped_column(Float)
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Terakhir terlihat di snapshot live OLT (online ATAU offline) — ditulis
+    # poller tiap siklus untuk SETIAP ONU yang ada di snapshot (sekali jalan,
+    # 4 Des 2026). Dipakai deleter pruning untuk menemukan baris stale TANPA
+    # fetch live kedua: kandidat = last_seen_live lebih tua dari ambang
+    # (1 jam). Berbeda dari last_seen (= terakhir ONLINE). ONU
+    # offline-tapi-terdaftar ADA di snapshot (sebagai offline) ->
+    # last_seen_live-nya fresh -> BUKAN kandidat. Kolom ditambah migrasi
+    # 20261204_1f824f7665b8 (backfill now(), BUKAN dari last_seen).
+    last_seen_live: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Alasan disconnect episode terakhir (dying_gasp / laser_out / ...),
     # ditulis poller tiap siklus dari deregister_reason snapshot. NULL saat
     # ONU online (penyebab putus tidak berlaku lagi) atau saat collector
@@ -287,6 +296,8 @@ class ONU(TimestampMixin, Base):
         # Worst-ONU ranking: Rx terburuk lebih dulu, NULL dibuang di query.
         Index("ix_onus_rx_power", "rx_power"),
         Index("ix_onus_pon_status", "pon_id", "status"),
+        # Deleter pruning sekali jalan: kandidat per OLT via last_seen_live.
+        Index("ix_onus_pon_last_seen_live", "pon_id", "last_seen_live"),
     )
 
     def __repr__(self) -> str:
