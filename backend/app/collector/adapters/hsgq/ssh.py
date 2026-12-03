@@ -24,7 +24,7 @@ import paramiko
 
 from app.collector.adapters.hsgq import e04mid as k
 from app.collector.adapters.hsgq import parser
-from app.collector.base import CollectorError, OLTSnapshot, ONUData, PONData
+from app.collector.base import CollectorError, OLTSnapshot, ONUData, PONData, pon_status_from_onus
 from app.models import OLT, DeviceStatus, PollingProtocol, PortStatus
 from app.services.crypto import decrypt
 
@@ -384,11 +384,9 @@ class HSGQSshCollector:
 
             status = pon_states.get(port)
             if status is None:
-                status = (
-                    PortStatus.ONLINE
-                    if any(o.status is DeviceStatus.ONLINE for o in onus.values())
-                    else PortStatus.OFFLINE
-                )
+                # Fallback bila ringkasan pon-info tidak memuat port ini:
+                # UNKNOWN dihitung hadir (lihat pon_status_from_onus).
+                status = pon_status_from_onus(onus.values())
             snap.pons.append(
                 PONData(
                     slot=0,
@@ -478,11 +476,8 @@ class HSGQSshCollector:
                 auth_name = auth_map.get(port, {}).get(onu_id)
                 if auth_name:
                     onu.name = auth_name
-            status = (
-                PortStatus.ONLINE
-                if any(o.status is DeviceStatus.ONLINE for o in onus.values())
-                else PortStatus.OFFLINE
-            )
+            # UNKNOWN dihitung hadir (lihat pon_status_from_onus).
+            status = pon_status_from_onus(onus.values())
             snap.pons.append(
                 PONData(
                     slot=0,
@@ -547,11 +542,8 @@ class HSGQSshCollector:
                 if reading.olt_rx is not None:
                     onu.olt_rx_power = reading.olt_rx
 
-            status = (
-                PortStatus.ONLINE
-                if any(o.status is DeviceStatus.ONLINE for o in onus.values())
-                else PortStatus.OFFLINE
-            )
+            # UNKNOWN dihitung hadir (lihat pon_status_from_onus).
+            status = pon_status_from_onus(onus.values())
             snap.pons.append(
                 PONData(
                     slot=0,

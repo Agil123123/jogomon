@@ -35,7 +35,7 @@ import logging
 import urllib.error
 import urllib.request
 
-from app.collector.base import CollectorError, OLTSnapshot, ONUData, PONData
+from app.collector.base import CollectorError, OLTSnapshot, ONUData, PONData, pon_status_from_onus
 from app.models import OLT, DeviceStatus, PollingProtocol, PortStatus
 from app.services.crypto import decrypt
 
@@ -158,11 +158,8 @@ class CDataWebCollector:
 
         for port in sorted(by_port):
             onus_sorted = sorted(by_port[port], key=lambda x: x.onu_id)
-            status = (
-                PortStatus.ONLINE
-                if any(o.status is DeviceStatus.ONLINE for o in onus_sorted)
-                else PortStatus.OFFLINE
-            )
+            # UNKNOWN dihitung hadir (lihat pon_status_from_onus).
+            status = pon_status_from_onus(onus_sorted)
             snap.pons.append(PONData(slot=0, port=port, status=status, onus=onus_sorted))
 
         logger.info(

@@ -248,6 +248,14 @@ async def evaluate_onu(
     label = onu.name or onu.serial_number or f"ONU {onu.onu_id}"
     where = f"{olt.name} PON {pon.label}"
 
+    if onu.status is DeviceStatus.UNKNOWN:
+        # "Tidak tahu" — jangan buat/tutup alarm apa pun. Status UNKNOWN
+        # transient (onu-info parsial / ranging / auth); alarm yang ada
+        # dipertahankan sampai poll berikutnya memberi status pasti.
+        # Menyamakan UNKNOWN dengan offline di sini akan menaikkan alarm
+        # LOS palsu + flapping (bug #1, 3 Des 2026).
+        return delta
+
     if onu.status is not DeviceStatus.ONLINE:
         # Rx terakhir tidak lagi merepresentasikan kondisi; tutup alarm optik.
         if closed := await _close(db, AlarmType.HIGH_ATTENUATION, onu_id=onu.id):

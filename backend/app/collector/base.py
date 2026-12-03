@@ -8,7 +8,7 @@ CLI/OID tanpa Postgres, dan menambah vendor baru tidak menyentuh scheduler.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Iterable, Protocol
 
 from app.models import DeviceStatus, PollingProtocol, PortStatus
 
@@ -55,6 +55,22 @@ class PONData:
     @property
     def label(self) -> str:
         return f"{self.slot}/{self.port}"
+
+
+def pon_status_from_onus(onus: Iterable[ONUData]) -> PortStatus:
+    """Status port dari status ONU-nya.
+
+    UNKNOWN = "tidak tahu" (ONU hadir di data tapi statusnya tidak
+    dikenali / masih ranging/auth) — bukan berarti port mati. Port
+    OFFLINE hanya bila tidak ada ONU sama sekali, atau semuanya OFFLINE.
+    Menyamakan UNKNOWN dengan OFFLINE di sini akan menaikkan alarm LOS
+    tingkat PON untuk PON yang sebenarnya hidup (bug #1, 3 Des 2026).
+    """
+    return (
+        PortStatus.ONLINE
+        if any(o.status is not DeviceStatus.OFFLINE for o in onus)
+        else PortStatus.OFFLINE
+    )
 
 
 @dataclass(slots=True)

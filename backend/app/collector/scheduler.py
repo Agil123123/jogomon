@@ -1056,6 +1056,34 @@ async def _upsert_uplink(db: AsyncSession, olt_id: uuid.UUID, u: UplinkData, now
     await db.execute(stmt)
 
 
+def _effective_pon_counts(
+    p: PONData, preserved: dict[int, str]
+) -> tuple[int, int, int]:
+    """Hitung (total, online, offline) satu PON.
+
+    Status UNKNOWN = "tidak tahu": pakai status DB yang dipertahankan
+    (lihat _upsert_onu) — jangan jadikan hitungan 0/0. `preserved`:
+    onu_id -> status DB ('online'/'offline'/'unknown'). ONU UNKNOWN
+    tanpa status DB (baru pertama kali terlihat) tidak masuk online
+    maupun offline — total tetap menghitungnya.
+    """
+    total = len(p.onus)
+    online = 0
+    offline = 0
+    for o in p.onus:
+        if o.status is DeviceStatus.ONLINE:
+            online += 1
+        elif o.status is DeviceStatus.OFFLINE:
+            offline += 1
+        else:  # UNKNOWN -> pakai status yang dipertahankan
+            kept = preserved.get(o.onu_id)
+            if kept == DeviceStatus.ONLINE.value:
+                online += 1
+            elif kept == DeviceStatus.OFFLINE.value:
+                offline += 1
+    return total, online, offline
+
+
 async def _upsert_pon(
     db: AsyncSession,
     olt_id: uuid.UUID,
@@ -1063,9 +1091,29 @@ async def _upsert_pon(
     thresholds: Thresholds,
     now: datetime,
 ) -> uuid.UUID:
-    total = len(p.onus)
-    online = sum(1 for o in p.onus if o.status is DeviceStatus.ONLINE)
-    offline = sum(1 for o in p.onus if o.status is DeviceStatus.OFFLINE)
+    # Status UNKNOWN = "tidak tahu": jangan jadikan hitungan 0/0. Untuk
+    # ONU yang snapshot-nya UNKNOWN, ambil status DB yang dipertahankan
+    # (lihat _upsert_onu) — hanya bila ada yang UNKNOWN, supaya poll
+    # normal tanpa UNKNOWN tidak kena query tambahan.
+    preserved: dict[int, str] = {}
+    unknown_ids = [o.onu_id for o in p.onus if o.status is DeviceStatus.UNKNOWN]
+    if unknown_ids:
+        existing_pon_id = await db.scalar(
+            select(PON.id).where(
+                PON.olt_id == olt_id, PON.slot == p.slot, PON.port == p.port
+            )
+        )
+        if existing_pon_id is not None:
+            rows = (
+                await db.execute(
+                    select(ONU.onu_id, ONU.status).where(
+                        ONU.pon_id == existing_pon_id,
+                        ONU.onu_id.in_(unknown_ids),
+                    )
+                )
+            ).all()
+            preserved = {onu_id: status for onu_id, status in rows}
+    total, online, offline = _effective_pon_counts(p, preserved)
     low_rx = sum(1 for o in p.onus if is_degraded(o.rx_power, thresholds))
 
     stmt = pg_insert(PON).values(
@@ -1098,6 +1146,58 @@ async def _upsert_pon(
     return (await db.execute(stmt)).scalar_one()
 
 
+def _onu_conflict_set(o: ONUData, excluded) -> dict[str, object]:
+    """Kolom yang ditimpa saat ONU sudah ada (ON CONFLICT DO UPDATE).
+
+    Status UNKNOWN = "tidak tahu": JANGAN timpa status DB yang sudah
+    diketahui (ONLINE/OFFLINE) — satu siklus poll tidak boleh menurunkan
+    status yang sudah diketahui menjadi UNKNOWN (bug #1, 3 Des 2026).
+    Rx/Tx tetap diperbarui (bacaan optik segar dan nyata). last_seen
+    hanya naik saat ONLINE (last_seen = terakhir terlihat ONLINE; kita
+    tidak tahu dia online saat UNKNOWN). disconnect_reason hanya ditulis
+    saat OFFLINE dengan alasan yang diketahui — saat UNKNOWN, biarkan
+    nilai lama (alasan dari alarm-history bisa basi / milik episode lalu).
+    """
+    online = o.status is DeviceStatus.ONLINE
+    unknown = o.status is DeviceStatus.UNKNOWN
+    set_: dict[str, object] = {
+        "rx_power": excluded.rx_power,
+        "tx_power": excluded.tx_power,
+        "olt_rx_power": excluded.olt_rx_power,
+        "olt_tx_power": excluded.olt_tx_power,
+        "distance": excluded.distance,
+    }
+    # Status: hanya timpa kalau snapshot tahu (ONLINE/OFFLINE).
+    if not unknown:
+        set_["status"] = excluded.status
+    # Jangan timpa serial dengan None saat ONU offline, dan jangan geser
+    # last_seen ke belakang untuk ONU yang tetap offline.
+    if o.serial_number is not None:
+        set_["serial_number"] = excluded.serial_number
+    if o.name is not None:
+        set_["name"] = excluded.name
+    # Trafik: hanya timpa kalau snapshot punya nilai. Snapshot tanpa suplemen
+    # SNMP (mis. SNMP gagal satu siklus, atau vendor tanpa trafik per-ONU)
+    # membawa None — menimpanya akan menghapus rate terakhir yang masih
+    # valid (pola yang sama seperti serial/name/disconnect_reason).
+    if o.traffic_in_mbps is not None:
+        set_["traffic_in_mbps"] = excluded.traffic_in_mbps
+    if o.traffic_out_mbps is not None:
+        set_["traffic_out_mbps"] = excluded.traffic_out_mbps
+    if online:
+        set_["last_seen"] = excluded.last_seen
+        # ONU sudah kembali online — penyebab putusnya tidak berlaku lagi.
+        set_["disconnect_reason"] = None
+    elif not unknown and o.deregister_reason is not None:
+        # ONU offline dan collector tahu alasannya — tulis. Kalau collector
+        # TIDAK tahu alasannya (None, mis. alarm-history gagal dibaca),
+        # biarkan nilai lama (pola yang sama seperti raise_alarm: alasan
+        # yang sudah diketahui tidak boleh tertimpa None oleh poll yang
+        # belum sempat baca alarm-history).
+        set_["disconnect_reason"] = o.deregister_reason
+    return set_
+
+
 async def _upsert_onu(db: AsyncSession, pon_id: uuid.UUID, o: ONUData, now: datetime) -> uuid.UUID:
     online = o.status is DeviceStatus.ONLINE
     stmt = pg_insert(ONU).values(
@@ -1122,39 +1222,7 @@ async def _upsert_onu(db: AsyncSession, pon_id: uuid.UUID, o: ONUData, now: date
         disconnect_reason=o.deregister_reason,
     )
     excluded = stmt.excluded
-    set_: dict[str, object] = {
-        "status": excluded.status,
-        "rx_power": excluded.rx_power,
-        "tx_power": excluded.tx_power,
-        "olt_rx_power": excluded.olt_rx_power,
-        "olt_tx_power": excluded.olt_tx_power,
-        "distance": excluded.distance,
-    }
-    # Jangan timpa serial dengan None saat ONU offline, dan jangan geser
-    # last_seen ke belakang untuk ONU yang tetap offline.
-    if o.serial_number is not None:
-        set_["serial_number"] = excluded.serial_number
-    if o.name is not None:
-        set_["name"] = excluded.name
-    # Trafik: hanya timpa kalau snapshot punya nilai. Snapshot tanpa suplemen
-    # SNMP (mis. SNMP gagal satu siklus, atau vendor tanpa trafik per-ONU)
-    # membawa None — menimpanya akan menghapus rate terakhir yang masih
-    # valid (pola yang sama seperti serial/name/disconnect_reason).
-    if o.traffic_in_mbps is not None:
-        set_["traffic_in_mbps"] = excluded.traffic_in_mbps
-    if o.traffic_out_mbps is not None:
-        set_["traffic_out_mbps"] = excluded.traffic_out_mbps
-    if online:
-        set_["last_seen"] = excluded.last_seen
-        # ONU sudah kembali online — penyebab putusnya tidak berlaku lagi.
-        set_["disconnect_reason"] = None
-    elif o.deregister_reason is not None:
-        # ONU offline dan collector tahu alasannya — tulis. Kalau collector
-        # TIDAK tahu alasannya (None, mis. alarm-history gagal dibaca),
-        # biarkan nilai lama (pola yang sama seperti raise_alarm: alasan
-        # yang sudah diketahui tidak boleh tertimpa None oleh poll yang
-        # belum sempat baca alarm-history).
-        set_["disconnect_reason"] = o.deregister_reason
+    set_ = _onu_conflict_set(o, excluded)
 
     stmt = stmt.on_conflict_do_update(constraint="uq_onu_pon_onuid", set_=set_).returning(ONU.id)
     onu_id = (await db.execute(stmt)).scalar_one()
