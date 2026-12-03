@@ -853,6 +853,11 @@ class OnuPruningAudit(Base):
     onu_number / onu_name didenormalisasi agar baris tetap terbaca.
     ``backup_table``: tabel backup tempat baris ONU ini tersimpan
     (onus_prune_backup_YYYYMMDD).
+
+    Baris PON hantu (bug #2, 4 Des 2026) juga dicatat di sini (tanpa
+    migrasi): onu_id=None, onu_number=None, onu_name=None,
+    onu_status="pon_ghost", pon_label="slot/port", last_seen=pon.last_poll,
+    backup_table=pons_prune_backup_YYYYMMDD.
     """
 
     __tablename__ = "onu_pruning_audit"

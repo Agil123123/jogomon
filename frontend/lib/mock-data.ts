@@ -86,6 +86,13 @@ export interface ONUDetail {
   traffic_in_mbps: number | null;
   traffic_out_mbps: number | null;
   disconnect_reason?: string | null;
+  // Sinyal stale (bug #3, 4 Des 2026): terakhir ONU muncul di snapshot
+  // live OLT (status apa pun). Bukan `last_seen` (itu terakhir ONLINE).
+  last_seen_live?: string | null;
+  // True bila sudah tidak terlihat di snapshot live > 1 jam (ambang
+  // pruning) — baris akan dihapus otomatis oleh deleter bila tetap
+  // tidak muncul. Frontend menandainya dengan badge.
+  is_stale?: boolean;
 }
 
 export interface Alarm {

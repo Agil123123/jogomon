@@ -27,8 +27,12 @@ from app.models import DeviceStatus, PortStatus
 
 VENDOR = "HSGQ"
 MODEL = "HSGQ-E04MID"
-# 4 port GPON (nama "E04"). Dipakai sebagai sanity-check, bukan batas keras:
-# parser tetap menerima slot/port apa pun yang dilaporkan perangkat.
+# 4 port GPON (nama "E04"). Dipakai sebagai sanity-check, bukan batas keras.
+# PERBAIKAN bug #2 (4 Des 2026): parser generik TIDAK LAGI menerima slot
+# apa pun — kunci dengan slot != 0 ditolak di `_pon_key` / `_pon_onu_key`
+# (parser.py) dan dibuang di `assemble_pons`. Perangkat HSGQ di fleet ini
+# single-slot (slot 0); slot 26/77 yang dulu diterima ternyata tanggal
+# ("26/11") / rasio ("77/4") yang salah parse menjadi PON hantu.
 PON_PORT_COUNT = 4
 # Batas ONU per PON pada GPON (splitter 1:128).
 MAX_ONU_PER_PON = 128

@@ -29,6 +29,7 @@ from app.schemas import (
     PruningAuditOut,
     PruningCandidateOut,
     PruningOltResultOut,
+    PruningPonCandidateOut,
     PruningRunIn,
     PruningRunListOut,
     PruningRunOut,
@@ -68,6 +69,10 @@ def _to_run_out(result: dict) -> PruningRunOut:
         total_olts_skipped=result["total_olts_skipped"],
         total_candidates=result["total_candidates"],
         total_deleted=result["total_deleted"],
+        # PON hantu (bug #2) — .get() defensif: ringkasan run lama
+        # (sebelum 4 Des 2026) tidak punya kunci ini.
+        total_pon_candidates=result.get("total_pon_candidates", 0),
+        total_pon_deleted=result.get("total_pon_deleted", 0),
         error=result.get("error"),
         per_olt=[
             PruningOltResultOut(
@@ -79,6 +84,12 @@ def _to_run_out(result: dict) -> PruningRunOut:
                     PruningCandidateOut(**c) for c in r.get("candidate_detail", [])
                 ],
                 deleted=r["deleted"],
+                pon_candidates=r.get("pon_candidates", 0),
+                pon_candidate_detail=[
+                    PruningPonCandidateOut(**c)
+                    for c in r.get("pon_candidate_detail", [])
+                ],
+                pon_deleted=r.get("pon_deleted", 0),
                 skipped_reason=r.get("skipped_reason"),
                 error=r.get("error"),
                 live_onu_count=r.get("live_onu_count"),

@@ -486,8 +486,16 @@ export default function OLTDetailPage() {
                   <div className="bg-surface-dim/50 border-t border-white/[0.04] p-2">
                     <div className="px-3 py-1.5 text-xs font-mono font-medium text-text-secondary border-b border-white/[0.04] flex items-center justify-between">
                       <span>{t.onuSubscribersTitle} PON {pon.slot}/{pon.port}</span>
-                      <span className="text-text-muted">{onus[pon.id]?.length || 0} {t.onuConnectedUnit}</span>
+                      <span className="text-text-muted">
+                        Live {pon.total_onu} · Daftar {onus[pon.id]?.length || 0}
+                        {(() => { const sc = (onus[pon.id] || []).filter((o) => o.is_stale).length; return sc > 0 ? (<> · <span className="text-noc-amber font-semibold">{sc} tidak terlihat di snapshot live</span></>) : null; })()}
+                      </span>
                     </div>
+                    {(() => { const sc = (onus[pon.id] || []).filter((o) => o.is_stale).length; return sc > 0 ? (
+                      <div className="px-3 py-1.5 text-[0.68rem] text-noc-amber bg-noc-amber/5 border-b border-white/[0.04]">
+                        {sc} baris tidak terlihat di snapshot live — akan dihapus otomatis oleh pruning bila tetap tidak muncul. Hitungan Live (dari snapshot OLT) adalah yang benar; selisih dengan jumlah Daftar adalah baris stale ini.
+                      </div>
+                    ) : null; })()}
                     {loadingOnus === pon.id ? (
                       <div className="flex items-center justify-center py-6">
                         <div className="w-5 h-5 border-2 border-noc-cyan/30 border-t-noc-cyan rounded-full animate-spin" />
@@ -549,6 +557,11 @@ export default function OLTDetailPage() {
                                       <span className={cn(onu.status === 'online' ? 'badge-online' : 'badge-critical')}>{onu.status === 'online' ? t.online : t.offline}</span>
                                       {onu.status !== 'online' && onu.disconnect_reason && (
                                         <span className="font-mono text-[0.62rem] text-noc-cyan">{disconnectReasonLabel(onu.disconnect_reason)}</span>
+                                      )}
+                                      {onu.is_stale && (
+                                        <span className="badge-warning" title={onu.last_seen_live ? `Terakhir terlihat di snapshot live: ${onu.last_seen_live}` : 'Tidak pernah terlihat di snapshot live'}>
+                                          Tidak terlihat di snapshot live{onu.last_seen_live ? ` · ${timeAgo(onu.last_seen_live)}` : ''}
+                                        </span>
                                       )}
                                     </span>
                                   </td>

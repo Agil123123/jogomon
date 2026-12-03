@@ -43,6 +43,32 @@ Desain (disetujui user 3 Des 2026; SEKALI JALAN 4 Des 2026)
   `onu_optical_history` (11 GB / 57 jt baris) — riwayat optik baris yang
   dihapus ikut ter-cascade-delete TANPA backup (by design, seperti Ngawen).
 
+PON hantu (bug #2, 4 Des 2026 — dihapus dalam siklus yang sama)
+---------------------------------------------------------------
+32 PON dengan slot != 0 (31 slot 26 + 1 slot 77) ditemukan di tabel
+`pons` 3 Des 2026: tab PON kosong di UI (total 0, tanpa ONU). Akar:
+parser generik HSGQ (`parse_pon_state` / `parse_onu_info`) menangkap
+pola `N/M` non-PON dari output perangkat — tanggal "26/11/2026"
+(slot 26, port 11) dan rasio "77/4" — lalu `assemble_pons`
+mengubahnya jadi baris PON. Parser sudah diperbaiki (menolak slot
+!= 0; kolektor produksi tidak lagi menghasilkan hantu — dibuktikan
+collect live Banjurpasar + Kaibon New 4 Des), tapi 32 baris lama
+tetap ada karena scheduler tidak pernah menghapus PON. Siklus ini
+menghapusnya dengan kriteria konklusif: slot != 0 DAN total_onu == 0
+DAN tanpa baris `onus` yang merujuk. TIDAK ADA PON legit slot != 0
+di fleet ini (semua kolektor mematok slot 0), dan PON legit yang
+kosong (slot 0 — Pepe 0/4, Danguran 0/4, Sekaranom 0/4, TegalYoso
+0/2) TIDAK PERNAH disentuh. Backup ke `pons_prune_backup_YYYYMMDD`;
+alarm yang menempel pada PON hantu (38 alarm, semua closed; FK
+alarms.pon_id ON DELETE CASCADE) di-backup dulu ke tabel alarm yang
+sama. Audit ditulis ke `onu_pruning_audit` yang sama dengan penanda
+onu_status="pon_ghost" (tanpa migrasi). Guard OLT dan advisory lock
+yang sama dengan pruning ONU berlaku — PON hantu pada OLT yang sedang
+down TIDAK dihapus pada run itu. PON tidak butuh kolom `last_seen_live`
+sendiri: kriteria slot != 0 sudah konklusif (poller tidak pernah
+menghasilkan slot != 0, jadi PON hantu definisinya absen dari semua
+snapshot live).
+
 SEJARAH — kenapa dulu fetch live (3 Des 2026) dan kenapa sekarang tidak lagi
 --------------------------------------------------------------------------
 Brief awal meminta job ini membandingkan DB vs "snapshot terakhir yang sudah
@@ -241,6 +267,33 @@ class PruneCandidate:
 
 
 @dataclass(slots=True)
+class PonGhostCandidate:
+    """Satu baris PON hantu di tabel `pons` (bug #2, 4 Des 2026).
+
+    PON hantu = slot != 0 (tidak ada PON legit dengan slot != 0 di fleet
+    ini — semua kolektor mematok slot 0; slot 26/77 adalah tanggal/rasio
+    yang salah parse), total_onu == 0, dan tidak ada baris `onus` yang
+    merujuk. PON legit yang kosong (slot 0, total 0 — mis. Pepe 0/4,
+    Danguran 0/4, Sekaranom 0/4, TegalYoso 0/2) BUKAN kandidat dan
+    TIDAK PERNAH dihapus.
+    """
+
+    pon_id: uuid.UUID
+    olt_id: uuid.UUID
+    olt_name: str
+    slot: int
+    port: int
+    total_onu: int
+    last_poll: datetime | None
+    created_at: datetime | None
+    reason: str
+
+    @property
+    def pon_label(self) -> str:
+        return f"{self.slot}/{self.port}"
+
+
+@dataclass(slots=True)
 class OltPruneResult:
     olt_id: uuid.UUID
     olt_name: str
@@ -248,6 +301,11 @@ class OltPruneResult:
     candidates: list[PruneCandidate] = field(default_factory=list)
     deleted: int = 0
     deleted_ids: list[str] = field(default_factory=list)
+    # PON hantu (bug #2) — dihapus dalam siklus yang sama, di bawah lock
+    # dan guard yang sama dengan ONU.
+    pon_candidates: list[PonGhostCandidate] = field(default_factory=list)
+    pon_deleted: int = 0
+    pon_deleted_ids: list[str] = field(default_factory=list)
     skipped_reason: str | None = None
     error: str | None = None
     live_onu_count: int | None = None
@@ -273,6 +331,20 @@ class OltPruneResult:
                 for c in self.candidates
             ],
             "deleted": self.deleted,
+            "pon_candidates": len(self.pon_candidates),
+            "pon_candidate_detail": [
+                {
+                    "pon_id": str(c.pon_id),
+                    "pon": c.pon_label,
+                    "slot": c.slot,
+                    "port": c.port,
+                    "total_onu": c.total_onu,
+                    "last_poll": c.last_poll.isoformat() if c.last_poll else None,
+                    "reason": c.reason,
+                }
+                for c in self.pon_candidates
+            ],
+            "pon_deleted": self.pon_deleted,
             "skipped_reason": self.skipped_reason,
             "error": self.error,
             "live_onu_count": self.live_onu_count,
@@ -300,6 +372,14 @@ class PruneRunSummary:
         return sum(r.deleted for r in self.per_olt)
 
     @property
+    def total_pon_candidates(self) -> int:
+        return sum(len(r.pon_candidates) for r in self.per_olt)
+
+    @property
+    def total_pon_deleted(self) -> int:
+        return sum(r.pon_deleted for r in self.per_olt)
+
+    @property
     def total_checked(self) -> int:
         return sum(1 for r in self.per_olt if r.status == "checked")
 
@@ -318,6 +398,8 @@ class PruneRunSummary:
             "total_olts_skipped": self.total_skipped,
             "total_candidates": self.total_candidates,
             "total_deleted": self.total_deleted,
+            "total_pon_candidates": self.total_pon_candidates,
+            "total_pon_deleted": self.total_pon_deleted,
             "error": self.error,
             "per_olt": [r.to_dict() for r in self.per_olt],
         }
@@ -407,6 +489,59 @@ def find_candidates(
                 last_seen=last_seen,
                 created_at=created_at,
                 reason=reason,
+            )
+        )
+    return out
+
+
+def find_pon_ghosts(
+    pon_rows: list[dict[str, Any]],
+    *,
+    olt_id: uuid.UUID,
+    olt_name: str,
+) -> list[PonGhostCandidate]:
+    """Cari PON hantu dari baris DB — murni, tidak ada I/O/DB (bug #2).
+
+    pon_rows: tiap baris punya kunci id, slot, port, total_onu, onu_count
+    (jumlah baris `onus` yang merujuk PON itu), last_poll, created_at.
+    Kandidat = slot != 0 DAN total_onu == 0 DAN onu_count == 0.
+
+    Kenapa slot != 0 sudah cukup sebagai penanda hantu (tanpa ambang
+    waktu): TIDAK ADA PON legit dengan slot != 0 di fleet ini — semua
+    kolektor (HSGQ EPON/JL04-L3/G02ID, VSOL, HIOSO, C-Data) mematok
+    slot 0, dan parser generik kini menolak slot != 0 (bug #2), jadi
+    PON slot != 0 TIDAK PERNAH muncul di snapshot live mana pun. PON
+    legit yang kosong (slot 0, total 0 — Pepe 0/4, Danguran 0/4,
+    Sekaranom 0/4, TegalYoso 0/2) BUKAN kandidat dan tidak pernah
+    disentuh. Guard OLT (check_eligible: Sraten dikecualikan, OLT
+    online + last_poll fresh) diterapkan pemanggil — PON hantu pada OLT
+    yang sedang down TIDAK dihapus pada run itu.
+    """
+    out: list[PonGhostCandidate] = []
+    for r in pon_rows:
+        slot = r["slot"]
+        if slot == 0:
+            continue  # PON legit (termasuk yang kosong) — jangan sentuh.
+        if r.get("total_onu") not in (0, None):
+            continue  # Punya ONU menurut hitungan live — tahan, bukan hantu.
+        if r.get("onu_count") not in (0, None):
+            continue  # Masih ada baris ONU yang merujuk — tahan.
+        last_poll = r.get("last_poll")
+        out.append(
+            PonGhostCandidate(
+                pon_id=r["id"],
+                olt_id=olt_id,
+                olt_name=olt_name,
+                slot=slot,
+                port=r["port"],
+                total_onu=int(r.get("total_onu") or 0),
+                last_poll=last_poll,
+                created_at=r.get("created_at"),
+                reason=(
+                    f"PON hantu slot {slot} (tidak ada PON legit slot != 0; "
+                    f"total_onu 0, tanpa baris ONU; last_poll "
+                    f"{last_poll.isoformat() if last_poll else 'NULL'})"
+                ),
             )
         )
     return out
@@ -533,16 +668,25 @@ async def _sync_backup_columns(
             )
 
 
-async def ensure_backup_tables(db: AsyncSession, suffix: str) -> tuple[str, str]:
+async def ensure_backup_tables(
+    db: AsyncSession, suffix: str
+) -> tuple[str, str, str]:
     """Buat tabel backup tanggal ini kalau belum ada (tanpa constraint — CTAS
     tidak menyalin PK, jadi insert lintas run tidak bentrok id).
 
     Sesudah CREATE, sinkronkan kolom dengan tabel sumber
     (_sync_backup_columns) supaya perubahan skema (mis. kolom baru di
     `onus`) tidak mematahkan INSERT backup pada run berikutnya.
+
+    Mengembalikan (tabel_onu, tabel_alarm, tabel_pon). Tabel PON
+    (`pons_prune_backup_YYYYMMDD`, bug #2) menyimpan baris PON hantu
+    sebelum dihapus — alarm yang menempel pada PON hantu ikut ter-backup
+    ke tabel alarm yang sama dengan alarm ONU (FK alarms.pon_id
+    ON DELETE CASCADE, jadi hapus PON ikut menghapus alarmnya).
     """
     onu_table = f"onus_prune_backup_{suffix}"
     alarm_table = f"alarms_prune_backup_{suffix}"
+    pon_table = f"pons_prune_backup_{suffix}"
     await db.execute(
         text(
             f"CREATE TABLE IF NOT EXISTS {onu_table} AS "
@@ -555,9 +699,16 @@ async def ensure_backup_tables(db: AsyncSession, suffix: str) -> tuple[str, str]
             f"SELECT * FROM alarms WHERE 1 = 0"
         )
     )
+    await db.execute(
+        text(
+            f"CREATE TABLE IF NOT EXISTS {pon_table} AS "
+            f"SELECT * FROM pons WHERE 1 = 0"
+        )
+    )
     await _sync_backup_columns(db, onu_table, "onus")
     await _sync_backup_columns(db, alarm_table, "alarms")
-    return onu_table, alarm_table
+    await _sync_backup_columns(db, pon_table, "pons")
+    return onu_table, alarm_table, pon_table
 
 
 async def backup_and_delete(
@@ -665,6 +816,84 @@ async def backup_and_delete(
     return len(deleted_ids), [str(i) for i in deleted_ids]
 
 
+async def backup_and_delete_pons(
+    db: AsyncSession,
+    *,
+    run_id: uuid.UUID,
+    olt_id: uuid.UUID,
+    pon_candidates: list[PonGhostCandidate],
+    pon_backup_table: str,
+    alarm_backup_table: str,
+    max_per_olt: int,
+) -> tuple[int, list[str]]:
+    """Backup lalu DELETE PON hantu (maks max_per_olt), tulis audit (bug #2).
+
+    Dipanggil dalam transaksi pemanggil (commit per OLT), di siklus yang
+    sama dengan `backup_and_delete` ONU — di bawah advisory lock dan
+    guard OLT yang sama. Urutan: backup alarm yang menempel pada PON
+    hantu dulu (FK alarms.pon_id ON DELETE CASCADE — 38 alarm, semua
+    closed, menempel pada 32 PON hantu; tanpa backup ini mereka hilang
+    tanpa jejak), backup baris PON, DELETE PON (cascade ke alarm yang
+    sudah di-backup), lalu audit.
+
+    PON hantu TIDAK punya baris ONU (kriteria find_pon_ghosts), jadi
+    DELETE-nya ringan — tidak ada cascade ke `onu_optical_history`
+    (tidak seperti DELETE ONU yang berat). Timeout 1800 dtk yang sama
+    dipakai untuk konsistensi, meski praktis tidak dibutuhkan.
+
+    Audit ditulis ke `onu_pruning_audit` yang sama (tanpa migrasi):
+    onu_id=None, onu_number=None, onu_name=None, pon_label="slot/port",
+    onu_status="pon_ghost" (penanda baris ini adalah hapus PON, bukan
+    hapus ONU), last_seen=pon.last_poll, backup_table=tabel backup PON.
+    Kembalikan (jumlah_dihapus, [id PON yang dihapus]).
+    """
+    to_delete = pon_candidates[:max_per_olt]
+    if not to_delete:
+        return 0, []
+    ids = tuple(c.pon_id for c in to_delete)
+    await db.execute(text("SET LOCAL statement_timeout = '1800s'"))
+    # Backup alarm yang menempel pada PON hantu (sebelum cascade).
+    await db.execute(
+        text(
+            f"INSERT INTO {alarm_backup_table} "
+            f"SELECT * FROM alarms WHERE pon_id IN :ids"
+        ).bindparams(bindparam("ids", expanding=True)),
+        {"ids": ids},
+    )
+    await db.execute(
+        text(
+            f"INSERT INTO {pon_backup_table} "
+            f"SELECT * FROM pons WHERE id IN :ids"
+        ).bindparams(bindparam("ids", expanding=True)),
+        {"ids": ids},
+    )
+    deleted_ids: list[uuid.UUID] = []
+    result = await db.execute(
+        delete(PON).where(PON.id.in_(ids)).returning(PON.id)
+    )
+    deleted_ids.extend(result.scalars().all())
+    deleted_set = set(deleted_ids)
+    now = _now()
+    for c in to_delete:
+        if c.pon_id not in deleted_set:
+            continue  # Sudah tidak ada saat DELETE — jangan klaim di audit.
+        db.add(
+            OnuPruningAudit(
+                run_id=run_id,
+                olt_id=olt_id,
+                onu_id=None,
+                pon_label=c.pon_label,
+                onu_number=None,
+                onu_name=None,
+                onu_status="pon_ghost",
+                last_seen=c.last_poll,
+                deleted_at=now,
+                backup_table=pon_backup_table,
+            )
+        )
+    return len(deleted_ids), [str(i) for i in deleted_ids]
+
+
 # ---------------------------------------------------------------------------
 # Siklus utama
 # ---------------------------------------------------------------------------
@@ -699,6 +928,51 @@ async def _load_db_onu_rows(
             "last_seen": r[6],
             "last_seen_live": r[7],
             "created_at": r[8],
+        }
+        for r in rows
+    ]
+
+
+async def _load_db_pon_rows(
+    db: AsyncSession, olt_id: uuid.UUID
+) -> list[dict[str, Any]]:
+    """Baris PON satu OLT + jumlah baris `onus` per PON (bug #2).
+
+    onu_count dihitung via LEFT JOIN + GROUP BY supaya PON tanpa ONU
+    tetap muncul dengan onu_count 0 (itulah yang dicari find_pon_ghosts).
+    """
+    rows = (
+        await db.execute(
+            select(
+                PON.id,
+                PON.slot,
+                PON.port,
+                PON.total_onu,
+                func.count(ONU.id).label("onu_count"),
+                PON.last_poll,
+                PON.created_at,
+            )
+            .outerjoin(ONU, ONU.pon_id == PON.id)
+            .where(PON.olt_id == olt_id)
+            .group_by(
+                PON.id,
+                PON.slot,
+                PON.port,
+                PON.total_onu,
+                PON.last_poll,
+                PON.created_at,
+            )
+        )
+    ).all()
+    return [
+        {
+            "id": r[0],
+            "slot": r[1],
+            "port": r[2],
+            "total_onu": r[3],
+            "onu_count": r[4],
+            "last_poll": r[5],
+            "created_at": r[6],
         }
         for r in rows
     ]
@@ -776,11 +1050,11 @@ async def _run_cycle_locked(
         run_id=run_id, started_at=started, dry_run=dry_run, mode=mode
     )
     suffix = _backup_suffix(started)
-    onu_backup_table = alarm_backup_table = ""
+    onu_backup_table = alarm_backup_table = pon_backup_table = ""
     try:
         if not dry_run:
-            onu_backup_table, alarm_backup_table = await ensure_backup_tables(
-                db, suffix
+            onu_backup_table, alarm_backup_table, pon_backup_table = (
+                await ensure_backup_tables(db, suffix)
             )
             await db.flush()
 
@@ -861,6 +1135,30 @@ async def _run_cycle_locked(
                     )
                     result.deleted = deleted
                     result.deleted_ids = deleted_ids
+                # PON hantu (bug #2) — siklus yang sama, lock dan guard
+                # OLT yang sama (check_eligible + check_snapshot_health di
+                # atas sudah meloloskan OLT ini). Kriteria find_pon_ghosts
+                # (slot != 0 + total 0 + tanpa baris ONU) bersifat
+                # konklusif untuk fleet ini, jadi tidak butuh ambang
+                # waktu tambahan. PON legit kosong (slot 0) tidak pernah
+                # masuk kandidat. Dry-run hanya mencatat kandidat.
+                pon_rows = await _load_db_pon_rows(db, olt_id)
+                pon_ghosts = find_pon_ghosts(
+                    pon_rows, olt_id=olt_id, olt_name=olt_name
+                )
+                result.pon_candidates = pon_ghosts
+                if not dry_run and pon_ghosts:
+                    pon_deleted, pon_deleted_ids = await backup_and_delete_pons(
+                        db,
+                        run_id=run_id,
+                        olt_id=olt_id,
+                        pon_candidates=pon_ghosts,
+                        pon_backup_table=pon_backup_table,
+                        alarm_backup_table=alarm_backup_table,
+                        max_per_olt=max_per_olt,
+                    )
+                    result.pon_deleted = pon_deleted
+                    result.pon_deleted_ids = pon_deleted_ids
                 # Commit per OLT — satu OLT gagal tidak menggagalkan yang
                 # lain; backup+delete satu OLT bersifat atomik.
                 await db.commit()

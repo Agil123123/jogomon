@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -28,6 +29,7 @@ from app.models import (
     TrafficHistory,
     UplinkPort,
 )
+from app.services.onu_pruning import LAST_SEEN_THRESHOLD_HOURS
 from app.schemas import (
     ActionResult,
     OltTestConnectionRequest,
@@ -343,6 +345,15 @@ async def list_pon_onus(
             )
         ).all()
         reasons = {onu_id: reason for onu_id, reason in rows if onu_id is not None}
+    # Sinyal stale (bug #3): `is_stale` = sudah tidak terlihat di snapshot
+    # live lebih lama dari ambang pruning (LAST_SEEN_THRESHOLD_HOURS, 1 jam
+    # — sama dengan kriteria deleter `find_candidates`). Hitungan live PON
+    # (total/online/offline dari tabel `pons`) TIDAK dikembalikan di sini:
+    # endpoint ini mengembalikan list murni (kontrak lama); frontend
+    # mengambil hitungan live dari `GET /olts/{id}` (OLTDetailOut.pons)
+    # yang sudah dipanggil halaman detail OLT, lalu menampilkannya
+    # berdampingan dengan jumlah baris daftar + jumlah stale.
+    now = datetime.now(timezone.utc)
     return [
         ONUDetailOut(
             id=o.id,
@@ -360,9 +371,35 @@ async def list_pon_onus(
             traffic_in_mbps=o.traffic_in_mbps,
             traffic_out_mbps=o.traffic_out_mbps,
             disconnect_reason=o.disconnect_reason or reasons.get(o.id),
+            last_seen_live=o.last_seen_live,
+            is_stale=is_onu_stale(o, now),
         )
         for o in onus
     ]
+
+
+def is_onu_stale(
+    o: ONU,
+    now: datetime,
+    threshold_hours: float = LAST_SEEN_THRESHOLD_HOURS,
+) -> bool:
+    """True bila ONU sudah tidak terlihat di snapshot live melewati ambang
+    (bug #3, 4 Des 2026). Murni — dipakai `list_pon_onus` + unit test.
+
+    Definisi SAMA dengan kriteria deleter `find_candidates` di
+    app.services.onu_pruning: penanda utama `last_seen_live`, fallback
+    ke `created_at` bila NULL. Bedanya dengan deleter: bila KEDUANYA
+    NULL (tidak ada penanda waktu sama sekali), deleter MELEWATI baris
+    itu (fail-closed, jangan hapus yang tidak bisa dinilai), sementara
+    fungsi ini mengembalikan True (fail-visible — tampilkan sebagai
+    stale supaya operator melihatnya, bukan menyembunyikannya).
+    """
+    ref = o.last_seen_live if o.last_seen_live is not None else o.created_at
+    if ref is None:
+        return True
+    ref_utc = ref if ref.tzinfo is not None else ref.replace(tzinfo=timezone.utc)
+    now_utc = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
+    return now_utc - ref_utc >= timedelta(hours=threshold_hours)
 
 
 @router.get(

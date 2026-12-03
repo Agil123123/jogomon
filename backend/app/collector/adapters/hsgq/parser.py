@@ -74,20 +74,47 @@ def _first_float(text: str) -> float | None:
 
 
 def _pon_onu_key(line: str) -> tuple[int, int, int] | None:
+    """Kunci (slot, port, onu) dari satu baris CLI.
+
+    PERBAIKAN bug #2 (PON hantu, 4 Des 2026): kunci dengan slot != 0
+    DITOLAK (return None). Perangkat HSGQ di fleet ini single-slot —
+    semua kolektor HSGQ (EPON, JL04-L3, G02ID) mematok slot 0, dan TIDAK
+    ADA satu pun PON legit dengan slot != 0 di DB (32 baris slot 26/77
+    semuanya hantu, total 0, tanpa ONU). Regex `N/M` yang longgar
+    menangkap pola non-PON dari output perangkat — mis. tanggal
+    "26/11/2026" (slot 26, port 11) atau rasio "77/4" — lalu
+    `assemble_pons` mengubahnya jadi baris PON hantu yang menetap di DB
+    (scheduler hanya menandai offline, tidak pernah hapus). Menolak
+    slot != 0 di sini membunuh hantu itu di sumbernya: baris tanggal /
+    rasio / teks error tidak lagi menjadi PON. Bila suatu hari ada
+    chassis HSGQ multi-slot yang legit, ia butuh kolektor sendiri (seperti
+    G02ID) — jalur generik ini bukan tempatnya.
+    """
     m = _PON_ONU_RE.search(line)
     if not m:
         return None
-    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+    slot = int(m.group(1))
+    if slot != 0:
+        return None
+    return slot, int(m.group(2)), int(m.group(3))
 
 
 def _pon_key(line: str) -> tuple[int, int] | None:
-    """Ambil label PON dari baris yang BUKAN baris ONU (tanpa suffix :onu)."""
+    """Ambil label PON dari baris yang BUKAN baris ONU (tanpa suffix :onu).
+
+    Sama seperti `_pon_onu_key`: slot != 0 ditolak (bug #2 — tanggal
+    "26/11" / "26/12" dari output perangkat pernah menjadi PON hantu
+    (26,11) / (26,12) lewat parser ini).
+    """
     if _PON_ONU_RE.search(line):
         return None
     m = _PON_RE.search(line)
     if not m:
         return None
-    return int(m.group(1)), int(m.group(2))
+    slot = int(m.group(1))
+    if slot != 0:
+        return None
+    return slot, int(m.group(2))
 
 
 def _status_token(line: str, mapping: dict[str, object]) -> str | None:
@@ -388,9 +415,17 @@ def assemble_pons(
     onu_map: dict[tuple[int, int], dict[int, ONUData]],
 ) -> list[PONData]:
     """Rakit list PONData dari status PON + ONU. PON yang cuma punya ONU (tanpa
-    baris state eksplisit) statusnya disimpulkan dari keberadaan ONU online."""
+    baris state eksplisit) statusnya disimpulkan dari keberadaan ONU online.
+
+    Jaring pengaman bug #2 (4 Des 2026): entri dengan slot != 0 DIBUANG
+    di sini — lapis kedua setelah `_pon_key` / `_pon_onu_key` yang sudah
+    menolak slot != 0. Bila suatu parser lain (atau data lama) masih
+    menyerahkan slot 26/77, rakitan ini tidak akan mengubahnya jadi PON.
+    """
     pons: list[PONData] = []
     for slot, port in sorted(set(pon_states) | set(onu_map)):
+        if slot != 0:
+            continue
         onus_dict = onu_map.get((slot, port), {})
         onus = [onus_dict[i] for i in sorted(onus_dict)]
 

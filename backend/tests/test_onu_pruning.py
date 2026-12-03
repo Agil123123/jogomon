@@ -20,6 +20,11 @@ Kasus yang diuji:
 - Dry-run: run_cycle(dry_run=True) TIDAK PERNAH memanggil backup_and_delete
   dan TIDAK mengeksekusi DELETE / INSERT backup (fake session mencatat).
 - backup_and_delete([]) -> (0, []) tanpa menyentuh DB.
+- PON hantu (bug #2, 4 Des 2026): find_pon_ghosts — slot != 0 + total 0 +
+  tanpa ONU -> kandidat; PON legit kosong slot 0 -> BUKAN; slot != 0 dengan
+  ONU/total > 0 -> ditahan. backup_and_delete_pons([]) -> (0, []) tanpa DB;
+  backup+delete+ Audit pon_ghost; dry-run melaporkan pon_candidates tanpa
+  DELETE; apply menghapus + melaporkan total PON.
 
 Jalankan dari /opt/jogomon/backend:
     .venv/bin/python tests/test_onu_pruning.py
@@ -459,6 +464,9 @@ class TestDryRunNeverDeletes(unittest.TestCase):
         ), mock.patch.object(
             prune, "backup_and_delete",
             side_effect=AssertionError("backup_and_delete tidak boleh dipanggil di dry-run"),
+        ), mock.patch.object(
+            prune, "backup_and_delete_pons",
+            side_effect=AssertionError("backup_and_delete_pons tidak boleh dipanggil di dry-run"),
         ):
             summary = asyncio.run(
                 prune.run_cycle(db, dry_run=True, mode="test")
@@ -606,7 +614,11 @@ class TestRunCycleMissingGreenlet(unittest.TestCase):
             return (None, 2, 3)
 
         async def fake_ensure(db_, suffix):
-            return ("onus_prune_backup_test", "alarms_prune_backup_test")
+            return (
+                "onus_prune_backup_test",
+                "alarms_prune_backup_test",
+                "pons_prune_backup_test",
+            )
 
         async def fake_delete(db_, **kw):
             # OLT-A: DELETE timeout (kasus Danguran — cascade 135 ribu baris
@@ -984,9 +996,6 @@ class TestPruningRunInValidation(unittest.TestCase):
         self.assertIsNone(body.olt_ids)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class TestPruneLockRelease(unittest.TestCase):
     """Perbaikan 4 Des 2026 (lock advisory nyangkut — bug #4 lanjutan).
 
@@ -1130,3 +1139,204 @@ class TestSyncBackupColumns(unittest.TestCase):
         self.assertEqual(db2._alters, [])
 
 
+
+
+
+
+class TestPonGhosts(unittest.TestCase):
+    """Bug #2 (4 Des 2026): PON hantu (slot != 0) — kriteria, backup+delete,
+    dan integrasi dry-run/apply ke siklus pruning.
+
+    KODE LAMA (sebelum perbaikan): find_pon_ghosts / backup_and_delete_pons
+    / _load_db_pon_rows TIDAK ADA — PON hantu tidak pernah terdeteksi,
+    tidak pernah terhapus, dan siklus tidak melaporkan total PON. Test
+    kriteria di bawah gagal di kode lama (AttributeError: tidak ada fungsi
+    find_pon_ghosts).
+    """
+
+    OLT_ID = uuid.uuid4()
+    OLT_NAME = "OLT TEST PON HANTU"
+
+    def _pon_row(self, slot, port, total_onu=0, onu_count=0, **kw):
+        return {
+            "id": kw.get("id", uuid.uuid4()),
+            "slot": slot,
+            "port": port,
+            "total_onu": total_onu,
+            "online_onu": kw.get("online_onu", 0),
+            "offline_onu": kw.get("offline_onu", 0),
+            "onu_count": onu_count,
+            "last_poll": kw.get("last_poll", _now() - timedelta(days=10)),
+            "created_at": kw.get("created_at", _now() - timedelta(days=30)),
+        }
+
+    def _ghosts(self, rows):
+        return prune.find_pon_ghosts(
+            rows, olt_id=self.OLT_ID, olt_name=self.OLT_NAME
+        )
+
+    def test_slot_26_total_0_tanpa_onu_adalah_hantu(self):
+        # Kasus nyata: Bulus Banjurpasar PON 26/12 (ghost row ONU 3-nya
+        # sudah terhapus pruning 4 Des, kini 0 baris ONU).
+        ghosts = self._ghosts([self._pon_row(26, 12, total_onu=0, onu_count=0)])
+        self.assertEqual(len(ghosts), 1)
+        self.assertEqual(ghosts[0].slot, 26)
+        self.assertEqual(ghosts[0].port, 12)
+        self.assertEqual(ghosts[0].pon_label, "26/12")
+
+    def test_slot_77_juga_hantu(self):
+        # Kaibon New slot 77 port 4 — dari rasio "77/4" di output perangkat.
+        ghosts = self._ghosts([self._pon_row(77, 4, total_onu=0, onu_count=0)])
+        self.assertEqual(len(ghosts), 1)
+
+    def test_pon_legit_kosong_slot_0_bukan_hantu(self):
+        # Pepe 0/4, Danguran 0/4, Sekaranom 0/4, TegalYoso 0/2 — PON beneran
+        # yang memang belum dipakai; JANGAN PERNAH dihapus.
+        rows = [
+            self._pon_row(0, 4, total_onu=0, onu_count=0),
+            self._pon_row(0, 2, total_onu=0, onu_count=0),
+            self._pon_row(0, 1, total_onu=0, onu_count=0),
+        ]
+        self.assertEqual(self._ghosts(rows), [])
+
+    def test_slot_bukan_nol_dengan_onu_ditahan(self):
+        # Bila ada baris ONU yang merujuk (onu_count > 0) ATAU total_onu
+        # snapshot > 0, PON itu TIDAK dihapus — ditahan untuk keputusan
+        # manusia, bukan ditebak.
+        rows = [
+            self._pon_row(26, 5, total_onu=0, onu_count=3),
+            self._pon_row(26, 6, total_onu=2, onu_count=0),
+        ]
+        self.assertEqual(self._ghosts(rows), [])
+
+    def test_slot_0_dengan_onu_bukan_hantu(self):
+        rows = [self._pon_row(0, 1, total_onu=5, onu_count=5)]
+        self.assertEqual(self._ghosts(rows), [])
+
+    def test_backup_and_delete_pons_kosong_tanpa_db(self):
+        import asyncio
+
+        db = mock.MagicMock()
+        n, ids = asyncio.run(
+            prune.backup_and_delete_pons(
+                db,
+                run_id=uuid.uuid4(),
+                olt_id=uuid.uuid4(),
+                pon_candidates=[],
+                pon_backup_table="pons_prune_backup_test",
+                alarm_backup_table="alarms_prune_backup_test",
+                max_per_olt=20,
+            )
+        )
+        self.assertEqual((n, ids), (0, []))
+        db.execute.assert_not_called()
+
+    def test_backup_and_delete_pons_menghapus_dan_mengaudit(self):
+        import asyncio
+
+        db = mock.MagicMock()
+        executed: list[str] = []
+        added: list[object] = []
+        ghost = self._ghosts([self._pon_row(26, 12, total_onu=0, onu_count=0)])[0]
+
+        async def fake_execute(stmt, *args, **kwargs):
+            executed.append(str(stmt))
+            res = mock.MagicMock()
+            # DELETE PON (RETURNING id) mengembalikan id hantu; sisanya
+            # (SET LOCAL, INSERT backup) tidak butuh hasil.
+            if "DELETE FROM PONS" in str(stmt).upper():
+                res.scalars.return_value.all.return_value = [ghost.pon_id]
+            return res
+
+        db.execute.side_effect = fake_execute
+        db.add.side_effect = lambda obj: added.append(obj)
+        n, ids = asyncio.run(
+            prune.backup_and_delete_pons(
+                db,
+                run_id=uuid.uuid4(),
+                olt_id=uuid.uuid4(),
+                pon_candidates=[ghost],
+                pon_backup_table="pons_prune_backup_test",
+                alarm_backup_table="alarms_prune_backup_test",
+                max_per_olt=20,
+            )
+        )
+        self.assertEqual(n, 1)
+        self.assertEqual(ids, [str(ghost.pon_id)])
+        # Backup PON dulu (INSERT ... SELECT), baru DELETE.
+        stmts = [s.upper() for s in executed]
+        self.assertTrue(any("PONS_PRUNE_BACKUP_TEST" in s for s in stmts))
+        self.assertTrue(any(s.strip().startswith("DELETE FROM PONS") for s in stmts))
+        # Satu baris audit dengan penanda pon_ghost.
+        self.assertEqual(len(added), 1)
+        self.assertEqual(added[0].onu_status, "pon_ghost")
+        self.assertEqual(added[0].backup_table, "pons_prune_backup_test")
+        self.assertEqual(added[0].pon_label, "26/12")
+
+    def test_dry_run_melaporkan_hantu_tanpa_menghapus(self):
+        import asyncio
+
+        olt = _olt(name="OLT BULUS BANJURPASAR")
+        ghost_row = self._pon_row(26, 12, total_onu=0, onu_count=0)
+        legit_row = self._pon_row(0, 1, total_onu=5, onu_count=5)
+        db = TestDryRunNeverDeletes()._fake_session([olt], {})
+
+        async def fake_load_onu(db_, olt_id):
+            return []
+
+        async def fake_load_pon(db_, olt_id):
+            return [ghost_row, legit_row]
+
+        async def fake_health(db_, olt_id, last_poll, now):
+            return (None, 0, 0)
+
+        with mock.patch.object(prune, "_load_db_onu_rows", side_effect=fake_load_onu), \
+                mock.patch.object(prune, "_load_db_pon_rows", side_effect=fake_load_pon), \
+                mock.patch.object(prune, "check_snapshot_health", side_effect=fake_health), \
+                mock.patch.object(
+                    prune, "backup_and_delete_pons",
+                    side_effect=AssertionError("dry-run tidak boleh hapus PON"),
+                ):
+            summary = asyncio.run(prune.run_cycle(db, dry_run=True, mode="test"))
+        self.assertEqual(summary.total_pon_candidates, 1)
+        self.assertEqual(summary.total_pon_deleted, 0)
+        # OltPruneResult.pon_candidates adalah LIST dataclass.
+        self.assertEqual(len(summary.per_olt[0].pon_candidates), 1)
+        self.assertEqual(summary.per_olt[0].pon_candidates[0].slot, 26)
+        # Tidak ada DELETE / sentuhan tabel backup PON di dry-run.
+        stmts = [s.strip().upper() for s in db._executed]
+        self.assertFalse(any(s.startswith("DELETE") for s in stmts))
+        self.assertFalse(any("PONS_PRUNE_BACKUP" in s for s in stmts))
+
+    def test_apply_menghapus_hantu_dan_melaporkan_total(self):
+        import asyncio
+
+        olt = _olt(name="OLT KAIBON NEW")
+        ghost_row = self._pon_row(77, 4, total_onu=0, onu_count=0)
+        db = TestDryRunNeverDeletes()._fake_session([olt], {})
+
+        async def fake_load_onu(db_, olt_id):
+            return []
+
+        async def fake_load_pon(db_, olt_id):
+            return [ghost_row]
+
+        async def fake_health(db_, olt_id, last_poll, now):
+            return (None, 0, 0)
+
+        async def fake_delete_pons(db_, **kw):
+            ghost = kw["pon_candidates"][0]
+            return (1, [str(ghost.pon_id)])
+
+        with mock.patch.object(prune, "_load_db_onu_rows", side_effect=fake_load_onu), \
+                mock.patch.object(prune, "_load_db_pon_rows", side_effect=fake_load_pon), \
+                mock.patch.object(prune, "check_snapshot_health", side_effect=fake_health), \
+                mock.patch.object(prune, "backup_and_delete_pons", side_effect=fake_delete_pons):
+            summary = asyncio.run(prune.run_cycle(db, dry_run=False, mode="test"))
+        self.assertEqual(summary.total_pon_candidates, 1)
+        self.assertEqual(summary.total_pon_deleted, 1)
+        self.assertEqual(summary.per_olt[0].pon_deleted, 1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

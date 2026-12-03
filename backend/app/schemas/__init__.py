@@ -510,6 +510,17 @@ class ONUDetailOut(ORMModel):
     # Alasan disconnect episode terakhir (kolom ONU, ditulis poller tiap
     # siklus; fallback ke alarm LOS yang masih open kalau kolomnya kosong).
     disconnect_reason: str | None = None
+    # Sinyal stale (bug #3, 4 Des 2026): terakhir ONU muncul di snapshot
+    # live OLT (status APA PUN — online/offline/UNKNOWN), ditulis poller
+    # tiap siklus (kolom `onus.last_seen_live`, sekali jalan). JANGAN
+    # dikacaukan dengan `last_seen` (= terakhir terlihat ONLINE).
+    last_seen_live: datetime | None = None
+    # True bila ONU sudah tidak terlihat di snapshot live lebih lama dari
+    # ambang pruning (1 jam — sama dengan `LAST_SEEN_THRESHOLD_HOURS` di
+    # app.services.onu_pruning). Baris seperti ini akan dihapus otomatis
+    # oleh deleter pruning bila tetap tidak muncul; frontend menandainya
+    # dengan badge supaya selisih header-vs-daftar terlihat penyebabnya.
+    is_stale: bool = False
 
     @field_validator("onu_id", mode="before")
     @classmethod
@@ -1027,6 +1038,18 @@ class PruningCandidateOut(BaseModel):
     reason: str
 
 
+class PruningPonCandidateOut(BaseModel):
+    """Detail satu PON hantu (bug #2) dalam hasil dry-run/apply."""
+
+    pon_id: uuid.UUID
+    pon: str
+    slot: int
+    port: int
+    total_onu: int = 0
+    last_poll: datetime | None = None
+    reason: str
+
+
 class PruningOltResultOut(BaseModel):
     olt_id: uuid.UUID
     olt_name: str
@@ -1034,6 +1057,10 @@ class PruningOltResultOut(BaseModel):
     candidates: int = 0
     candidate_detail: list[PruningCandidateOut] = []
     deleted: int = 0
+    # PON hantu (bug #2) — dihapus dalam siklus yang sama.
+    pon_candidates: int = 0
+    pon_candidate_detail: list[PruningPonCandidateOut] = []
+    pon_deleted: int = 0
     skipped_reason: str | None = None
     error: str | None = None
     live_onu_count: int | None = None
@@ -1051,6 +1078,9 @@ class PruningRunOut(BaseModel):
     total_olts_skipped: int = 0
     total_candidates: int = 0
     total_deleted: int = 0
+    # PON hantu (bug #2).
+    total_pon_candidates: int = 0
+    total_pon_deleted: int = 0
     error: str | None = None
     per_olt: list[PruningOltResultOut] = []
 
@@ -1144,6 +1174,7 @@ __all__ = [
     "ProvisioningAuditOut",
     "PruningRunIn",
     "PruningCandidateOut",
+    "PruningPonCandidateOut",
     "PruningOltResultOut",
     "PruningRunOut",
     "PruningRunListOut",
