@@ -58,9 +58,26 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     logger.info("Loop Sinyal Melemah dinyalakan")
 
+    # Loop pruning ONU otomatis — selalu jalan, tapi default dry-run
+    # saja (ONU_PRUNE_AUTO_APPLY=false); DELETE terjadwal hanya aktif
+    # setelah user menyetujui apply pertama dan flag itu dinyalakan.
+    from app.collector.scheduler import run_pruning_loop
+
+    pruning_task = asyncio.create_task(
+        run_pruning_loop(), name="pruning-loop"
+    )
+    logger.info("Loop pruning ONU dinyalakan")
+
     try:
         yield
     finally:
+        if pruning_task is not None:
+            from app.collector.scheduler import stop_pruning
+
+            await stop_pruning()
+            pruning_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await pruning_task
         if prediction_task is not None:
             from app.collector.scheduler import stop_prediction
 

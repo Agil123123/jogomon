@@ -999,6 +999,83 @@ class ProvisioningAuditOut(ORMModel):
     created_at: datetime
 
 
+# --- Pruning ONU otomatis (disisipkan sebelum __all__ di app/schemas/__init__.py) ---
+
+class PruningRunIn(BaseModel):
+    """Body POST /api/pruning/run. Default dry-run (aman)."""
+
+    dry_run: bool = True
+    olt_ids: list[uuid.UUID] | None = None
+    max_per_olt: int | None = Field(default=None, ge=1, le=100)
+    threshold_hours: float | None = Field(default=None, gt=0, le=168)
+
+
+class PruningCandidateOut(BaseModel):
+    onu_uuid: uuid.UUID
+    pon: str
+    onu_number: int
+    name: str | None = None
+    status: str
+    last_seen: datetime | None = None
+    reason: str
+
+
+class PruningOltResultOut(BaseModel):
+    olt_id: uuid.UUID
+    olt_name: str
+    status: str
+    candidates: int = 0
+    candidate_detail: list[PruningCandidateOut] = []
+    deleted: int = 0
+    skipped_reason: str | None = None
+    error: str | None = None
+    live_onu_count: int | None = None
+    db_onu_count: int | None = None
+    duration_seconds: float = 0.0
+
+
+class PruningRunOut(BaseModel):
+    run_id: uuid.UUID
+    started_at: datetime
+    finished_at: datetime | None = None
+    dry_run: bool
+    mode: str
+    total_olts_checked: int = 0
+    total_olts_skipped: int = 0
+    total_candidates: int = 0
+    total_deleted: int = 0
+    error: str | None = None
+    per_olt: list[PruningOltResultOut] = []
+
+
+class PruningRunListOut(ORMModel):
+    id: uuid.UUID
+    started_at: datetime
+    finished_at: datetime | None = None
+    dry_run: bool
+    mode: str
+    status: str
+    total_olts_checked: int = 0
+    total_candidates: int = 0
+    total_deleted: int = 0
+    total_skipped: int = 0
+    error: str | None = None
+
+
+class PruningAuditOut(ORMModel):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    olt_id: uuid.UUID | None = None
+    olt_name: str | None = None
+    pon_label: str | None = None
+    onu_number: int | None = None
+    onu_name: str | None = None
+    onu_status: str | None = None
+    last_seen: datetime | None = None
+    deleted_at: datetime
+    backup_table: str | None = None
+
+
 __all__ = [
     "LoginRequest",
     "UserOut",
@@ -1058,4 +1135,10 @@ __all__ = [
     "DeleteIn",
     "DeleteOut",
     "ProvisioningAuditOut",
+    "PruningRunIn",
+    "PruningCandidateOut",
+    "PruningOltResultOut",
+    "PruningRunOut",
+    "PruningRunListOut",
+    "PruningAuditOut",
 ]

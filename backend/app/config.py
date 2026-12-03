@@ -83,6 +83,21 @@ class Settings(BaseSettings):
     snmp_timeout: int = 5
     snmp_retries: int = 1
 
+    # --- Pruning ONU otomatis (baris stale) ---
+    # Ambang last_seen: baris yang tidak ada di snapshot live DAN
+    # last_seen-nya lebih tua dari ini yang dihapus. Default 1 jam
+    # (disetujui user 3 Des 2026 — ~25 poll, aman dari snapshot rusak).
+    onu_prune_last_seen_hours: float = 1.0
+    # OLT hanya di-prune kalau last_poll-nya lebih fresh dari ini.
+    onu_prune_snapshot_fresh_hours: float = 1.0
+    # Maks baris yang dihapus per OLT per run (apply).
+    onu_prune_max_per_olt: int = 20
+    # Interval loop terjadwal (jam). Default 6 jam.
+    onu_prune_interval_hours: float = 6.0
+    # False = loop terjadwal hanya dry-run. True = loop terjadwal
+    # boleh DELETE. Default False — apply pertama menunggu 'gas' user.
+    onu_prune_auto_apply: bool = False
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _split_origins(cls, v: object) -> object:

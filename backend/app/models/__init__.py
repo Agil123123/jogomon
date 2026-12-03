@@ -801,6 +801,81 @@ class User(TimestampMixin, Base):
         return f"<User {self.username} ({self.role})>"
 
 
+# --- Pruning ONU otomatis (disisipkan sebelum __all__ di app/models/__init__.py) ---
+
+class OnuPruningRun(Base):
+    """Satu siklus pruning (dry-run atau apply) — riwayat run.
+
+    ``status``: running / completed / failed.
+    ``mode``: manual (CLI) / scheduled (loop 6 jam) / api.
+    ``summary`` JSONB: ringkasan per-OLT (kandidat, dihapus, skip, error).
+    """
+
+    __tablename__ = "onu_pruning_runs"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dry_run: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    mode: Mapped[str] = mapped_column(String(20), default="manual", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="running", nullable=False)
+    total_olts_checked: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_candidates: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_deleted: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_skipped: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[dict | None] = mapped_column(JSON)
+
+    audits: Mapped[list["OnuPruningAudit"]] = relationship(
+        back_populates="run", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+    __table_args__ = (Index("ix_pruning_runs_started", "started_at"),)
+
+
+class OnuPruningAudit(Base):
+    """Satu baris per ONU yang DIHAPUS oleh pruning (apply saja).
+
+    FK onu_id ON DELETE SET NULL (baris ONU sudah dihapus) — pon_label /
+    onu_number / onu_name didenormalisasi agar baris tetap terbaca.
+    ``backup_table``: tabel backup tempat baris ONU ini tersimpan
+    (onus_prune_backup_YYYYMMDD).
+    """
+
+    __tablename__ = "onu_pruning_audit"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("onu_pruning_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    olt_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("olts.id", ondelete="SET NULL")
+    )
+    onu_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("onus.id", ondelete="SET NULL")
+    )
+    pon_label: Mapped[str | None] = mapped_column(String(16))
+    onu_number: Mapped[int | None] = mapped_column(Integer)
+    onu_name: Mapped[str | None] = mapped_column(String(120))
+    onu_status: Mapped[str | None] = mapped_column(String(20))
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    backup_table: Mapped[str | None] = mapped_column(String(64))
+
+    run: Mapped["OnuPruningRun"] = relationship(back_populates="audits")
+
+    __table_args__ = (
+        Index("ix_pruning_audit_run", "run_id"),
+        Index("ix_pruning_audit_olt", "olt_id"),
+    )
+
+
 __all__ = [
     "UNGROUPED",
     "OLT",
@@ -819,6 +894,8 @@ __all__ = [
     "TelegramConfig",
     "AutoNamingConfig",
     "User",
+    "OnuPruningRun",
+    "OnuPruningAudit",
     "DeviceStatus",
     "PortStatus",
     "AlarmSeverity",

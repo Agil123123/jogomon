@@ -1,0 +1,169 @@
+"""Pruning ONU otomatis — API admin-only (baris stale di tabel `onus`).
+
+- `GET /dry-run` — jalankan satu siklus dry-run live (fetch snapshot OLT,
+  TANPA hapus) dan kembalikan kandidat per OLT. Lama (fetch fleet ~2-3 mnt).
+- `POST /run` — trigger manual; body `dry_run` (default true). Apply
+  (DELETE sungguhan) HANYA bila `dry_run=false` eksplisit.
+- `GET /runs` — riwayat run (terbaru dulu).
+- `GET /runs/{run_id}` — detail run + ONU yang dihapus pada run itu.
+
+Semua endpoint admin-only. Loop terjadwal (tiap 6 jam, subprocess) default
+dry-run saja (ONU_PRUNE_AUTO_APPLY=false); DELETE terjadwal hanya aktif
+setelah user menyetujui apply pertama dan flag itu dinyalakan.
+"""
+from __future__ import annotations
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import desc, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db
+from app.models import OLT, OnuPruningAudit, OnuPruningRun
+from app.schemas import (
+    PruningAuditOut,
+    PruningCandidateOut,
+    PruningOltResultOut,
+    PruningRunIn,
+    PruningRunListOut,
+    PruningRunOut,
+)
+from app.services.auth import AdminUser
+from app.services.onu_pruning import (
+    LAST_SEEN_THRESHOLD_HOURS,
+    MAX_PER_OLT,
+    run_pruning_cycle,
+)
+
+router = APIRouter(prefix="/pruning", tags=["pruning"])
+
+
+def _to_run_out(result: dict) -> PruningRunOut:
+    return PruningRunOut(
+        run_id=result["run_id"],
+        started_at=result["started_at"],
+        finished_at=result.get("finished_at"),
+        dry_run=result["dry_run"],
+        mode=result["mode"],
+        total_olts_checked=result["total_olts_checked"],
+        total_olts_skipped=result["total_olts_skipped"],
+        total_candidates=result["total_candidates"],
+        total_deleted=result["total_deleted"],
+        error=result.get("error"),
+        per_olt=[
+            PruningOltResultOut(
+                olt_id=r["olt_id"],
+                olt_name=r["olt_name"],
+                status=r["status"],
+                candidates=r["candidates"],
+                candidate_detail=[
+                    PruningCandidateOut(**c) for c in r.get("candidate_detail", [])
+                ],
+                deleted=r["deleted"],
+                skipped_reason=r.get("skipped_reason"),
+                error=r.get("error"),
+                live_onu_count=r.get("live_onu_count"),
+                db_onu_count=r.get("db_onu_count"),
+                duration_seconds=r.get("duration_seconds", 0.0),
+            )
+            for r in result.get("per_olt", [])
+        ],
+    )
+
+
+@router.get("/dry-run", response_model=PruningRunOut)
+async def dry_run_pruning(
+    _: AdminUser,
+    olt_ids: list[uuid.UUID] | None = Query(default=None),
+) -> PruningRunOut:
+    """Satu siklus dry-run live (fetch snapshot, TANPA hapus)."""
+    try:
+        result = await run_pruning_cycle(
+            dry_run=True, mode="api", olt_ids=olt_ids
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            f"dry-run pruning gagal: {type(exc).__name__}: {exc}",
+        ) from exc
+    return _to_run_out(result)
+
+
+@router.post("/run", response_model=PruningRunOut)
+async def run_pruning(
+    _: AdminUser,
+    body: PruningRunIn,
+) -> PruningRunOut:
+    """Trigger manual. dry_run=true (default) = tanpa hapus. dry_run=false =
+    DELETE sungguhan (backup + audit)."""
+    try:
+        result = await run_pruning_cycle(
+            dry_run=body.dry_run,
+            mode="api",
+            olt_ids=body.olt_ids,
+            threshold_hours=body.threshold_hours or LAST_SEEN_THRESHOLD_HOURS,
+            max_per_olt=body.max_per_olt or MAX_PER_OLT,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            f"pruning gagal: {type(exc).__name__}: {exc}",
+        ) from exc
+    return _to_run_out(result)
+
+
+@router.get("/runs", response_model=list[PruningRunListOut])
+async def list_runs(
+    _: AdminUser,
+    db: AsyncSession = Depends(get_db),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> list[PruningRunListOut]:
+    rows = (
+        await db.execute(
+            select(OnuPruningRun)
+            .order_by(desc(OnuPruningRun.started_at))
+            .limit(limit)
+            .offset(offset)
+        )
+    ).scalars().all()
+    return [PruningRunListOut.model_validate(r) for r in rows]
+
+
+@router.get("/runs/{run_id}", response_model=dict)
+async def get_run_detail(
+    _: AdminUser,
+    run_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    run = await db.get(OnuPruningRun, run_id)
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "run tidak ditemukan")
+    audits = (
+        await db.execute(
+            select(OnuPruningAudit, OLT.name)
+            .outerjoin(OLT, OnuPruningAudit.olt_id == OLT.id)
+            .where(OnuPruningAudit.run_id == run_id)
+            .order_by(OnuPruningAudit.deleted_at)
+        )
+    ).all()
+    out = PruningRunListOut.model_validate(run).model_dump()
+    out["summary"] = run.summary
+    out["deleted_onus"] = [
+        PruningAuditOut(
+            id=a.id,
+            run_id=a.run_id,
+            olt_id=a.olt_id,
+            olt_name=olt_name,
+            pon_label=a.pon_label,
+            onu_number=a.onu_number,
+            onu_name=a.onu_name,
+            onu_status=a.onu_status,
+            last_seen=a.last_seen,
+            deleted_at=a.deleted_at,
+            backup_table=a.backup_table,
+        ).model_dump()
+        for a, olt_name in audits
+    ]
+    return out
