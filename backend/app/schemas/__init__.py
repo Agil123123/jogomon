@@ -1002,12 +1002,19 @@ class ProvisioningAuditOut(ORMModel):
 # --- Pruning ONU otomatis (disisipkan sebelum __all__ di app/schemas/__init__.py) ---
 
 class PruningRunIn(BaseModel):
-    """Body POST /api/pruning/run. Default dry-run (aman)."""
+    """Body POST /api/pruning/run. Default dry-run (aman).
+
+    Batas validasi (bug #5, 3 Des 2026): threshold di bawah 0,5 jam
+    membuat proteksi last_seen tidak bermakna (satu snapshot rusak bisa
+    menghapus ONU yang baru hilang sesaat); max_per_olt di atas 100
+    mengalahkan cap batch. Batas ini HANYA di lapisan API — loop
+    terjadwal internal memakai nilai config, bukan schema ini.
+    """
 
     dry_run: bool = True
     olt_ids: list[uuid.UUID] | None = None
     max_per_olt: int | None = Field(default=None, ge=1, le=100)
-    threshold_hours: float | None = Field(default=None, gt=0, le=168)
+    threshold_hours: float | None = Field(default=None, ge=0.5, le=168)
 
 
 class PruningCandidateOut(BaseModel):

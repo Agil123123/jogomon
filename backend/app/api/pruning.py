@@ -33,10 +33,24 @@ from app.services.auth import AdminUser
 from app.services.onu_pruning import (
     LAST_SEEN_THRESHOLD_HOURS,
     MAX_PER_OLT,
+    PruningAlreadyRunning,
     run_pruning_cycle,
 )
 
 router = APIRouter(prefix="/pruning", tags=["pruning"])
+
+
+def _conflict_response(exc: PruningAlreadyRunning) -> HTTPException:
+    """#4 — run lain sedang berjalan: tolak dengan 409 (bukan 500).
+
+    Bukan kegagalan — penolakan yang benar. Sertakan run_id yang sedang
+    berjalan bila diketahui, supaya operator tahu run mana yang menahan.
+    """
+    detail = "Run pruning lain sedang berjalan"
+    if exc.running_run_id is not None:
+        detail += f" (run_id={exc.running_run_id})"
+    detail += " — tunggu sampai selesai lalu coba lagi."
+    return HTTPException(status.HTTP_409_CONFLICT, detail)
 
 
 def _to_run_out(result: dict) -> PruningRunOut:
@@ -82,6 +96,8 @@ async def dry_run_pruning(
         result = await run_pruning_cycle(
             dry_run=True, mode="api", olt_ids=olt_ids
         )
+    except PruningAlreadyRunning as exc:
+        raise _conflict_response(exc) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -105,6 +121,8 @@ async def run_pruning(
             threshold_hours=body.threshold_hours or LAST_SEEN_THRESHOLD_HOURS,
             max_per_olt=body.max_per_olt or MAX_PER_OLT,
         )
+    except PruningAlreadyRunning as exc:
+        raise _conflict_response(exc) from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR,

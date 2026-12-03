@@ -131,6 +131,66 @@ AUTO_APPLY = os.environ.get(
 # Jeda antar OLT saat fetch (detik) — jangan membanjiri perangkat.
 PACE_SECONDS = 0.5
 
+# Kunci advisory lock pruning (PostgreSQL, session-level, satu kunci tetap
+# untuk seluruh job). Mencegah dua run bersamaan (API vs loop terjadwal vs
+# CLI) — lihat try_acquire_prune_lock. Dipilih 2026120301 (tanggal job
+# dibangun + 01); grep pg_try_advisory di codebase = kosong, jadi tidak ada
+# advisory lock lain yang bisa bertabrakan.
+PRUNE_ADVISORY_LOCK_KEY = 2026120301
+
+
+class PruningAlreadyRunning(Exception):
+    """Dilempar bila advisory lock pruning sudah dipegang run lain.
+
+    Bukan kegagalan — run kedua DITOLAK dengan jelas (API: HTTP 409;
+    CLI/loop: dilewati, bukan error). `running_run_id` adalah run yang
+    sedang berjalan (bila ketemu di tabel run), supaya operator tahu
+    run mana yang menahan lock.
+    """
+
+    def __init__(self, running_run_id: uuid.UUID | None = None):
+        self.running_run_id = running_run_id
+        msg = "run pruning lain sedang berjalan"
+        if running_run_id is not None:
+            msg += f" (run_id={running_run_id})"
+        super().__init__(msg)
+
+
+async def try_acquire_prune_lock(db: AsyncSession) -> bool:
+    """Pegang advisory lock pruning pada koneksi session ini.
+
+    Session-level (bukan transaction-level): bertahan melewati commit
+    per OLT, dan hanya lepas saat `release_prune_lock` eksplisit atau
+    koneksi ditutup/dikembalikan ke pool. AsyncSession memegang koneksinya
+    selama session hidup, jadi lock yang dipegang di sini tetap berlaku
+    untuk seluruh `run_cycle` yang memakai session yang sama.
+    """
+    result = await db.execute(
+        text("SELECT pg_try_advisory_lock(:key)"), {"key": PRUNE_ADVISORY_LOCK_KEY}
+    )
+    return bool(result.scalar())
+
+
+async def release_prune_lock(db: AsyncSession) -> None:
+    """Lepas advisory lock (best-effort; koneksi yang tertutup juga
+    melepas lock saat dikembalikan ke pool)."""
+    await db.execute(
+        text("SELECT pg_advisory_unlock(:key)"), {"key": PRUNE_ADVISORY_LOCK_KEY}
+    )
+
+
+async def _find_running_run_id(db: AsyncSession) -> uuid.UUID | None:
+    """ID run pruning yang sedang berstatus 'running' (untuk pesan 409)."""
+    row = (
+        await db.execute(
+            select(OnuPruningRun.id)
+            .where(OnuPruningRun.status == "running")
+            .order_by(OnuPruningRun.started_at.desc())
+            .limit(1)
+        )
+    ).first()
+    return row[0] if row else None
+
 # Jumlah ONU per statement DELETE (lihat CATATAN 2 di backup_and_delete).
 # Satu statement 20 ONU terbukti timeout 600 dtk di Gumulan (run 07315dae).
 DELETE_ONU_CHUNK = 5
@@ -489,11 +549,26 @@ async def backup_and_delete(
     # DELETE dipecah per chunk 5 ONU — tiap statement punya budget 600 dtk
     # sendiri (lihat CATATAN 2 di docstring). Satu statement 20 ONU terbukti
     # timeout di Gumulan (run 07315dae).
+    # PERBAIKAN 3 Des 2026 (bug #4): DELETE memakai RETURNING supaya yang
+    # dikembalikan adalah baris yang BENAR-BENAR terhapus, bukan
+    # `len(to_delete)`. DELETE `WHERE id IN (...)` itu idempotent — bila
+    # baris sudah dihapus lebih dulu (mis. run lain yang lolos sebelum lock
+    # ada, atau hapus manual), DELETE mengenai 0 baris untuk id itu.
+    # Tanpa RETURNING, laporan + audit akan mengklaim baris itu terhapus
+    # padahal tidak. Audit juga hanya ditulis untuk baris yang benar-benar
+    # terhapus (bukan untuk semua kandidat).
+    deleted_ids: list[uuid.UUID] = []
     for i in range(0, len(ids), DELETE_ONU_CHUNK):
         chunk = ids[i : i + DELETE_ONU_CHUNK]
-        await db.execute(delete(ONU).where(ONU.id.in_(chunk)))
+        result = await db.execute(
+            delete(ONU).where(ONU.id.in_(chunk)).returning(ONU.id)
+        )
+        deleted_ids.extend(result.scalars().all())
+    deleted_set = set(deleted_ids)
     now = _now()
     for c in to_delete:
+        if c.onu_uuid not in deleted_set:
+            continue  # Sudah tidak ada saat DELETE — jangan klaim di audit.
         db.add(
             OnuPruningAudit(
                 run_id=run_id,
@@ -508,7 +583,7 @@ async def backup_and_delete(
                 backup_table=onu_backup_table,
             )
         )
-    return len(to_delete), [str(i) for i in ids]
+    return len(deleted_ids), [str(i) for i in deleted_ids]
 
 
 # ---------------------------------------------------------------------------
@@ -558,12 +633,53 @@ async def run_cycle(
     snapshot_fresh_hours: float = SNAPSHOT_FRESH_HOURS,
     max_per_olt: int = MAX_PER_OLT,
 ) -> PruneRunSummary:
-    """Satu siklus pruning fleet. Dry-run = tanpa DELETE/backup/audit hapus
-    (hanya run record). Apply = backup + DELETE + audit per OLT.
+    """Satu siklus pruning fleet (entry point yang memegang advisory lock).
 
-    Run record dibuat di awal (status running) lalu di-update di akhir via
-    UPDATE berdasarkan run_id (menghindari objek ORM yang expired setelah
-    commit per OLT). Satu OLT gagal tidak menggagalkan run.
+    Pegang advisory lock pruning (session-level) SEBELUM membuat run
+    record. Bila lock sudah dipegang run lain (API vs loop terjadwal vs
+    CLI — lintas proses, karena lock ada di Postgres), lempar
+    `PruningAlreadyRunning` TANPA membuat run record — penolakan ini
+    bukan kegagalan (API: HTTP 409; CLI/loop: dilewati). Lock dilepas di
+    `finally`, setelah run record akhir ditulis, supaya tidak ada run baru
+    yang mulai sebelum run ini benar-benar selesai dicatat.
+    """
+    if not await try_acquire_prune_lock(db):
+        running_id = await _find_running_run_id(db)
+        raise PruningAlreadyRunning(running_id)
+    try:
+        return await _run_cycle_locked(
+            db,
+            dry_run=dry_run,
+            mode=mode,
+            olt_ids=olt_ids,
+            threshold_hours=threshold_hours,
+            snapshot_fresh_hours=snapshot_fresh_hours,
+            max_per_olt=max_per_olt,
+        )
+    finally:
+        try:
+            await release_prune_lock(db)
+        except Exception:  # noqa: BLE001 — lepas lock best-effort saja
+            logger.exception("Pruning: gagal melepas advisory lock")
+
+
+async def _run_cycle_locked(
+    db: AsyncSession,
+    *,
+    dry_run: bool = True,
+    mode: str = "manual",
+    olt_ids: list[uuid.UUID] | None = None,
+    threshold_hours: float = LAST_SEEN_THRESHOLD_HOURS,
+    snapshot_fresh_hours: float = SNAPSHOT_FRESH_HOURS,
+    max_per_olt: int = MAX_PER_OLT,
+) -> PruneRunSummary:
+    """Isi siklus pruning (dipanggil `run_cycle` SETELAH lock dipegang).
+
+    Dry-run = tanpa DELETE/backup/audit hapus (hanya run record). Apply =
+    backup + DELETE + audit per OLT. Run record dibuat di awal (status
+    running) lalu di-update di akhir via UPDATE berdasarkan run_id
+    (menghindari objek ORM yang expired setelah commit per OLT). Satu OLT
+    gagal tidak menggagalkan run.
     """
     started = _now()
     run = OnuPruningRun(
@@ -784,6 +900,22 @@ async def main() -> int:
             threshold_hours=args.threshold_hours,
             max_per_olt=args.max_per_olt,
         )
+    except PruningAlreadyRunning as exc:
+        # #4 — run lain sedang berjalan (mis. API manual saat loop
+        # terjadwal jalan). Bukan error: lewati siklus ini dengan jelas,
+        # exit 0 supaya loop terjadwal mencatatnya sebagai "selesai
+        # dilewati" (backoff satu interval) dan bukan kegagalan.
+        logger.info("Pruning CLI dilewati: %s", exc)
+        print(json.dumps({
+            "status": "skipped",
+            "reason": str(exc),
+            "running_run_id": (
+                str(exc.running_run_id) if exc.running_run_id else None
+            ),
+            "dry_run": dry_run,
+            "mode": args.mode,
+        }, indent=2, ensure_ascii=False))
+        return 0
     except Exception as exc:  # noqa: BLE001
         logger.exception("Pruning CLI gagal")
         print(json.dumps({"error": f"{type(exc).__name__}: {exc}"}, indent=2))

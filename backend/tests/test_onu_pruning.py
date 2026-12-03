@@ -498,5 +498,351 @@ class TestRunCycleMissingGreenlet(unittest.TestCase):
         self.assertIn("MissingGreenlet", summary.per_olt[1].error)
 
 
+class TestPruneLockHelpers(unittest.TestCase):
+    """#4 — advisory lock: acquire/release pada session yang sama."""
+
+    def _fake_db_for_lock(self, scalar_value):
+        db = mock.MagicMock()
+        executed = []
+
+        class _Res:
+            def scalar(self):
+                return scalar_value
+
+        async def fake_execute(stmt, *args, **kwargs):
+            executed.append(str(stmt))
+            return _Res()
+
+        db.execute.side_effect = fake_execute
+        db._executed = executed
+        return db
+
+    def test_acquire_berhasil_bila_pg_try_advisory_lock_true(self):
+        import asyncio
+
+        db = self._fake_db_for_lock(True)
+        self.assertTrue(asyncio.run(prune.try_acquire_prune_lock(db)))
+        self.assertTrue(
+            any("pg_try_advisory_lock" in s for s in db._executed),
+            f"tidak ada query lock: {db._executed}",
+        )
+
+    def test_acquire_gagal_bila_pg_try_advisory_lock_false(self):
+        import asyncio
+
+        db = self._fake_db_for_lock(False)
+        self.assertFalse(asyncio.run(prune.try_acquire_prune_lock(db)))
+
+    def test_release_memanggil_pg_advisory_unlock(self):
+        import asyncio
+
+        db = self._fake_db_for_lock(True)
+        asyncio.run(prune.release_prune_lock(db))
+        self.assertTrue(
+            any("pg_advisory_unlock" in s for s in db._executed),
+            f"tidak ada query unlock: {db._executed}",
+        )
+
+
+class TestRunCycleLock(unittest.TestCase):
+    """#4 — run_cycle menolak run kedua saat lock dipegang run lain."""
+
+    def _fake_session_dry_run(self, olts):
+        # Pola yang sama dengan TestDryRunNeverDeletes._fake_session.
+        from app.models import OnuPruningRun
+
+        db = mock.MagicMock()
+        added: list[object] = []
+
+        async def _flush():
+            for obj in added:
+                if isinstance(obj, OnuPruningRun) and getattr(obj, "id", None) is None:
+                    obj.id = uuid.uuid4()
+
+        async def _commit():
+            return None
+
+        async def _rollback():
+            return None
+
+        async def _refresh(olt_):
+            return None
+
+        async def fake_execute(stmt, *args, **kwargs):
+            res = mock.MagicMock()
+            if "FROM olts" in str(stmt):
+                res.scalars.return_value.all.return_value = olts
+            return res
+
+        db.add.side_effect = lambda obj: added.append(obj)
+        db.flush.side_effect = _flush
+        db.commit.side_effect = _commit
+        db.rollback.side_effect = _rollback
+        db.refresh.side_effect = _refresh
+        db.execute.side_effect = fake_execute
+        db._added = added
+        return db
+
+    def test_lock_tidak_didapat_melempar_pruning_already_running(self):
+        import asyncio
+
+        from app.models import OnuPruningRun
+
+        db = mock.MagicMock()
+        running_id = uuid.uuid4()
+        with mock.patch.object(
+            prune, "try_acquire_prune_lock",
+            new=mock.AsyncMock(return_value=False),
+        ), mock.patch.object(
+            prune, "_find_running_run_id",
+            new=mock.AsyncMock(return_value=running_id),
+        ):
+            with self.assertRaises(prune.PruningAlreadyRunning) as cm:
+                asyncio.run(prune.run_cycle(db, dry_run=True, mode="test"))
+        self.assertEqual(cm.exception.running_run_id, running_id)
+        # TIDAK ADA run record yang dibuat untuk run yang ditolak.
+        db.add.assert_not_called()
+        self.assertFalse(
+            any(isinstance(o, OnuPruningRun) for o in []),
+        )
+
+    def test_lock_dipegang_selama_run_dan_dilepas_setelah_selesai(self):
+        import asyncio
+
+        olt = _olt(name="OLT TEST LOCK")
+        rows = [
+            _row(1, last_seen=_now() - timedelta(minutes=2)),
+            _row(2, last_seen=_now() - timedelta(minutes=2)),
+            _row(3, status="offline", last_seen=_now() - timedelta(days=5)),
+        ]
+        snap = _snap([(0, 1, 1), (0, 1, 2)])
+        db = self._fake_session_dry_run([olt])
+
+        async def fake_load(db_, olt_id):
+            return rows
+
+        async def fake_fetch(olt_):
+            return snap
+
+        with mock.patch.object(
+            prune, "_load_db_onu_rows", side_effect=fake_load
+        ), mock.patch.object(
+            prune, "fetch_live_snapshot", side_effect=fake_fetch
+        ), mock.patch.object(
+            prune, "try_acquire_prune_lock",
+            wraps=prune.try_acquire_prune_lock,
+        ) as mock_acq, mock.patch.object(
+            prune, "release_prune_lock",
+            wraps=prune.release_prune_lock,
+        ) as mock_rel:
+            summary = asyncio.run(prune.run_cycle(db, dry_run=True, mode="test"))
+        self.assertIsNone(summary.error)
+        self.assertEqual(summary.total_candidates, 1)
+        mock_acq.assert_awaited_once()
+        mock_rel.assert_awaited_once()
+
+    def test_gagal_melepas_lock_tidak_menutupi_hasil_run(self):
+        import asyncio
+
+        olt = _olt(name="OLT TEST LOCK RELEASE")
+        rows = [
+            _row(1, last_seen=_now() - timedelta(minutes=2)),
+            _row(3, status="offline", last_seen=_now() - timedelta(days=5)),
+        ]
+        snap = _snap([(0, 1, 1)])
+        db = self._fake_session_dry_run([olt])
+
+        async def fake_load(db_, olt_id):
+            return rows
+
+        async def fake_fetch(olt_):
+            return snap
+
+        with mock.patch.object(
+            prune, "_load_db_onu_rows", side_effect=fake_load
+        ), mock.patch.object(
+            prune, "fetch_live_snapshot", side_effect=fake_fetch
+        ), mock.patch.object(
+            prune, "try_acquire_prune_lock",
+            new=mock.AsyncMock(return_value=True),
+        ), mock.patch.object(
+            prune, "release_prune_lock",
+            new=mock.AsyncMock(side_effect=RuntimeError("koneksi putus")),
+        ):
+            # Release gagal (best-effort) — run tetap selesai normal.
+            summary = asyncio.run(prune.run_cycle(db, dry_run=True, mode="test"))
+        self.assertIsNone(summary.error)
+        self.assertEqual(summary.total_candidates, 1)
+
+
+class _FakeDeleteResult:
+    """Hasil fake untuk DELETE ... RETURNING: scalars().all() = id terhapus."""
+
+    def __init__(self, deleted_ids):
+        self._deleted_ids = deleted_ids
+
+    def scalars(self):
+        m = mock.MagicMock()
+        m.all.return_value = list(self._deleted_ids)
+        return m
+
+
+class TestBackupAndDeleteRowcount(unittest.TestCase):
+    """#4 — backup_and_delete mengembalikan JUMLAH AKTUAL yang terhapus
+    (RETURNING), bukan len(to_delete); audit hanya untuk yang terhapus."""
+
+    def _candidate(self, onu_number, **kw):
+        return prune.PruneCandidate(
+            onu_uuid=kw.get("onu_uuid", uuid.uuid4()),
+            olt_id=kw.get("olt_id", uuid.uuid4()),
+            olt_name="OLT TEST",
+            pon_label="0/1",
+            onu_number=onu_number,
+            onu_name=f"ONU{onu_number:02d}",
+            onu_status="offline",
+            last_seen=_now() - timedelta(days=5),
+            created_at=_now() - timedelta(days=30),
+            reason="tidak ada di snapshot live",
+        )
+
+    def _fake_db(self, actually_deleted):
+        # actually_deleted: daftar UUID yang benar-benar terhapus oleh DELETE
+        # (sisanya sudah tidak ada saat DELETE — mis. dihapus run lain).
+        db = mock.MagicMock()
+        added: list[object] = []
+
+        async def fake_execute(stmt, *args, **kwargs):
+            s = str(stmt).upper()
+            if "DELETE" in s and "ONUS" in s:
+                return _FakeDeleteResult(actually_deleted)
+            return mock.MagicMock()
+
+        db.add.side_effect = lambda obj: added.append(obj)
+        db.execute.side_effect = fake_execute
+        db._added = added
+        return db
+
+    def test_sebagian_sudah_tidak_ada_hanya_yang_terhapus_yang_dilaporkan(self):
+        import asyncio
+
+        c1 = self._candidate(1)
+        c2 = self._candidate(2)
+        # Hanya c1 yang benar-benar terhapus; c2 sudah tidak ada saat DELETE.
+        db = self._fake_db([c1.onu_uuid])
+        n, ids = asyncio.run(
+            prune.backup_and_delete(
+                db, run_id=uuid.uuid4(), olt_id=c1.olt_id,
+                candidates=[c1, c2],
+                onu_backup_table="onus_prune_backup_20261203",
+                alarm_backup_table="alarms_prune_backup_20261203",
+                max_per_olt=20,
+            )
+        )
+        self.assertEqual(n, 1)
+        self.assertEqual(ids, [str(c1.onu_uuid)])
+        # Audit HANYA untuk c1 (bukan c2 yang tidak terhapus).
+        self.assertEqual(len(db._added), 1)
+        self.assertEqual(db._added[0].onu_number, 1)
+
+    def test_semua_terhapus_laporan_sama_dengan_kandidat(self):
+        import asyncio
+
+        c1 = self._candidate(1)
+        c2 = self._candidate(2)
+        db = self._fake_db([c1.onu_uuid, c2.onu_uuid])
+        n, ids = asyncio.run(
+            prune.backup_and_delete(
+                db, run_id=uuid.uuid4(), olt_id=c1.olt_id,
+                candidates=[c1, c2],
+                onu_backup_table="onus_prune_backup_20261203",
+                alarm_backup_table="alarms_prune_backup_20261203",
+                max_per_olt=20,
+            )
+        )
+        self.assertEqual(n, 2)
+        self.assertEqual(ids, [str(c1.onu_uuid), str(c2.onu_uuid)])
+        self.assertEqual(len(db._added), 2)
+
+    def test_tidak_ada_yang_terhapus_laporan_nol_tanpa_audit(self):
+        import asyncio
+
+        c1 = self._candidate(1)
+        c2 = self._candidate(2)
+        db = self._fake_db([])
+        n, ids = asyncio.run(
+            prune.backup_and_delete(
+                db, run_id=uuid.uuid4(), olt_id=c1.olt_id,
+                candidates=[c1, c2],
+                onu_backup_table="onus_prune_backup_20261203",
+                alarm_backup_table="alarms_prune_backup_20261203",
+                max_per_olt=20,
+            )
+        )
+        self.assertEqual((n, ids), (0, []))
+        self.assertEqual(len(db._added), 0)
+
+
+class TestPruningRunInValidation(unittest.TestCase):
+    """#5 — batas validasi PruningRunIn (Pydantic -> 422 di API)."""
+
+    def test_threshold_di_bawah_0_5_ditolak(self):
+        # GAGAL di kode lama (gt=0 menerima 0,01); LOLOS (ditolak) di kode baru.
+        from pydantic import ValidationError
+
+        from app.schemas import PruningRunIn
+
+        with self.assertRaises(ValidationError):
+            PruningRunIn(dry_run=True, threshold_hours=0.01)
+        with self.assertRaises(ValidationError):
+            PruningRunIn(dry_run=True, threshold_hours=0.49)
+        with self.assertRaises(ValidationError):
+            PruningRunIn(dry_run=True, threshold_hours=0)
+
+    def test_threshold_batas_bawah_dan_atas_diterima(self):
+        from app.schemas import PruningRunIn
+
+        self.assertEqual(PruningRunIn(dry_run=True, threshold_hours=0.5).threshold_hours, 0.5)
+        self.assertEqual(PruningRunIn(dry_run=True, threshold_hours=1.0).threshold_hours, 1.0)
+        self.assertEqual(PruningRunIn(dry_run=True, threshold_hours=168).threshold_hours, 168)
+
+    def test_threshold_di_atas_168_ditolak(self):
+        from pydantic import ValidationError
+
+        from app.schemas import PruningRunIn
+
+        with self.assertRaises(ValidationError):
+            PruningRunIn(dry_run=True, threshold_hours=168.1)
+        with self.assertRaises(ValidationError):
+            PruningRunIn(dry_run=True, threshold_hours=1000)
+
+    def test_max_per_olt_nol_dan_1000_ditolak(self):
+        # Regresi: batas ini sudah ada sejak build awal (ge=1, le=100) —
+        # test ini memastikan batas itu tidak hilang.
+        from pydantic import ValidationError
+
+        from app.schemas import PruningRunIn
+
+        with self.assertRaises(ValidationError):
+            PruningRunIn(dry_run=True, max_per_olt=0)
+        with self.assertRaises(ValidationError):
+            PruningRunIn(dry_run=True, max_per_olt=1000)
+
+    def test_max_per_olt_batas_diterima(self):
+        from app.schemas import PruningRunIn
+
+        self.assertEqual(PruningRunIn(dry_run=True, max_per_olt=1).max_per_olt, 1)
+        self.assertEqual(PruningRunIn(dry_run=True, max_per_olt=20).max_per_olt, 20)
+        self.assertEqual(PruningRunIn(dry_run=True, max_per_olt=100).max_per_olt, 100)
+
+    def test_default_tetap_dry_run_tanpa_override(self):
+        from app.schemas import PruningRunIn
+
+        body = PruningRunIn()
+        self.assertTrue(body.dry_run)
+        self.assertIsNone(body.threshold_hours)
+        self.assertIsNone(body.max_per_olt)
+        self.assertIsNone(body.olt_ids)
+
+
 if __name__ == "__main__":
     unittest.main()
