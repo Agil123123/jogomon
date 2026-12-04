@@ -9,21 +9,37 @@ import type { OLTSummary } from '@/lib/mock-data';
 /** Traffic per OLT — horizontal lollipop-style bars, Down cyan / Up pale.
  *  Green is NOT used for traffic (green = normal status only). */
 /** Short display name for the Y axis — the full OLT name never fits in
- *  150-170px and Recharts was mangling it mid-word ("OLT DIST JLPEMU",
+ *  175-190px and Recharts was mangling it mid-word ("OLT DIST JLPEMU",
  *  "OLT DISTSRATEN-..."). Full name stays in the tooltip + title (fix1).
- *  Polish #8: potongan HARUS unik antar OLT — "BULUS AYAMPUTIH…" vs
- *  "BULUS ARAH AYAM…" tidak bisa dibedakan. Bila dua nama bertabrakan
- *  setelah dipotong, pakai nama lengkap tanpa prefix (tanpa elipsis). */
+ *  Polish #8 (sisa): singkatan commit 76ec90c masih kepanjangan —
+ *  "BULUS ARAH AYAM…" kehilangan "PUTIH" (ciri pembeda), dan nama DB
+ *  Ngawen punya SPASI DI DEPAN (" OLT-DIST-...") sehingga strip prefix
+ *  "^OLT" gagal → "OLT-DIST-NGAWEN-JON…". Perbaikan:
+ *  1. trim() dulu, lalu buang prefix "OLT" + "DIST"/"POP" (spasi/hyphen);
+ *  2. buang kata area di depan (BULUS/MIRIT/ARAH/POP/TO/JL) selama masih
+ *     ada token lain — yang tersisa adalah nama khasnya ("AYAM PUTIH");
+ *  3. buang prefix hyphen ("POP-DANGURAN" -> "DANGURAN");
+ *  4. cap 26 karakter dengan potong di batas kata + "…" (safety net).
+ *  Hasil: semua 27 OLT unik, terpanjang 25 karakter ("NGAWEN-...-KWAREN",
+ *  "SRATEN-...-NGINGAS") — muat di YAxis 190px. */
+const OLT_AREA_STOP_WORDS = new Set(['BULUS', 'MIRIT', 'ARAH', 'POP', 'TO', 'JL']);
+
 function shortOltName(name: string): string {
-  let s = name.replace(/^OLT[ -]?DIST[ -]?/i, '').replace(/^OLT[ -]?/i, '').trim();
-  if (s.length <= 20) return s;
-  const cut = s.lastIndexOf(' ', 20);
-  const head = (cut > 8 ? s.slice(0, cut) : s.slice(0, 19)).trim();
+  let s = name.trim().replace(/^OLT(?:[ -](?:DIST|POP))?[ -]?/i, '').trim();
+  s = s.replace(/^(?:DIST|POP)-/i, '');
+  const parts = s.split(/\s+/);
+  while (parts.length > 1 && OLT_AREA_STOP_WORDS.has(parts[0].toUpperCase())) {
+    parts.shift();
+  }
+  s = parts.join(' ');
+  if (s.length <= 26) return s;
+  const cut = s.lastIndexOf(' ', 26);
+  const head = (cut > 8 ? s.slice(0, cut) : s.slice(0, 25)).trim();
   return `${head}…`;
 }
 
 /** Buat nama pendek yang dijamin unik: tabrakan dipanjangkan sampai penuh. */
-function uniqueShortNames(names: string[]): Map<string, string> {
+export function uniqueShortNames(names: string[]): Map<string, string> {
   const shorts = names.map(shortOltName);
   const counts = new Map<string, number>();
   for (const s of shorts) counts.set(s, (counts.get(s) ?? 0) + 1);
@@ -32,9 +48,9 @@ function uniqueShortNames(names: string[]): Map<string, string> {
     if ((counts.get(shorts[i]) ?? 0) <= 1) {
       out.set(names[i], shorts[i]);
     } else {
-      // Tabrakan: pakai nama lengkap tanpa prefix (masih muat di YAxis 175px
+      // Tabrakan: pakai nama lengkap tanpa prefix (masih muat di YAxis 190px
       // untuk nama ~25 karakter; tooltip tetap menampilkan nama penuh).
-      out.set(names[i], names[i].replace(/^OLT[ -]?DIST[ -]?/i, '').replace(/^OLT[ -]?/i, '').trim());
+      out.set(names[i], names[i].trim().replace(/^OLT(?:[ -](?:DIST|POP))?[ -]?/i, '').trim());
     }
   }
   return out;
@@ -78,7 +94,7 @@ export function TrafficPerOLTChart({ data }: { data: OLTSummary[] }) {
             <BarChart data={rows} layout="vertical" margin={{ top: 8, right: 32, bottom: 0, left: 0 }}>
               <CartesianGrid strokeDasharray="2 6" stroke="rgba(148,163,184,0.16)" horizontal={false} />
               <XAxis type="number" tick={{ fill: 'var(--color-text-secondary)', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" tickFormatter={formatGbpsTick} />
-              <YAxis type="category" dataKey="name" width={175} interval={0} tick={{ fill: 'var(--color-text-secondary)', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} />
+              <YAxis type="category" dataKey="name" width={190} interval={0} tick={{ fill: 'var(--color-text-secondary)', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} />
               <Tooltip
                 contentStyle={{ background: 'var(--color-surface-1)', border: '1px solid rgba(87,172,191,0.35)', borderRadius: '0.5rem', backdropFilter: 'blur(10px)' }}
                 labelStyle={{ color: 'var(--color-noc-cyan)', fontFamily: 'var(--font-jetbrains)', fontSize: '0.6875rem' }}

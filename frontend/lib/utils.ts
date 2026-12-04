@@ -171,7 +171,10 @@ export function formatDateTimeId(dateStr: string | Date | null | undefined): str
  * Perangkat HSGQ/HIOSO menyimpan apostrof sebagai "&#039;" (dan varian
  * lain), mis. "FINA NI&#039;MAH". Decode di lapisan tampil; JANGAN tulis
  * balik ke DB (poll berikutnya menimpa dari CLI perangkat).
- * Menangani juga entitas yang terpotong di tengah ("FINA NI&#0...").
+ * Menangani juga entitas yang terpotong di akhir: "&#039" tanpa ";" (kode
+ * lengkap, hanya ";" yang hilang karena cap tampilan CLI 12 karakter)
+ * di-decode jadi "'"; "&#03" (kode ikut terpotong, tidak bisa di-decode
+ * pasti) dibuang — nama lengkapnya harus dipulihkan dari PPPoE.
  */
 export function decodeHtmlEntities(raw: string | null | undefined): string {
   if (!raw) return '';
@@ -199,8 +202,19 @@ export function decodeHtmlEntities(raw: string | null | undefined): string {
     if (hex) return String.fromCharCode(parseInt(hex[1], 16));
     return m;
   });
-  // Entitas terpotong di akhir string ("FINA NI&#0" / "FARIH NU&#03"):
-  // buang sisa "&..." yang tidak lengkap — itu potongan entitas, bukan nama.
+  // Entitas numerik 3-digit terpotong di akhir ("FINA NI&#039" — kodenya
+  // lengkap, hanya ";" yang hilang karena cap tampilan CLI 12 karakter):
+  // decode jadi karakternya ("FINA NI'"), jangan dibuang — polish #14 (sisa).
+  const trunc = out.match(/&#(\d{3})$/);
+  if (trunc) {
+    const code = Number(trunc[1]);
+    if (code >= 32 && code <= 126) {
+      out = out.slice(0, -trunc[0].length) + String.fromCharCode(code);
+    }
+  }
+  // Entitas yang lebih pendek ("FARIH NU&#03" — kodenya ikut terpotong,
+  // tidak bisa di-decode dengan pasti): buang sisa "&..." yang tidak
+  // lengkap — itu potongan entitas, bukan nama.
   out = out.replace(/&(#\d*|#x[0-9a-fA-F]*|[a-zA-Z]*)$/, '');
   return out;
 }

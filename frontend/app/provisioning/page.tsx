@@ -101,11 +101,22 @@ function flattenConfig(obj: Record<string, unknown>, prefix = ''): [string, stri
 }
 
 function ConfigDiffTable({ before, after }: { before: Record<string, unknown>; after: Record<string, unknown> }) {
+  // Bonus (i): baris yang tidak berubah disembunyikan secara default supaya
+  // perubahan asli (speed/VLAN/nama) langsung terlihat — model, vendor,
+  // rate.2–4, vlan.2–4 yang "— → —" tidak lagi menenggelamkan diff.
+  // Toggle menampilkan kembali baris yang tidak berubah. Bila TIDAK ADA
+  // baris yang berubah, tampilkan semuanya (supaya NOC melihat bahwa
+  // memang tidak ada yang berubah, bukan tabel kosong).
+  const [showUnchanged, setShowUnchanged] = useState(false);
   const b = new Map(flattenConfig(before));
   const a = new Map(flattenConfig(after));
   const keys = Array.from(new Set([...b.keys(), ...a.keys()])).sort();
   if (!keys.length) return <span className="font-mono text-xs text-text-muted">(tidak ada perubahan — template kosong untuk ONU ini)</span>;
+  const changedKeys = keys.filter((k) => (b.get(k) ?? '—') !== (a.get(k) ?? '—'));
+  const unchangedKeys = keys.filter((k) => (b.get(k) ?? '—') === (a.get(k) ?? '—'));
+  const shownKeys = showUnchanged || !changedKeys.length ? keys : changedKeys;
   return (
+    <div>
     <table className="w-full text-left font-mono text-xs">
       <thead>
         <tr className="text-text-muted">
@@ -115,7 +126,7 @@ function ConfigDiffTable({ before, after }: { before: Record<string, unknown>; a
         </tr>
       </thead>
       <tbody>
-        {keys.map((k) => {
+        {shownKeys.map((k) => {
           const bv = b.get(k) ?? '—';
           const av = a.get(k) ?? '—';
           const changed = bv !== av;
@@ -129,6 +140,12 @@ function ConfigDiffTable({ before, after }: { before: Record<string, unknown>; a
         })}
       </tbody>
     </table>
+    {unchangedKeys.length > 0 && changedKeys.length > 0 && (
+      <button type="button" onClick={() => setShowUnchanged((v) => !v)} className="mt-1 font-mono text-xs text-text-muted underline decoration-dotted underline-offset-2 hover:text-noc-cyan">
+        {showUnchanged ? 'Sembunyikan yang tidak berubah' : `Tampilkan yang tidak berubah (${unchangedKeys.length})`}
+      </button>
+    )}
+    </div>
   );
 }
 

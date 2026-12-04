@@ -56,6 +56,33 @@ def _joins(stmt):
     )
 
 
+def base_traffic_notes() -> list[str]:
+    """Catatan statis laporan trafik (selalu ditampilkan) — polish #24 (sisa).
+
+    Dipisah dari ``compute_traffic`` supaya teksnya bisa diuji murni.
+    Isi: 3 Des 2026 DIHAPUS (artefak 119x uplink) — tanggal itu kosong;
+    4 Des 2026 dihitung ULANG dari data pasca-perbaikan (tidak kosong).
+    """
+    return [
+        f"Data trafik per pelanggan mulai {DATA_SINCE_LABEL}.",
+        "Sumber: counter SNMP per-ONU (OLT HSGQ). VSOL, HIOSO, dan C-Data "
+        "belum menyediakan counter per-ONU — pelanggan di OLT itu tidak "
+        "muncul di laporan ini (bukan 0 GB).",
+        "GB adalah estimasi dari sampel polling sekitar 140 detik "
+        "(byte = rate sesaat x selang antar sampel), bukan angka billing.",
+        # Polish #24 (sisa, 4 Des 2026): data 3 Des 2026 DIHAPUS karena
+        # terbukti kembung (artefak pengukuran: jumlah per-ONU 119x uplink
+        # OLT). Data 4 Des 2026 terakumulasi ULANG setelah perbaikan
+        # (penjaga rekonsiliasi di scheduler membuang rate yang tidak
+        # rekonsiliasi) — 4 Des TIDAK kosong di laporan ini, hanya 3 Des
+        # yang kosong.
+        "Data 3 Des 2026 dihapus (artefak pengukuran, jumlah per-ONU "
+        "119x uplink) — tanggal itu kosong di laporan ini. Data 4 Des 2026 "
+        "dihitung ulang dari data yang terakumulasi setelah perbaikan "
+        "(tidak kosong).",
+    ]
+
+
 async def compute_traffic(
     db: AsyncSession,
     start: datetime,
@@ -301,20 +328,7 @@ async def compute_traffic(
             }
         )
 
-    notes = [
-        f"Data trafik per pelanggan mulai {DATA_SINCE_LABEL}.",
-        "Sumber: counter SNMP per-ONU (OLT HSGQ). VSOL, HIOSO, dan C-Data "
-        "belum menyediakan counter per-ONU — pelanggan di OLT itu tidak "
-        "muncul di laporan ini (bukan 0 GB).",
-        "GB adalah estimasi dari sampel polling sekitar 140 detik "
-        "(byte = rate sesaat x selang antar sampel), bukan angka billing.",
-        # Polish #24 (4 Des 2026): data 3–4 Des 2026 DIHAPUS karena terbukti
-        # kembung (artefak pengukuran: jumlah per-ONU 119x uplink OLT).
-        # Sejak 4 Des, setiap siklus poll membuang rate per-ONU yang tidak
-        # rekonsiliasi dengan uplink (penjaga di scheduler).
-        "Data 3–4 Des 2026 dihapus (artefak pengukuran, jumlah per-ONU "
-        "119x uplink) — tanggal itu kosong di laporan ini.",
-    ]
+    notes = base_traffic_notes()
     if with_data == 0:
         if end_day < DATA_SINCE:
             notes.append(

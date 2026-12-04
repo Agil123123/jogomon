@@ -61,7 +61,12 @@ export function POPMap({ olts, groups, selectedGroup, onSelectGroup }: Props) {
           <polyline points="16,62 46,46 78,36" fill="none" stroke="rgba(87,172,191,0.45)" strokeWidth="0.6" strokeDasharray="3 2" />
         </svg>
         {anchors.map(([name, a]) => (
-          <span key={name} className="absolute -translate-x-1/2 font-mono text-[0.6rem] uppercase tracking-widest text-text-muted" style={{ left: `${a.x}%`, top: `${a.y + 16}%` }}>
+          // Bonus (ii): label grup ("KLATEN") sempat tertutup marker "140" —
+          // marker baris bawah grup berada di y anchor+11% dan setengah
+          // tinggi marker (~6%) mencapai y anchor+17%, sementara label di
+          // anchor+16%. Geser label ke anchor+20% + beri z-10 dan background
+          // supaya tetap terbaca walau bersinggungan dengan marker.
+          <span key={name} className="absolute z-10 -translate-x-1/2 rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[0.6rem] uppercase tracking-widest text-text-muted" style={{ left: `${a.x}%`, top: `${a.y + 20}%` }}>
             {name}
           </span>
         ))}

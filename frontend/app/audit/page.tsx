@@ -278,8 +278,15 @@ export default function AuditPage() {
                   {namingOltOptions.map((o) => <option key={o} value={o}>{o}</option>)}
                 </select>
               </div>
-              <select value={namingSource} onChange={e => setNamingSource(e.target.value)} className="rounded-md border border-white/10 bg-surface-2 px-3 py-2 text-sm" aria-label={t.auditNamingSource}><option value="all">{t.auditNamingAllSources}</option><option value="pppoe">PPPoE</option><option value="lci">LCI</option><option value="static-ip">Static IP</option></select>
-              <select value={namingStatus} onChange={e => setNamingStatus(e.target.value)} className="rounded-md border border-white/10 bg-surface-2 px-3 py-2 text-sm"><option value="all">{t.auditNamingAllStatuses}</option><option value="renamed">{t.auditNamingRenamed}</option><option value="failed">{t.auditNamingFailed}</option><option value="save_failed">{t.auditNamingSaveFailed}</option></select>
+              {/* Bonus (iii): filter status/sumber adalah server-side (refetch
+                  via loadNaming), tapi tabel sempat menampilkan baris LAMA
+                  (termasuk BERHASIL) selama refetch — visibleNamingRows
+                  hanya memfilter OLT + query, bukan status. Kosongkan baris
+                  + nyalakan loading saat filter berubah supaya yang tampil
+                  adalah "Memuat…", bukan data basi. Auto-refresh 30 detik
+                  tidak menyentuh filter, jadi tidak ada kedipan. */}
+              <select value={namingSource} onChange={e => { setNamingRows([]); setNamingLoading(true); setNamingSource(e.target.value); }} className="rounded-md border border-white/10 bg-surface-2 px-3 py-2 text-sm" aria-label={t.auditNamingSource}><option value="all">{t.auditNamingAllSources}</option><option value="pppoe">PPPoE</option><option value="lci">LCI</option><option value="static-ip">Static IP</option></select>
+              <select value={namingStatus} onChange={e => { setNamingRows([]); setNamingLoading(true); setNamingStatus(e.target.value); }} className="rounded-md border border-white/10 bg-surface-2 px-3 py-2 text-sm"><option value="all">{t.auditNamingAllStatuses}</option><option value="renamed">{t.auditNamingRenamed}</option><option value="failed">{t.auditNamingFailed}</option><option value="save_failed">{t.auditNamingSaveFailed}</option></select>
             </div>
             {namingError && <div className="rounded-md border border-rose-400/20 bg-rose-400/10 p-4 text-sm text-rose-200">{namingError}</div>}
             <div className="panel overflow-hidden">
@@ -419,6 +426,14 @@ export default function AuditPage() {
                 <div className="panel p-4">
                   <p className="text-sm text-text-secondary">GB dihitung dari counter SNMP per-ONU di OLT HSGQ — byte = rate sesaat × selang antar sampel polling (sekitar 140 detik). Angka ini estimasi, bukan angka billing. Data mulai 2 Des 2026; hari pertama bersifat parsial. Pelanggan di OLT VSOL, HIOSO, dan C-Data belum masuk laporan ini karena perangkatnya tidak menyediakan counter trafik per-ONU.</p>
                 </div>
+                {/* Polish #24 (sisa): catatan penghapusan data JANGAN disembunyikan
+                    di disclosure "CARA MENGHITUNG GB" (collapsed) — tampilkan
+                    sebagai banner amber di atas tabel supaya langsung terbaca.
+                    Teks catatan berasal dari API (traffic.py) agar tetap akurat;
+                    di sini hanya difilter catatan yang menyebut penghapusan. */}
+                {trafficData.notes.filter((n) => n.includes('dihapus')).map((n, i) => (
+                  <div key={i} className="rounded-md border border-amber-400/20 bg-amber-400/10 p-4 text-sm text-amber-200"><span className="font-semibold">Catatan data: </span>{n}</div>
+                ))}
                 <div className="panel overflow-hidden">
                   <div className="border-b border-white/[.06] px-4 py-3 font-mono text-[.65rem] uppercase tracking-wider text-text-muted">Pelanggan terberat — diurutkan total GB terbanyak</div>
                   <div className="max-h-[40vh] overflow-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="sticky top-0 z-10 border-b border-white/[.06] bg-[#0A1622] font-mono text-[.65rem] uppercase tracking-wider text-text-muted"><tr><th className="px-4 py-3">Pelanggan</th><th className="px-4 py-3">OLT</th><th className="px-4 py-3">PON</th><th className="px-4 py-3">Download</th><th className="px-4 py-3">Upload</th><th className="px-4 py-3">Total</th><th className="px-4 py-3">Rate saat ini</th></tr></thead><tbody className="divide-y divide-white/[.04]">{trafficData.top_talkers.map(t => <tr key={t.onu_id} className="hover:bg-white/[.02]"><td className="px-4 py-3 font-medium">{decodeHtmlEntities(t.onu_name) || '—'}<div className="font-mono text-xs text-text-muted">ONU {t.onu_index} · {t.status}</div></td><td className="px-4 py-3 font-medium">{t.olt_name}<div className="font-mono text-xs text-text-muted">{t.olt_ip}</div></td><td className="whitespace-nowrap px-4 py-3 font-mono text-xs">PON {t.pon_label}</td><td className="px-4 py-3 font-mono text-xs">{t.download_gb.toLocaleString('id-ID', { maximumFractionDigits: 3 })} GB</td><td className="px-4 py-3 font-mono text-xs">{t.upload_gb.toLocaleString('id-ID', { maximumFractionDigits: 3 })} GB</td><td className="px-4 py-3 font-mono text-xs font-semibold">{t.total_gb.toLocaleString('id-ID', { maximumFractionDigits: 3 })} GB</td><td className="whitespace-nowrap px-4 py-3 font-mono text-xs">{t.rate_out_mbps == null && t.rate_in_mbps == null ? '—' : <>Unduh {t.rate_out_mbps == null ? '—' : `${t.rate_out_mbps.toFixed(1)} Mbps`} · Unggah {t.rate_in_mbps == null ? '—' : `${t.rate_in_mbps.toFixed(1)} Mbps`}</>}</td></tr>)}</tbody></table></div>

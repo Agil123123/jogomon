@@ -414,7 +414,13 @@ def target_for_customer(customer: str, platform: str) -> tuple[str, str, bool]:
       the UI validator rejects (' " \\ / < > , . ; #) are replaced by a
       space and whitespace is collapsed (name == desc; setOnu has no desc).
     """
-    cust_u = customer.upper()
+    # Polish #14 (sisa, 4 Des 2026): decode entitas HTML DULU — komentar
+    # PPPoE sendiri menyimpan apostrof sebagai "&#039;" (mis. "Fina
+    # Ni&#039;matun Kamilah"). Cabang hioso/vsol sudah meng-unescape;
+    # cabang hsgq (default) tidak, sehingga nama yang ditulis ke perangkat
+    # bisa membawa teks entitas. html.unescape di sini menutupi SEMUA
+    # cabang (hsgq, jl04l3, ngawen) sekaligus.
+    cust_u = html.unescape(customer).upper()
     if platform == "hioso":
         # Decode HTML entities FIRST (PPPoE comments can carry them, e.g.
         # "MUH RO&#039;IL" -> "MUH RO'IL"). Without this, the entity's

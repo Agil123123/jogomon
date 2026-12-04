@@ -11,6 +11,7 @@ Semua fungsi murni (tanpa I/O) supaya bisa diuji dari fixture teks tanpa OLT.
 
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import dataclass
 
@@ -53,6 +54,48 @@ _OPTICAL_MAX = 20.0
 def _norm(name: str) -> str:
     """Normalisasi nama kolom → alnum lowercase ("OLT-Rx(dBm)" → "oltrxdbm")."""
     return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+# Entitas numerik terpotong di akhir nama ("FINA NI&#039" — titik-koma + sisa
+# nama hilang karena cap tampilan CLI 12 karakter). 1-3 digit: "&#039"
+# (kode lengkap) vs "&#03"/"&#0" (kode ikut terpotong).
+_TRUNC_NUM_ENTITY_RE = re.compile(r"&#(\d{1,3})$")
+# Sisa entitas yang tidak lengkap di akhir string ("FARIH NU&#03").
+_INCOMPLETE_ENTITY_RE = re.compile(r"&(#\d*|#x[0-9a-fA-F]*|[a-zA-Z]*)$")
+
+
+def decode_onu_name(raw: str | None) -> str:
+    """Decode nama ONU dari tampilan CLI/web perangkat — polish #14 (sisa).
+
+    Perangkat HSGQ menyimpan apostrof sebagai entitas HTML (``&#039;``) lalu
+    tampilan CLI memotong nama di 12 karakter, sehingga yang tersisa di
+    snapshot bisa berupa entitas utuh (``D&#039;LAUND``), entitas tanpa
+    titik-koma (``FINA NI&#039``), atau entitas yang terpotong di tengah
+    kode (``FARIH NU&#03``).
+
+    Aturan (sama seperti ``decodeHtmlEntities`` di frontend ``lib/utils.ts``):
+    1. Entitas numerik terpotong di akhir (tanpa ``;``) di-decode menjadi
+       karakternya HANYA bila kodenya lengkap (3 digit) dan ASCII yang
+       bisa dicetak (``&#039`` -> ``'``); kode yang terpotong (``&#03``,
+       ``&#0``) atau di luar ASCII (``&#999``) DIBUANG — tidak bisa
+       di-decode dengan pasti. Langkah ini HARUS sebelum ``html.unescape``
+       karena ``unescape`` juga mendekode entitas tanpa ``;`` (``&#0`` ->
+       U+FFFD, ``&#999`` -> chr(999)) — hasil yang salah untuk potongan.
+    2. Sisa entitas yang tidak lengkap di akhir dibuang.
+    3. Entitas lengkap (dengan ``;``) di-decode (``html.unescape``).
+    """
+    if not raw:
+        return ""
+    out = raw
+    m = _TRUNC_NUM_ENTITY_RE.search(out)
+    if m:
+        code = int(m.group(1))
+        if 32 <= code <= 126:  # hanya karakter ASCII yang bisa dicetak
+            out = out[: m.start()] + chr(code)
+        else:
+            out = out[: m.start()]
+    out = _INCOMPLETE_ENTITY_RE.sub("", out)
+    return html.unescape(out)
 
 
 def _clean_lines(text: str) -> list[str]:
@@ -612,6 +655,13 @@ def parse_epon_onu_info(port: int, text: str) -> dict[int, ONUData]:
             token = _status_token(line, ONU_STATE_MAP)
             if token:
                 status = map_onu_status(token)
+
+        # Polish #14 (sisa): nama di CLI bisa membawa entitas HTML
+        # ("FINA NI&#039" — apostrof ter-encode lalu terpotong cap 12).
+        # Decode di sini agar snapshot (dan DB via upsert) menyimpan nama
+        # yang benar ("FINA NI'"), bukan teks entitasnya.
+        if name is not None:
+            name = decode_onu_name(name) or None
 
         result[onu_id] = ONUData(
             onu_id=onu_id,

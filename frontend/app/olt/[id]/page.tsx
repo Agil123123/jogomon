@@ -67,6 +67,16 @@ export default function OLTDetailPage() {
   const [menuAnchor, setMenuAnchor] = useState<{ top: number; left: number; ponId: string; onu: ONUDetail } | null>(null);
   const [rebootBusy, setRebootBusy] = useState<string | null>(null);
   const [onuActionMsg, setOnuActionMsg] = useState<string | null>(null);
+  // Polish #19 (sisa): tooltip trafik "—" — atribut title native TIDAK
+  // muncul di verifikasi visual (4 Des 11:04 WIB, hover 3 detik). Ganti
+  // dengan tooltip kustom fixed-position (pola yang sama seperti menuAnchor)
+  // agar pasti ter-render saat hover dan tidak terpotong container scroll
+  // tabel. Wording HSGQ vs non-HSGQ tidak berubah (lihat sel trafik).
+  const [trafficTip, setTrafficTip] = useState<{ top: number; left: number; text: string } | null>(null);
+  const showTrafficTip = (e: React.MouseEvent, text: string) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setTrafficTip({ top: r.top, left: r.left + r.width / 2, text });
+  };
   // Polish #22: feedback salin per-tombol.
   const { copiedKey, copyWithFeedback } = useCopyFeedback();
 
@@ -612,14 +622,17 @@ export default function OLTDetailPage() {
                                   <td className="font-mono text-xs">
                                     {onu.status === 'online' ? (
                                       onu.traffic_in_mbps == null && onu.traffic_out_mbps == null ? (
-                                        // Polish #19(b): "↓ —/↑ —" tanpa penjelasan.
+                                        // Polish #19 (sisa): "↓ —/↑ —" tanpa penjelasan.
                                         // Non-HSGQ memang tidak punya counter per-ONU (by design);
                                         // HSGQ online tanpa trafik = counter belum terbaca.
+                                        // Tooltip KUSTOM (bukan title native): title tidak muncul
+                                        // di verifikasi visual 4 Des 11:04 WIB walau hover 3 detik.
                                         <span
-                                          className="text-text-muted"
-                                          title={olt.vendor?.startsWith('HSGQ')
+                                          className="text-text-muted cursor-help underline decoration-dotted underline-offset-2"
+                                          onMouseEnter={(e) => showTrafficTip(e, olt.vendor?.startsWith('HSGQ')
                                             ? 'Trafik per-ONU belum terbaca untuk ONU ini (counter SNMP belum ter-polling)'
-                                            : 'Trafik per-ONU tidak tersedia untuk perangkat ini — hanya OLT HSGQ yang punya counter per-ONU'}
+                                            : 'Trafik per-ONU tidak tersedia untuk perangkat ini — hanya OLT HSGQ yang punya counter per-ONU')}
+                                          onMouseLeave={() => setTrafficTip(null)}
                                         >—</span>
                                       ) : (
                                         <span>
@@ -783,6 +796,19 @@ export default function OLTDetailPage() {
             </button>
           </div>
         </>
+      )}
+
+      {/* Tooltip trafik "—" (polish #19 sisa) — fixed, di atas sel, tidak
+          terpotong container scroll tabel. pointer-events-none supaya hover
+          tidak "menangkap" mouse dan tooltip tidak berkedip. */}
+      {trafficTip && (
+        <div
+          className="pointer-events-none fixed z-50 max-w-[320px] -translate-x-1/2 -translate-y-full rounded-md border border-noc-cyan/40 bg-surface-1 px-3 py-2 text-xs leading-relaxed text-text-primary shadow-xl"
+          style={{ top: trafficTip.top - 6, left: Math.max(170, Math.min(trafficTip.left, window.innerWidth - 170)) }}
+          role="tooltip"
+        >
+          {trafficTip.text}
+        </div>
       )}
     </MainLayout>
   );
