@@ -826,6 +826,40 @@ class AutoNamingConfigUpdate(BaseModel):
     max_per_olt: int | None = Field(default=None, ge=1, le=20)
 
 
+class AutoApplyLastRunOut(BaseModel):
+    """Ringkasan run terakhir satu loop terjadwal (untuk status di Settings)."""
+
+    id: uuid.UUID | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    dry_run: bool | None = None
+    status: str | None = None
+    total_updated: int | None = None  # rekonsiliasi: nama di-update
+    total_deleted: int | None = None  # pruning: baris dihapus
+    total_candidates: int | None = None
+    error: str | None = None
+
+
+class AutoApplyConfigOut(ORMModel):
+    """Toggle auto-apply loop terjadwal + status run terakhir tiap loop.
+
+    `last_*_run` dihitung saat request (bukan kolom DB), jadi endpoint
+    membangun schema ini secara manual, bukan model_validate.
+    """
+
+    id: uuid.UUID
+    name_recon_auto_apply: bool
+    pruning_auto_apply: bool
+    updated_at: datetime | None = None
+    last_name_recon_run: AutoApplyLastRunOut | None = None
+    last_pruning_run: AutoApplyLastRunOut | None = None
+
+
+class AutoApplyConfigUpdate(BaseModel):
+    name_recon_auto_apply: bool | None = None
+    pruning_auto_apply: bool | None = None
+
+
 # --------------------------------------------------------------------------
 # WebSocket events
 # --------------------------------------------------------------------------

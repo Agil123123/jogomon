@@ -592,6 +592,36 @@ export async function updateAutoNamingConfig(data: Partial<AutoNamingConfig>): P
   return apiFetch('/settings/auto-naming', { method: 'PUT', body: JSON.stringify(data) });
 }
 
+// --- Otomatisasi terjadwal (toggle auto-apply rekonsiliasi nama + pruning) ---
+export interface AutoApplyLastRun {
+  id: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  dry_run: boolean | null;
+  status: string | null;
+  total_updated: number | null;
+  total_deleted: number | null;
+  total_candidates: number | null;
+  error: string | null;
+}
+
+export interface AutoApplyConfig {
+  id: string;
+  name_recon_auto_apply: boolean;
+  pruning_auto_apply: boolean;
+  updated_at: string | null;
+  last_name_recon_run: AutoApplyLastRun | null;
+  last_pruning_run: AutoApplyLastRun | null;
+}
+
+export async function fetchAutoApplyConfig(): Promise<AutoApplyConfig> {
+  return apiFetch('/settings/auto-apply');
+}
+
+export async function updateAutoApplyConfig(data: Partial<AutoApplyConfig>): Promise<AutoApplyConfig> {
+  return apiFetch('/settings/auto-apply', { method: 'PUT', body: JSON.stringify(data) });
+}
+
 export async function createOLT(data: Record<string, unknown>): Promise<OLTSummary> {
   if (USE_MOCK) {
     await new Promise(r => setTimeout(r, 500));

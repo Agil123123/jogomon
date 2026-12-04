@@ -10,6 +10,7 @@ import {
   fetchThresholds, updateThresholds,
   fetchPollingInterval, updatePollingInterval,
   fetchAutoNamingConfig, updateAutoNamingConfig, type AutoNamingConfig,
+  fetchAutoApplyConfig, updateAutoApplyConfig, type AutoApplyConfig,
   createOLT, fetchOLTGroups, apiChangePassword, apiTestOltConnection,
   type OltTestProtocol, type OltTestResult,
   apiListUsers, apiCreateUser, apiDeleteUser, type AppUser,
@@ -17,7 +18,7 @@ import {
 import { TelegramForm } from '@/components/settings/TelegramForm';
 import type { Threshold, PollingInterval } from '@/lib/mock-data';
 
-type Tab = 'add-olt' | 'thresholds' | 'polling' | 'telegram' | 'password' | 'users' | 'auto-naming';
+type Tab = 'add-olt' | 'thresholds' | 'polling' | 'telegram' | 'password' | 'users' | 'auto-naming' | 'auto-apply';
 
 export default function SettingsPage() {
   const { isAuthenticated, hasHydrated, hydrate, user } = useAuthStore();
@@ -64,6 +65,7 @@ export default function SettingsPage() {
             { key: 'password', label: t.tabPassword },
             { key: 'users', label: t.tabUsers },
             { key: 'auto-naming', label: t.tabAutoNaming },
+            { key: 'auto-apply', label: t.tabAutoApply },
           ] as const).map((tab) => (
             <button
               key={tab.key}
@@ -84,6 +86,7 @@ export default function SettingsPage() {
           {activeTab === 'password' && <ChangePasswordForm />}
           {activeTab === 'users' && <UserManagementForm isAdmin={isAdmin} />}
           {activeTab === 'auto-naming' && <AutoNamingForm isAdmin={isAdmin} />}
+          {activeTab === 'auto-apply' && <AutoApplyForm isAdmin={isAdmin} />}
         </div>
       </div>
     </MainLayout>
@@ -1139,6 +1142,131 @@ function AutoNamingForm({ isAdmin }: { isAdmin: boolean }) {
             <p className="font-mono text-xs text-text-secondary mt-1">{(cfg.save_broken_ips ?? []).join(', ')}</p>
           </div>
         )}
+      </div>
+
+      {error && (
+        <div className="rounded border border-noc-rose/30 bg-noc-rose/10 px-4 py-3">
+          <p className="font-mono text-xs text-noc-rose">{error}</p>
+        </div>
+      )}
+
+      {success && (
+        <div className="flex items-center gap-2 rounded bg-noc-emerald/10 border border-noc-emerald/20 px-4 py-3">
+          <span className="beacon beacon-online" />
+          <span className="font-mono text-xs text-noc-emerald">{t.savedSuccess}</span>
+        </div>
+      )}
+
+      <button type="submit" disabled={!isAdmin || saving} className="btn-primary !h-10 !px-8 disabled:opacity-50">
+        {saving ? t.saving : t.saveSettings}
+      </button>
+      {!isAdmin && <p className="font-mono text-xs text-noc-amber mt-2">{t.adminNotice}</p>}
+    </form>
+  );
+}
+
+// --- Otomatisasi Terjadwal (toggle auto-apply rekonsiliasi nama + pruning) ---
+function AutoApplyForm({ isAdmin }: { isAdmin: boolean }) {
+  const { t } = useTranslation();
+  const [cfg, setCfg] = useState<AutoApplyConfig | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [success, setSuccess] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchAutoApplyConfig().then(setCfg).catch(() => setCfg(null));
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cfg) return;
+    setSaving(true);
+    setSuccess(false);
+    setError(null);
+    try {
+      const updated = await updateAutoApplyConfig({
+        name_recon_auto_apply: cfg.name_recon_auto_apply,
+        pruning_auto_apply: cfg.pruning_auto_apply,
+      });
+      setCfg(updated);
+      setSuccess(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan.');
+    }
+    setSaving(false);
+  };
+
+  if (!cfg) return <div className="flex items-center justify-center py-12"><div className="w-6 h-6 border-2 border-noc-cyan/30 border-t-noc-cyan rounded-full animate-spin" /></div>;
+
+  const renderLastRun = (
+    run: AutoApplyConfig['last_name_recon_run'],
+    updatedLabel: string,
+  ) => {
+    if (!run || !run.started_at) {
+      return <p className="font-mono text-xs text-text-muted">{t.autoApplyNeverRun}</p>;
+    }
+    const at = new Date(run.started_at);
+    const count = run.total_updated ?? run.total_deleted ?? 0;
+    return (
+      <div className="font-mono text-xs text-text-secondary space-y-1">
+        {/* Polish #12: toLocaleString() tanpa locale = format US M/D/Y. */}
+        <p>{formatDateTimeId(at)}</p>
+        <p>
+          {run.dry_run ? t.autoApplyDryRun : t.autoApplyApplied}
+          {' · '}{run.total_candidates ?? 0} {t.autoApplyCandidates}
+          {' · '}{count} {updatedLabel}
+          {' · '}{run.status ?? '—'}
+        </p>
+        {typeof run.error === 'string' && run.error && (
+          <p className="text-noc-rose">{run.error}</p>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-6">
+      <div className="noc-card p-6 space-y-4">
+        <h3 className="label-caps text-noc-cyan mb-2">{t.autoApplyTitle}</h3>
+        <p className="text-xs text-text-muted mb-4">{t.autoApplySubtitle}</p>
+
+        <label className="flex items-start gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 accent-[#57ACBF]"
+            checked={cfg.name_recon_auto_apply}
+            onChange={(e) => setCfg({ ...cfg, name_recon_auto_apply: e.target.checked })}
+            disabled={!isAdmin}
+          />
+          <span>
+            <span className="block text-sm font-medium text-text-primary">{t.autoApplyNameRecon}</span>
+            <span className="block text-xs text-text-muted mt-0.5">{t.autoApplyNameReconHint}</span>
+          </span>
+        </label>
+
+        <label className="flex items-start gap-3 cursor-pointer">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 accent-[#57ACBF]"
+            checked={cfg.pruning_auto_apply}
+            onChange={(e) => setCfg({ ...cfg, pruning_auto_apply: e.target.checked })}
+            disabled={!isAdmin}
+          />
+          <span>
+            <span className="block text-sm font-medium text-text-primary">{t.autoApplyPruning}</span>
+            <span className="block text-xs text-text-muted mt-0.5">{t.autoApplyPruningHint}</span>
+          </span>
+        </label>
+      </div>
+
+      <div className="noc-card p-6 space-y-3">
+        <h3 className="label-caps text-noc-cyan">{t.autoApplyLastRun} — {t.autoApplyNameRecon}</h3>
+        {renderLastRun(cfg.last_name_recon_run, t.autoApplyUpdated)}
+      </div>
+
+      <div className="noc-card p-6 space-y-3">
+        <h3 className="label-caps text-noc-cyan">{t.autoApplyLastRun} — {t.autoApplyPruning}</h3>
+        {renderLastRun(cfg.last_pruning_run, t.autoApplyDeleted)}
       </div>
 
       {error && (

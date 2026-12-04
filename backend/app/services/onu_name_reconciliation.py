@@ -908,10 +908,15 @@ async def main() -> int:
     if not args.live:
         print(json.dumps({
             "onu_name_recon_interval_hours": INTERVAL_HOURS,
+            # Nilai env/default SAJA (dipakai sebagai seed saat baris DB
+            # pertama dibuat). Nilai EFEKTIF dibaca dari DB tiap siklus
+            # (Settings -> Otomatisasi) oleh scheduler, yang meneruskannya
+            # lewat flag --apply — subprocess tidak pernah apply dari env.
             "onu_name_recon_auto_apply": AUTO_APPLY,
             "onu_name_recon_max_per_olt": MAX_PER_OLT,
             "onu_name_recon_snapshot_fresh_hours": SNAPSHOT_FRESH_HOURS,
-            "note": "tambah --live untuk menjalankan siklus (dry-run default).",
+            "note": "tambah --live untuk menjalankan siklus (dry-run default). "
+                    "Nilai efektif auto-apply ada di DB (Settings -> Otomatisasi).",
         }, indent=2))
         return 0
 

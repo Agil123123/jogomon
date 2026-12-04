@@ -54,6 +54,15 @@ from app.schemas import (
     WS_OLT_STATUS,
 )
 from app.services.alarms import evaluate_olt_tree
+from app.services.auto_apply_config import (
+    KEY_NAME_RECON as _AUTO_APPLY_NAME_RECON,
+)
+from app.services.auto_apply_config import (
+    KEY_PRUNING as _AUTO_APPLY_PRUNING,
+)
+from app.services.auto_apply_config import (
+    get_effective_auto_apply as _get_db_auto_apply,
+)
 from app.services.auto_naming_config import (
     get_effective_config,
     get_or_create_config,
@@ -390,6 +399,25 @@ def _pruning_mark_run(returncode: int | None, error: str | None) -> None:
         logger.exception("Pruning ONU: gagal menulis file state")
 
 
+async def _auto_apply_enabled(key: str) -> bool:
+    """Baca satu toggle auto-apply dari DB (sumber kebenaran tunggal).
+
+    Dipanggil tiap siklus sebelum subprocess dijalankan — jadi perubahan
+    toggle di Settings langsung berlaku di siklus berikutnya tanpa restart.
+    Fail-closed: bila DB tidak bisa dibaca (belum termigrasi / DB down),
+    kembalikan False (dry-run), jangan pernah apply.
+    """
+    try:
+        async with async_session() as db:
+            return await _get_db_auto_apply(db, key)
+    except Exception:  # noqa: BLE001 — fail-closed ke dry-run
+        logger.warning(
+            "Auto-apply: gagal membaca toggle %r dari DB -> dry-run", key,
+            exc_info=True,
+        )
+        return False
+
+
 async def run_pruning_loop() -> None:
     """Loop pruning ONU otomatis. Berjalan sampai `stop_pruning()`.
 
@@ -420,11 +448,12 @@ async def stop_pruning() -> None:
 
 
 async def _run_pruning_subprocess() -> dict:
-    """Jalankan satu siklus pruning lewat subprocess. Tidak pernah raise."""
-    auto_apply = os.environ.get(
-        "ONU_PRUNE_AUTO_APPLY",
-        str(getattr(settings, "onu_prune_auto_apply", False)),
-    ).lower() in ("1", "true", "yes", "on")
+    """Jalankan satu siklus pruning lewat subprocess. Tidak pernah raise.
+
+    Keputusan apply dibaca dari DB tiap siklus (Settings -> Otomatisasi),
+    bukan env var — env var hanya seed awal saat baris DB pertama dibuat.
+    """
+    auto_apply = await _auto_apply_enabled(_AUTO_APPLY_PRUNING)
     cmd = [
         sys.executable,
         "-m",
@@ -587,11 +616,12 @@ async def stop_name_recon() -> None:
 
 
 async def _run_name_recon_subprocess() -> dict:
-    """Jalankan satu siklus rekonsiliasi nama lewat subprocess. Tidak pernah raise."""
-    auto_apply = os.environ.get(
-        "ONU_NAME_RECON_AUTO_APPLY",
-        str(getattr(settings, "onu_name_recon_auto_apply", False)),
-    ).lower() in ("1", "true", "yes", "on")
+    """Jalankan satu siklus rekonsiliasi nama lewat subprocess. Tidak pernah raise.
+
+    Keputusan apply dibaca dari DB tiap siklus (Settings -> Otomatisasi),
+    bukan env var — env var hanya seed awal saat baris DB pertama dibuat.
+    """
+    auto_apply = await _auto_apply_enabled(_AUTO_APPLY_NAME_RECON)
     cmd = [
         sys.executable,
         "-m",

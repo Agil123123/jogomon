@@ -15,9 +15,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models import PollingInterval
+from app.models import OnuNameReconRun, OnuPruningRun, PollingInterval
 from app.schemas import (
     ActionResult,
+    AutoApplyConfigOut,
+    AutoApplyConfigUpdate,
+    AutoApplyLastRunOut,
     AutoNamingConfigOut,
     AutoNamingConfigUpdate,
     PollingIntervalOut,
@@ -28,6 +31,7 @@ from app.schemas import (
     ThresholdUpdate,
 )
 from app.services.auth import AdminUser, CurrentUser
+from app.services.auto_apply_config import get_or_create_config as get_auto_apply_config
 from app.services.auto_naming_config import (
     get_or_create_config,
     save_broken_ips,
@@ -201,3 +205,67 @@ async def update_auto_naming(
     await db.refresh(row)
     logger.info("Konfigurasi auto-naming diperbarui: %s", data)
     return _auto_naming_out(row)
+
+
+# --------------------------------------------------------------------------
+# Otomatisasi terjadwal (toggle auto-apply rekonsiliasi nama + pruning)
+# --------------------------------------------------------------------------
+
+
+def _last_run_out(row) -> AutoApplyLastRunOut | None:
+    """Ringkasan run terakhir satu loop (None bila belum pernah jalan)."""
+    if row is None:
+        return None
+    return AutoApplyLastRunOut(
+        id=row.id,
+        started_at=row.started_at,
+        finished_at=row.finished_at,
+        dry_run=row.dry_run,
+        status=row.status,
+        total_updated=getattr(row, "total_updated", None),
+        total_deleted=getattr(row, "total_deleted", None),
+        total_candidates=row.total_candidates,
+        error=row.error,
+    )
+
+
+async def _auto_apply_out(db: AsyncSession) -> AutoApplyConfigOut:
+    """Bangun response: toggle DB + run terakhir tiap loop."""
+    row = await get_auto_apply_config(db)
+    last_recon = (
+        await db.execute(
+            select(OnuNameReconRun).order_by(OnuNameReconRun.started_at.desc()).limit(1)
+        )
+    ).scalar_one_or_none()
+    last_pruning = (
+        await db.execute(
+            select(OnuPruningRun).order_by(OnuPruningRun.started_at.desc()).limit(1)
+        )
+    ).scalar_one_or_none()
+    return AutoApplyConfigOut(
+        id=row.id,
+        name_recon_auto_apply=row.name_recon_auto_apply,
+        pruning_auto_apply=row.pruning_auto_apply,
+        updated_at=row.updated_at,
+        last_name_recon_run=_last_run_out(last_recon),
+        last_pruning_run=_last_run_out(last_pruning),
+    )
+
+
+@router.get("/auto-apply", response_model=AutoApplyConfigOut)
+async def read_auto_apply(db: DB, _: CurrentUser) -> AutoApplyConfigOut:
+    return await _auto_apply_out(db)
+
+
+@router.put("/auto-apply", response_model=AutoApplyConfigOut)
+async def update_auto_apply(
+    db: DB, _: AdminUser, payload: AutoApplyConfigUpdate
+) -> AutoApplyConfigOut:
+    row = await get_auto_apply_config(db)
+    data = payload.model_dump(exclude_unset=True)
+    for field, value in data.items():
+        setattr(row, field, value)
+    await db.commit()
+    await db.refresh(row)
+    logger.info("Konfigurasi auto-apply diperbarui: %s", data)
+    return await _auto_apply_out(db)

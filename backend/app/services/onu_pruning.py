@@ -1276,8 +1276,13 @@ async def main() -> int:
             "onu_prune_snapshot_fresh_hours": SNAPSHOT_FRESH_HOURS,
             "onu_prune_max_per_olt": MAX_PER_OLT,
             "onu_prune_interval_hours": INTERVAL_HOURS,
+            # Nilai env/default SAJA (dipakai sebagai seed saat baris DB
+            # pertama dibuat). Nilai EFEKTIF dibaca dari DB tiap siklus
+            # (Settings -> Otomatisasi) oleh scheduler, yang meneruskannya
+            # lewat flag --apply — subprocess tidak pernah apply dari env.
             "onu_prune_auto_apply": AUTO_APPLY,
-            "note": "tambah --live untuk menjalankan siklus (dry-run default).",
+            "note": "tambah --live untuk menjalankan siklus (dry-run default). "
+                    "Nilai efektif auto-apply ada di DB (Settings -> Otomatisasi).",
         }, indent=2))
         return 0
 

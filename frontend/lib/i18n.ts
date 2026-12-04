@@ -206,6 +206,20 @@ export interface Translations {
   autoNamingSnapshotStale: string;
   autoNamingSaveBroken: string;
   autoNamingWarning: string;
+  tabAutoApply: string;
+  autoApplyTitle: string;
+  autoApplySubtitle: string;
+  autoApplyNameRecon: string;
+  autoApplyNameReconHint: string;
+  autoApplyPruning: string;
+  autoApplyPruningHint: string;
+  autoApplyLastRun: string;
+  autoApplyNeverRun: string;
+  autoApplyDryRun: string;
+  autoApplyApplied: string;
+  autoApplyUpdated: string;
+  autoApplyDeleted: string;
+  autoApplyCandidates: string;
   userManagementTitle: string;
   userManagementSubtitle: string;
   userListTitle: string;
@@ -601,6 +615,20 @@ const idTranslations: Translations = {
   autoNamingSnapshotStale: 'Basi/hilang',
   autoNamingSaveBroken: 'OLT yang save-nya gagal (penamaan otomatis dimatikan untuk OLT ini)',
   autoNamingWarning: 'Perhatian: mengaktifkan fitur ini akan mengubah nama ONU di OLT secara otomatis. Jalankan pilot di satu OLT dulu dan periksa hasilnya sebelum mengaktifkan untuk seluruh fleet.',
+  tabAutoApply: 'Otomatisasi',
+  autoApplyTitle: 'Otomatisasi Terjadwal',
+  autoApplySubtitle: 'Saklar auto-apply untuk dua loop terjadwal. Perubahan langsung berlaku di siklus berikutnya — tidak perlu restart backend.',
+  autoApplyNameRecon: 'Rekonsiliasi nama otomatis',
+  autoApplyNameReconHint: 'Kalau aktif, setiap 6 jam nama lengkap dari web perangkat disalin ke database. Tidak mengubah perangkat.',
+  autoApplyPruning: 'Pruning otomatis',
+  autoApplyPruningHint: 'Kalau aktif, setiap 1 jam baris ONU yang sudah tidak ada di perangkat dihapus dari database (dengan backup).',
+  autoApplyLastRun: 'Siklus terakhir',
+  autoApplyNeverRun: 'Belum pernah jalan',
+  autoApplyDryRun: 'Dry-run (tidak ada yang diubah)',
+  autoApplyApplied: 'Apply',
+  autoApplyUpdated: 'nama diperbarui',
+  autoApplyDeleted: 'baris dihapus',
+  autoApplyCandidates: 'kandidat',
   userManagementTitle: 'Kelola Pengguna',
   userManagementSubtitle: 'Tambah atau hapus akun yang bisa login ke {app}. Hanya admin yang bisa mengelola pengguna.',
   userListTitle: 'Pengguna Saat Ini',
@@ -993,6 +1021,20 @@ const enTranslations: Translations = {
   autoNamingSnapshotStale: 'Stale/missing',
   autoNamingSaveBroken: 'OLTs whose save failed (auto-naming disabled for these OLTs)',
   autoNamingWarning: 'Warning: enabling this will automatically change ONU names on the OLTs. Pilot it on one OLT first and review the results before enabling it fleet-wide.',
+  tabAutoApply: 'Automation',
+  autoApplyTitle: 'Scheduled Automation',
+  autoApplySubtitle: 'Auto-apply switches for the two scheduled loops. Changes take effect at the next cycle — no backend restart needed.',
+  autoApplyNameRecon: 'Automatic name reconciliation',
+  autoApplyNameReconHint: 'When enabled, every 6 hours full names from the device web UI are copied into the database. The devices are not changed.',
+  autoApplyPruning: 'Automatic pruning',
+  autoApplyPruningHint: 'When enabled, every 1 hour ONU rows that no longer exist on the devices are deleted from the database (with backup).',
+  autoApplyLastRun: 'Last cycle',
+  autoApplyNeverRun: 'Never ran',
+  autoApplyDryRun: 'Dry-run (nothing changed)',
+  autoApplyApplied: 'Apply',
+  autoApplyUpdated: 'names updated',
+  autoApplyDeleted: 'rows deleted',
+  autoApplyCandidates: 'candidates',
   userManagementTitle: 'Manage Users',
   userManagementSubtitle: 'Add or remove accounts that can log in to {app}. Only admins can manage users.',
   userListTitle: 'Current Users',

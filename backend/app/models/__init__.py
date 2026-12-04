@@ -973,6 +973,36 @@ class OnuNameReconAudit(Base):
         Index("ix_name_recon_audit_olt", "olt_id"),
     )
 
+
+# --- Toggle auto-apply terjadwal (disisipkan sebelum __all__ di app/models/__init__.py) ---
+
+
+class AutoApplyConfig(TimestampMixin, Base):
+    """Saklar auto-apply loop terjadwal: rekonsiliasi nama + pruning. Singleton.
+
+    Sumber kebenaran TUNGGAL sesudah seeding pertama. Baris dibuat saat
+    pertama kali dibaca, dengan nilai awal dari env var (bila disetel) atau
+    default kode (False = dry-run saja). Mengubah toggle di Settings
+    memperbarui baris ini — tidak perlu restart backend, tidak perlu edit
+    env var. Loop terjadwal membaca baris ini tiap siklus (bukan env var).
+
+    Env var HANYA seed awal (sekali, saat baris belum ada):
+    - ONU_NAME_RECON_AUTO_APPLY -> name_recon_auto_apply
+    - ONU_PRUNE_AUTO_APPLY -> pruning_auto_apply
+    Menghapus env var sesudah seeding TIDAK mengubah nilai DB.
+    """
+
+    __tablename__ = "auto_apply_config"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name_recon_auto_apply: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
+    pruning_auto_apply: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )
+
+
 __all__ = [
     "UNGROUPED",
     "OLT",
@@ -995,6 +1025,7 @@ __all__ = [
     "OnuPruningAudit",
     "OnuNameReconRun",
     "OnuNameReconAudit",
+    "AutoApplyConfig",
     "DeviceStatus",
     "PortStatus",
     "AlarmSeverity",
