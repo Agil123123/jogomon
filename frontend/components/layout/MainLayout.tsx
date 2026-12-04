@@ -103,22 +103,9 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
         ))}
       </div>
 
-      <div className="fixed right-4 top-4 z-[100] flex w-[min(92vw,400px)] flex-col gap-3" aria-live="assertive">
-        {toasts.map((toast) => (
-          <div key={toast.key} className="rounded-lg border border-noc-rose/50 bg-surface-1 p-4 shadow-2xl shadow-black/40" role="alert">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="font-mono text-xs font-bold uppercase tracking-wider text-noc-rose">ONU TERPUTUS</div>
-                <div className="mt-1 break-words font-semibold text-text-primary">{toast.onu_name || toast.onu_serial || 'ONU tidak dikenal'}</div>
-                <div className="mt-1 text-xs text-text-secondary">{toast.olt_name || 'OLT'}{toast.pon_label ? ` · PON ${toast.pon_label}` : ''}</div>
-                {toast.onu_name && toast.onu_serial && <div className="mt-1 break-all font-mono text-[0.65rem] text-text-muted">{toast.onu_serial}</div>}
-              </div>
-              <button type="button" onClick={() => setToasts((current) => current.filter((item) => item.key !== toast.key))} className="text-text-muted hover:text-text-primary" aria-label="Tutup notifikasi">×</button>
-            </div>
-          </div>
-        ))}
-      </div>
-
+      {/* Polish #22: container toast kedua (duplikat identik) dihapus — satu
+          alarm dirender dua kali (toast ganda). Satu container, satu toast
+          per aksi. Feedback "Disalin" ditangani per-tombol di oltdetail. */}
       {/* Sidebar */}
       <Sidebar isOpen={sidebarOpen} onClose={closeSidebar} />
 

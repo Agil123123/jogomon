@@ -406,7 +406,10 @@ export default function OLTInventoryPage() {
                                         <th scope="col">{t.colUptime}</th>
                                         <th scope="col">{t.colAlarms}</th>
                                         <th scope="col">{t.colLastPoll}</th>
-                                        <th scope="col" className="text-right">{t.colAction}</th>
+                                        {/* Polish #18: kolom AKSI sticky kanan — selalu terlihat
+                                            tanpa scroll horizontal (13 kolom tidak muat 1920px).
+                                            bg + shadow kiri supaya isi yang terscroll tidak tembus. */}
+                                        <th scope="col" className="sticky right-0 z-10 text-right shadow-[-6px_0_8px_-6px_rgba(0,0,0,0.6)]">{t.colAction}</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -501,7 +504,7 @@ export default function OLTInventoryPage() {
                                                 )}
                                             </td>
                                             <td className="font-mono text-xs text-text-muted">{timeAgo(olt.last_poll)}</td>
-                                            <td className="text-right">
+                                            <td className="sticky right-0 bg-[var(--color-surface-base)] text-right shadow-[-6px_0_8px_-6px_rgba(0,0,0,0.6)]">
                                                 <div className="flex items-center justify-end gap-1.5">
                                                     <Link href={`/olt/${olt.id}`} className="btn-ghost px-2.5 py-1 text-xs text-noc-cyan">
                                                         {t.btnDetail} →

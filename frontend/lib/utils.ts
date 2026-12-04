@@ -132,6 +132,117 @@ export function getBadgeClass(value: string): string {
 }
 
 /**
+ * Format tanggal konsisten DD/MM/YYYY (locale id-ID) — polish #12.
+ * Dipakai seluruh aplikasi; jangan pakai toLocaleDateString() tanpa locale
+ * (default en-US -> M/D/Y ambigu, "4/12/2026" bisa dibaca 12 April).
+ * Mengembalikan "—" untuk tanggal kosong/tidak valid.
+ */
+export function formatDateId(dateStr: string | Date | null | undefined): string {
+  if (!dateStr) return '—';
+  const d = dateStr instanceof Date ? dateStr : new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
+
+/**
+ * Format tanggal + jam konsisten DD/MM/YYYY HH:mm (locale id-ID) — polish #12.
+ * Contoh: "04/12/2026 10:24".
+ */
+export function formatDateTimeId(dateStr: string | Date | null | undefined): string {
+  if (!dateStr) return '—';
+  const d = dateStr instanceof Date ? dateStr : new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+/**
+ * Decode entitas HTML di nama pelanggan — polish #14.
+ * Perangkat HSGQ/HIOSO menyimpan apostrof sebagai "&#039;" (dan varian
+ * lain), mis. "FINA NI&#039;MAH". Decode di lapisan tampil; JANGAN tulis
+ * balik ke DB (poll berikutnya menimpa dari CLI perangkat).
+ * Menangani juga entitas yang terpotong di tengah ("FINA NI&#0...").
+ */
+export function decodeHtmlEntities(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const entityMap: Record<string, string> = {
+    '&#039;': "'",
+    '&#39;': "'",
+    '&apos;': "'",
+    '&quot;': '"',
+    '&#34;': '"',
+    '&amp;': '&',
+    '&#38;': '&',
+    '&lt;': '<',
+    '&#60;': '<',
+    '&gt;': '>',
+    '&#62;': '>',
+    '&nbsp;': ' ',
+  };
+  let out = raw;
+  // Entitas lengkap dulu (&#039; dll).
+  out = out.replace(/&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, (m) => {
+    if (entityMap[m]) return entityMap[m];
+    const dec = m.match(/^&#(\d+);$/);
+    if (dec) return String.fromCharCode(Number(dec[1]));
+    const hex = m.match(/^&#x([0-9a-fA-F]+);$/);
+    if (hex) return String.fromCharCode(parseInt(hex[1], 16));
+    return m;
+  });
+  // Entitas terpotong di akhir string ("FINA NI&#0" / "FARIH NU&#03"):
+  // buang sisa "&..." yang tidak lengkap — itu potongan entitas, bukan nama.
+  out = out.replace(/&(#\d*|#x[0-9a-fA-F]*|[a-zA-Z]*)$/, '');
+  return out;
+}
+
+/**
+ * Petakan pesan error mentah auto-naming ke Bahasa Indonesia yang dimengerti
+ * NOC — polish #13. Pesan mentah tetap disimpan di tooltip/detail.
+ * "code 1" (HSGQ), "code 21" (HIOSO), "code 2" (VSOL) adalah kode SUKSES
+ * penyimpanan, bukan error — jangan tampilkan sebagai error.
+ */
+export function friendlyNamingError(raw: string | null | undefined): string {
+  if (!raw) return '—';
+  const s = raw.toLowerCase();
+  if (s.includes('onutable array not found'))
+    return 'Gagal verifikasi: daftar ONU tidak ditemukan di halaman OLT';
+  if (s.includes('list fetch failed') || s.includes('onuall fetch failed'))
+    return 'Gagal verifikasi: daftar ONU dari OLT tidak bisa diambil';
+  if (s.includes('failed-verify'))
+    return 'Gagal verifikasi: nama baru tidak terkonfirmasi di perangkat';
+  if (s.includes('rename failed') || s.includes('save failed'))
+    return 'Gagal menyimpan nama ke perangkat';
+  if (s.includes('http none') || s.includes('connection') || s.includes('timeout'))
+    return 'Gagal terhubung ke OLT saat verifikasi';
+  if (s.includes('rekonstruksi dari dry-run'))
+    return 'Data hasil rekonstruksi dari dry-run (bukan rename live)';
+  return raw;
+}
+
+/**
+ * Label ramah untuk kode save perangkat — polish #13.
+ * 1 = HSGQ, 21 = HIOSO, 2 = VSOL: semuanya SUKSES (bukan error).
+ */
+export function friendlySaveCode(code: number | null | undefined, vendor?: string | null): string {
+  if (code === null || code === undefined) return '—';
+  if (code === 1) return 'Tersimpan (kode 1 — HSGQ)';
+  if (code === 21) return 'Tersimpan (kode 21 — HIOSO)';
+  if (code === 2) return 'Tersimpan (kode 2 — VSOL)';
+  if (code === 0) return 'Tersimpan (kode 0)';
+  return `Kode ${code}${vendor ? ` — ${vendor}` : ''} (periksa manual)`;
+}
+
+/**
  * Label manusiawi untuk alasan disconnect ONU (dari `show alarm-history`).
  * Dying Gasp = ONU sempat kirim sinyal mati (listrik pelanggan padam);
  * Laser Out = sinyal hilang tanpa dying gasp (kabel putus / redaman).

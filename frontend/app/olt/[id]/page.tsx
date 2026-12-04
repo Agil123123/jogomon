@@ -13,12 +13,23 @@ import { OLTEditModal } from '@/components/olt/OLTEditModal';
 import {
   cn, formatDbm, formatPercent, formatTemp, formatUptime, formatTraffic,
   timeAgo, getBeaconClass, classifyRxPower, getRxColor, disconnectReasonLabel,
+  decodeHtmlEntities,
 } from '@/lib/utils';
 import type { OLTDetail, ONUDetail } from '@/lib/mock-data';
 
-function copySerial(text: string) {
-  if (!text) return;
-  navigator.clipboard.writeText(text).catch(()=>{});
+// Polish #22: salin dengan feedback per-tombol ("✓ Disalin" ~2 detik).
+// copySerial modul-level diganti copyWithFeedback di dalam komponen.
+function useCopyFeedback() {
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyWithFeedback = (key: string, text: string) => {
+    if (!text) return;
+    navigator.clipboard.writeText(text).catch(() => {});
+    setCopiedKey(key);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setCopiedKey(null), 2000);
+  };
+  return { copiedKey, copyWithFeedback };
 }
 
 // A3 (Remote OLT): IP privat (RFC1918) — browser hanya bisa membuka web UI
@@ -56,6 +67,8 @@ export default function OLTDetailPage() {
   const [menuAnchor, setMenuAnchor] = useState<{ top: number; left: number; ponId: string; onu: ONUDetail } | null>(null);
   const [rebootBusy, setRebootBusy] = useState<string | null>(null);
   const [onuActionMsg, setOnuActionMsg] = useState<string | null>(null);
+  // Polish #22: feedback salin per-tombol.
+  const { copiedKey, copyWithFeedback } = useCopyFeedback();
 
   useEffect(() => { hydrate(); }, [hydrate]);
 
@@ -162,10 +175,16 @@ export default function OLTDetailPage() {
 
   // Dropdown aksi ONU — buka menu di posisi tombol (fixed, tidak terpotong
   // scroll tabel); buka ke atas bila ruang di bawah tidak cukup.
+  // Polish #23: flip juga bila menu melewati BAWAH section PON yang sedang
+  // dibuka (bukan cuma viewport) — menu baris terakhir menutupi header
+  // PON berikutnya. Section ditandai [data-pon-section].
   const openMenu = (e: React.MouseEvent<HTMLButtonElement>, ponId: string, onu: ONUDetail) => {
     const r = e.currentTarget.getBoundingClientRect();
     const menuH = 124;
-    const top = (r.bottom + menuH > window.innerHeight) ? Math.max(8, r.top - menuH - 4) : r.bottom + 4;
+    const section = e.currentTarget.closest('[data-pon-section]');
+    const sectionBottom = section ? section.getBoundingClientRect().bottom : window.innerHeight;
+    const limit = Math.min(window.innerHeight, sectionBottom);
+    const top = (r.bottom + menuH > limit) ? Math.max(8, r.top - menuH - 4) : r.bottom + 4;
     setMenuAnchor({ top, left: Math.max(8, r.right - 144), ponId, onu });
     setOnuActionMsg(null);
   };
@@ -389,14 +408,14 @@ export default function OLTDetailPage() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-text-muted w-14">Web UI:</span>
               <a href={webUrl} target="_blank" rel="noopener noreferrer" className="font-mono text-sm text-noc-cyan hover:underline break-all">{webUrl}</a>
-              <button onClick={() => copySerial(webUrl)} className="shrink-0 px-2 py-1 text-[0.68rem] rounded border border-white/10 bg-white/[0.03] text-text-secondary hover:text-noc-cyan transition-colors" title="Salin URL web">Salin</button>
+              <button onClick={() => copyWithFeedback('web', webUrl)} className="shrink-0 px-2 py-1 text-[0.68rem] rounded border border-white/10 bg-white/[0.03] text-text-secondary hover:text-noc-cyan transition-colors" title="Salin URL web">{copiedKey === 'web' ? '✓ Disalin' : 'Salin'}</button>
               <a href={webUrl} target="_blank" rel="noopener noreferrer" className="btn-secondary !h-8 !px-4">Buka Web OLT</a>
             </div>
             {olt.ssh_enabled && (
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs text-text-muted w-14">SSH:</span>
                 <code className="font-mono text-xs text-text-secondary bg-white/[0.03] px-2 py-1 rounded border border-white/[0.06] break-all">{sshCmd}</code>
-                <button onClick={() => copySerial(sshCmd)} className="shrink-0 px-2 py-1 text-[0.68rem] rounded border border-white/10 bg-white/[0.03] text-text-secondary hover:text-noc-cyan transition-colors" title="Salin perintah SSH">Salin</button>
+                <button onClick={() => copyWithFeedback('ssh', sshCmd)} className="shrink-0 px-2 py-1 text-[0.68rem] rounded border border-white/10 bg-white/[0.03] text-text-secondary hover:text-noc-cyan transition-colors" title="Salin perintah SSH">{copiedKey === 'ssh' ? '✓ Disalin' : 'Salin'}</button>
               </div>
             )}
             {olt.telnet_enabled && (
@@ -408,7 +427,7 @@ export default function OLTDetailPage() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-text-muted w-14">IP:</span>
               <span className="font-mono text-xs text-text-secondary">{olt.ip_address}</span>
-              <button onClick={() => copySerial(olt.ip_address)} className="shrink-0 px-2 py-1 text-[0.68rem] rounded border border-white/10 bg-white/[0.03] text-text-secondary hover:text-noc-cyan transition-colors" title="Salin IP">Salin IP</button>
+              <button onClick={() => copyWithFeedback('ip', olt.ip_address)} className="shrink-0 px-2 py-1 text-[0.68rem] rounded border border-white/10 bg-white/[0.03] text-text-secondary hover:text-noc-cyan transition-colors" title="Salin IP">{copiedKey === 'ip' ? '✓ Disalin' : 'Salin IP'}</button>
             </div>
             {isPrivateIp(olt.ip_address) && (
               <p className="text-[0.72rem] text-text-muted">IP ini privat — pastikan perangkat Anda terhubung ke jaringan kantor/VPN agar bisa dibuka.</p>
@@ -433,7 +452,7 @@ export default function OLTDetailPage() {
 
           <div className="divide-y divide-white/[0.04]">
             {olt.pons.map((pon) => (
-              <div key={pon.id}>
+              <div key={pon.id} data-pon-section>
                 {/* PON row button */}
                 <button
                   onClick={() => togglePon(pon.id)}
@@ -535,7 +554,10 @@ export default function OLTDetailPage() {
                               <th className="!bg-surface-dim">{t.colRxPower}</th>
                               <th className="!bg-surface-dim">{t.colTxPower}</th>
                               <th className="!bg-surface-dim">{t.colOnuTraffic}</th>
-                              <th className="!bg-surface-dim">{t.colDistance}</th>
+                              {/* Polish #19(a): kolom JARAK disembunyikan bila tidak ada
+                                  ONU di PON ini yang punya data jarak (HSGQ tidak
+                                  menyediakan jarak; VSOL/HIOSO/C-Data punya). */}
+                              {((onus[pon.id] || []).some((o) => o.distance != null)) && <th className="!bg-surface-dim">{t.colDistance}</th>}
                               <th className="!bg-surface-dim">{t.colLastSeen}</th>
                               {user?.role === 'admin' && <th className="!bg-surface-dim">Aksi</th>}
                             </tr>
@@ -555,10 +577,10 @@ export default function OLTDetailPage() {
                                   <td className="text-text-primary font-semibold font-mono text-xs">{onu.onu_id}</td>
                                   <td className="min-w-[260px] max-w-[360px]">
                                     <div className="flex flex-col gap-0.5">
-                                      <span className={cn('font-medium text-[0.78rem] leading-tight break-words whitespace-normal', onu.name ? 'text-text-primary' : 'text-text-muted italic')} title={onu.name || ''}>{onu.name || '— tanpa nama'}</span>
+                                      <span className={cn('font-medium text-[0.78rem] leading-tight break-words whitespace-normal', onu.name ? 'text-text-primary' : 'text-text-muted italic')} title={decodeHtmlEntities(onu.name) || ''}>{decodeHtmlEntities(onu.name) || '— tanpa nama'}</span>
                                       <span className="flex items-center gap-1.5">
                                         <span className="font-mono text-[0.68rem] text-text-secondary break-all whitespace-normal" title={onu.serial_number || ''}>{onu.serial_number || '—'}</span>
-                                        {onu.serial_number && (<button onClick={()=> copySerial(onu.serial_number!)} className="shrink-0 p-0.5 rounded hover:bg-white/10 text-text-muted hover:text-noc-cyan transition-colors" title="Salin serial" aria-label="Salin serial"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v3"/></svg></button>)}
+                                        {onu.serial_number && (<button onClick={()=> copyWithFeedback(`serial:${onu.id}`, onu.serial_number!)} className="shrink-0 p-0.5 rounded hover:bg-white/10 text-text-muted hover:text-noc-cyan transition-colors" title={copiedKey === `serial:${onu.id}` ? 'Disalin!' : 'Salin serial'} aria-label="Salin serial">{copiedKey === `serial:${onu.id}` ? (<span className="font-mono text-[0.68rem] font-bold text-noc-emerald">✓</span>) : (<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v3"/></svg>)}</button>)}
                                       </span>
                                     </div>
                                   </td>
@@ -573,6 +595,15 @@ export default function OLTDetailPage() {
                                           Tidak terlihat di snapshot live{onu.last_seen_live ? ` · ${timeAgo(onu.last_seen_live)}` : ''}
                                         </span>
                                       )}
+                                      {/* Polish #20: duplikat serial — baris stale yang serial-nya
+                                          sama dengan baris live (ONU terdaftar ulang dengan
+                                          nomor ONU baru). Bukan dihapus (Sraten dikecualikan
+                                          dari pruning) — ditandai di tampilan. */}
+                                      {onu.duplicate_of_onu_id && (
+                                        <span className="badge-warning" title={`Serial ${onu.serial_number} juga terdaftar sebagai ONU ${onu.duplicate_of_onu_id} (baris live). ONU ini terdaftar ulang dengan nomor ONU baru; baris lama ditahan, bukan dihapus.`}>
+                                          Duplikat dari ONU {onu.duplicate_of_onu_id}
+                                        </span>
+                                      )}
                                     </span>
                                   </td>
                                   <td><span className={cn('inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-mono font-semibold', rxBadge)} title={rxClass}><span className="w-1.5 h-1.5 rounded-full shrink-0" style={{background: rxColor}} />{formatDbm(onu.rx_power)}</span></td>
@@ -580,16 +611,28 @@ export default function OLTDetailPage() {
                                   {/* ONU Traffic */}
                                   <td className="font-mono text-xs">
                                     {onu.status === 'online' ? (
-                                      <span>
-                                        <span className="text-noc-cyan font-medium">↓ {formatTraffic(onu.traffic_in_mbps)}</span>
-                                        <span className="text-text-muted mx-1">/</span>
-                                        <span className="text-noc-emerald font-medium">↑ {formatTraffic(onu.traffic_out_mbps)}</span>
-                                      </span>
+                                      onu.traffic_in_mbps == null && onu.traffic_out_mbps == null ? (
+                                        // Polish #19(b): "↓ —/↑ —" tanpa penjelasan.
+                                        // Non-HSGQ memang tidak punya counter per-ONU (by design);
+                                        // HSGQ online tanpa trafik = counter belum terbaca.
+                                        <span
+                                          className="text-text-muted"
+                                          title={olt.vendor?.startsWith('HSGQ')
+                                            ? 'Trafik per-ONU belum terbaca untuk ONU ini (counter SNMP belum ter-polling)'
+                                            : 'Trafik per-ONU tidak tersedia untuk perangkat ini — hanya OLT HSGQ yang punya counter per-ONU'}
+                                        >—</span>
+                                      ) : (
+                                        <span>
+                                          <span className="text-noc-cyan font-medium">↓ {formatTraffic(onu.traffic_in_mbps)}</span>
+                                          <span className="text-text-muted mx-1">/</span>
+                                          <span className="text-noc-emerald font-medium">↑ {formatTraffic(onu.traffic_out_mbps)}</span>
+                                        </span>
+                                      )
                                     ) : (
                                       <span className="text-text-muted">—</span>
                                     )}
                                   </td>
-                                  <td className="text-text-secondary font-mono text-xs">{onu.distance !== null ? `${onu.distance} m` : '—'}</td>
+                                  {((onus[pon.id] || []).some((o) => o.distance != null)) && <td className="text-text-secondary font-mono text-xs">{onu.distance !== null ? `${onu.distance} m` : '—'}</td>}
                                   <td className="text-text-muted font-mono text-xs">{timeAgo(onu.last_seen)}</td>
                                   {user?.role === 'admin' && (
                                     <td>

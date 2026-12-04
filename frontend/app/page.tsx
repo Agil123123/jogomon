@@ -319,7 +319,13 @@ export default function DashboardPage() {
                   {worstONUs.slice(0, 7).map((onu) => (
                     <li key={onu.id} className="flex items-center justify-between gap-3">
                       <p className="section-subtitle truncate font-mono">
-                        {onu.name || onu.serial_number} · {onu.olt_name} PON {onu.pon_label}
+                        {/* Polish #9: OLT + PON dipisah span eksplisit — jangan
+                            gabung satu string, "PWRJPON0/2" menempel tanpa spasi. */}
+                        <span>{onu.name || onu.serial_number}</span>
+                        {' · '}
+                        <span>{onu.olt_name}</span>
+                        {' · '}
+                        <span className="whitespace-nowrap">PON {onu.pon_label}</span>
                       </p>
                       <span className="flex-shrink-0 font-mono text-lg font-bold text-noc-rose tabular-nums">
                         {formatDbm(onu.rx_power)}

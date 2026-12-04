@@ -394,9 +394,52 @@ async def list_pon_onus(
             disconnect_reason=o.disconnect_reason or reasons.get(o.id),
             last_seen_live=o.last_seen_live,
             is_stale=is_onu_stale(o, now),
+            duplicate_of_onu_id=duplicate_of_map(onus, now).get(o.id),
         )
         for o in onus
     ]
+
+
+def duplicate_of_map(
+    onus: list[ONU], now: datetime
+) -> dict[uuid.UUID, str]:
+    """Peta onu.id → nomor ONU live untuk baris duplikat serial (polish #20).
+
+    Satu serial yang sama bisa muncul 2x di PON yang sama — satu baris live
+    (nama asli, last_seen_live segar) + satu baris stale (placeholder,
+    last_seen_live tua). Itu terjadi bila ONU terdaftar ulang dengan nomor
+    ONU berbeda (mis. Sraten pasca snapshot beku); upsert berkey
+    (pon_id, onu_id) tidak bisa menggabungkan keduanya. Baris stale TIDAK
+    dihapus di sini (Sraten dikecualikan dari pruning selamanya) — tapi
+    ditandai supaya frontend bisa menjelaskan "Duplikat serial ONU <n>
+    (masih aktif)". Hanya baris STALE yang serialnya juga dimiliki baris
+    segar di PON yang sama yang ditandai; bila semua baris dengan serial
+    itu stale (tidak ada yang live), tidak ada yang ditandai.
+    """
+    stale_flags = {o.id: is_onu_stale(o, now) for o in onus}
+    by_serial: dict[str, list[ONU]] = {}
+    for o in onus:
+        if o.serial_number:
+            by_serial.setdefault(o.serial_number, []).append(o)
+
+    def _live_key(o: ONU) -> datetime:
+        ref = o.last_seen_live or o.created_at
+        if ref is None:
+            return datetime.min.replace(tzinfo=timezone.utc)
+        return ref if ref.tzinfo is not None else ref.replace(tzinfo=timezone.utc)
+
+    duplicate_of: dict[uuid.UUID, str] = {}
+    for group in by_serial.values():
+        if len(group) < 2:
+            continue
+        fresh = [o for o in group if not stale_flags[o.id]]
+        if not fresh:
+            continue
+        live = max(fresh, key=_live_key)
+        for o in group:
+            if stale_flags[o.id]:
+                duplicate_of[o.id] = str(live.onu_id)
+    return duplicate_of
 
 
 def is_onu_stale(

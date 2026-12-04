@@ -97,6 +97,10 @@ export interface ONUDetail {
   // pruning) — baris akan dihapus otomatis oleh deleter bila tetap
   // tidak muncul. Frontend menandainya dengan badge.
   is_stale?: boolean;
+  // Polish #20: nomor ONU dari baris LIVE yang serial-nya sama (mis. "20")
+  // — baris ini adalah duplikat stale (ONU terdaftar ulang dengan onu_id
+  // baru). Backend: `duplicate_of_onu_id` di /api/olts/{id}/pons/{pon_id}.
+  duplicate_of_onu_id?: string | null;
 }
 
 export interface Alarm {

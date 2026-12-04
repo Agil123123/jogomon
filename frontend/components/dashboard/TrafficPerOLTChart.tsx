@@ -10,7 +10,10 @@ import type { OLTSummary } from '@/lib/mock-data';
  *  Green is NOT used for traffic (green = normal status only). */
 /** Short display name for the Y axis — the full OLT name never fits in
  *  150-170px and Recharts was mangling it mid-word ("OLT DIST JLPEMU",
- *  "OLT DISTSRATEN-..."). Full name stays in the tooltip + title (fix1). */
+ *  "OLT DISTSRATEN-..."). Full name stays in the tooltip + title (fix1).
+ *  Polish #8: potongan HARUS unik antar OLT — "BULUS AYAMPUTIH…" vs
+ *  "BULUS ARAH AYAM…" tidak bisa dibedakan. Bila dua nama bertabrakan
+ *  setelah dipotong, pakai nama lengkap tanpa prefix (tanpa elipsis). */
 function shortOltName(name: string): string {
   let s = name.replace(/^OLT[ -]?DIST[ -]?/i, '').replace(/^OLT[ -]?/i, '').trim();
   if (s.length <= 20) return s;
@@ -19,10 +22,37 @@ function shortOltName(name: string): string {
   return `${head}…`;
 }
 
+/** Buat nama pendek yang dijamin unik: tabrakan dipanjangkan sampai penuh. */
+function uniqueShortNames(names: string[]): Map<string, string> {
+  const shorts = names.map(shortOltName);
+  const counts = new Map<string, number>();
+  for (const s of shorts) counts.set(s, (counts.get(s) ?? 0) + 1);
+  const out = new Map<string, string>();
+  for (let i = 0; i < names.length; i++) {
+    if ((counts.get(shorts[i]) ?? 0) <= 1) {
+      out.set(names[i], shorts[i]);
+    } else {
+      // Tabrakan: pakai nama lengkap tanpa prefix (masih muat di YAxis 175px
+      // untuk nama ~25 karakter; tooltip tetap menampilkan nama penuh).
+      out.set(names[i], names[i].replace(/^OLT[ -]?DIST[ -]?/i, '').replace(/^OLT[ -]?/i, '').trim());
+    }
+  }
+  return out;
+}
+
+/** Format tick sumbu-X (Gbps) — polish #8: format lama membulatkan ke
+ *  1 desimal sehingga tick berbeda jadi label sama ("0,1 G" dua kali).
+ *  2 desimal + buang nol akhir: 0.05 -> "0,05", 0.1 -> "0,1", 1 -> "1". */
+export function formatGbpsTick(v: number): string {
+  const s = v.toFixed(2).replace(/\.?0+$/, '');
+  return s.replace('.', ',');
+}
+
 export function TrafficPerOLTChart({ data }: { data: OLTSummary[] }) {
+  const uniq = uniqueShortNames(data.map((o) => o.name));
   const rows = [...data]
     .map((o) => ({
-      name: shortOltName(o.name),
+      name: uniq.get(o.name) ?? shortOltName(o.name),
       fullName: o.name,
       down: parseFloat((o.traffic_in_mbps / 1000).toFixed(2)),
       up: parseFloat((o.traffic_out_mbps / 1000).toFixed(2)),
@@ -47,7 +77,7 @@ export function TrafficPerOLTChart({ data }: { data: OLTSummary[] }) {
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={rows} layout="vertical" margin={{ top: 8, right: 32, bottom: 0, left: 0 }}>
               <CartesianGrid strokeDasharray="2 6" stroke="rgba(148,163,184,0.16)" horizontal={false} />
-              <XAxis type="number" tick={{ fill: 'var(--color-text-secondary)', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" tickFormatter={(v: number) => { const r = Math.round(v * 10) / 10; return Number.isInteger(r) ? String(r) : r.toFixed(1); }} />
+              <XAxis type="number" tick={{ fill: 'var(--color-text-secondary)', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" tickFormatter={formatGbpsTick} />
               <YAxis type="category" dataKey="name" width={175} interval={0} tick={{ fill: 'var(--color-text-secondary)', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} />
               <Tooltip
                 contentStyle={{ background: 'var(--color-surface-1)', border: '1px solid rgba(87,172,191,0.35)', borderRadius: '0.5rem', backdropFilter: 'blur(10px)' }}

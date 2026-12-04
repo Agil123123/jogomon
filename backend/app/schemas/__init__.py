@@ -527,6 +527,13 @@ class ONUDetailOut(ORMModel):
     # oleh deleter pruning bila tetap tidak muncul; frontend menandainya
     # dengan badge supaya selisih header-vs-daftar terlihat penyebabnya.
     is_stale: bool = False
+    # Polish #20 (4 Des 2026): nomor ONU (string) dari baris LIVE yang
+    # memakai serial yang sama di PON yang sama — hanya diisi bila baris
+    # ini STALE dan ada baris segar lain dengan serial yang sama (duplikat
+    # karena ONU terdaftar ulang dengan nomor berbeda; upsert berkey
+    # (pon_id, onu_id) tidak menggabungkan keduanya). None bila tidak ada
+    # duplikat. Frontend menampilkan "Duplikat serial ONU <n>".
+    duplicate_of_onu_id: str | None = None
 
     @field_validator("onu_id", mode="before")
     @classmethod

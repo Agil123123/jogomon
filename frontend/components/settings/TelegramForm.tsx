@@ -314,8 +314,13 @@ export function TelegramForm({ isAdmin }: Props) {
         <button
           type="button"
           onClick={handleTest}
-          disabled={!isAdmin || testing || !config.enabled}
+          // Polish #21(b): syarat sebenarnya = bot token + chat ID TERSIMPAN
+          // (backend send_test membaca config tersimpan di DB, dan TIDAK
+          // memeriksa `enabled`). Tombol tidak lagi terkunci oleh saklar
+          // notifikasi — tes boleh jalan walau notifikasi nonaktif.
+          disabled={!isAdmin || testing || !config.bot_token?.trim() || !config.chat_id?.trim()}
           className="btn-secondary !h-10 !px-5 font-mono text-xs flex items-center gap-2 border-[#229ED9]/40 text-[#229ED9] hover:bg-[#229ED9]/10 disabled:opacity-50"
+          title={(!config.bot_token?.trim() || !config.chat_id?.trim()) ? 'Isi bot token dan chat ID, lalu Simpan, untuk mengaktifkan tes notifikasi' : undefined}
         >
           {testing ? (
             <>
@@ -333,6 +338,13 @@ export function TelegramForm({ isAdmin }: Props) {
         </button>
 
         {!isAdmin && <p className="font-mono text-xs text-noc-amber mt-1">{t.adminNotice}</p>}
+        {/* Polish #21(b): syarat tes yang sebenarnya. */}
+        {isAdmin && (!config.bot_token?.trim() || !config.chat_id?.trim()) && (
+          <p className="font-mono text-xs text-text-muted mt-1">Tes notifikasi butuh bot token + chat ID yang sudah disimpan — isi keduanya lalu tekan Simpan. Notifikasi boleh tetap nonaktif saat tes.</p>
+        )}
+        {isAdmin && config.bot_token?.trim() && config.chat_id?.trim() && (
+          <p className="font-mono text-xs text-text-muted mt-1">Tes memakai konfigurasi yang tersimpan — simpan dulu bila baru mengubah token/chat ID.</p>
+        )}
       </div>
     </form>
   );

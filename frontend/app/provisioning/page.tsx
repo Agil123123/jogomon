@@ -18,6 +18,7 @@ import {
   type PreviewResult, type ApplyResult, type ProvisioningAuditRow,
 } from '@/lib/api';
 import { useTranslation } from '@/lib/i18n';
+import { formatDateTimeId } from '@/lib/utils';
 import { useRouter } from 'next/navigation';
 
 const resultClass: Record<string, string> = {
@@ -81,6 +82,56 @@ const emptyWizard: WizardState = {
   vlan: '', zone: '', isDefault: false,
 };
 
+/** Polish #17(b): Before/After sebagai tabel key-value, bukan JSON satu baris.
+ *  Objek bersarang (mis. rate: {down, up}) diratakan satu level. Baris yang
+ *  berubah ditandai; nilai kosong tampil "—". */
+function flattenConfig(obj: Record<string, unknown>, prefix = ''): [string, string][] {
+  const rows: [string, string][] = [];
+  for (const [k, v] of Object.entries(obj ?? {})) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+      rows.push(...flattenConfig(v as Record<string, unknown>, key));
+    } else if (Array.isArray(v)) {
+      rows.push([key, v.join(', ')]);
+    } else {
+      rows.push([key, v === null || v === undefined || v === '' ? '—' : String(v)]);
+    }
+  }
+  return rows;
+}
+
+function ConfigDiffTable({ before, after }: { before: Record<string, unknown>; after: Record<string, unknown> }) {
+  const b = new Map(flattenConfig(before));
+  const a = new Map(flattenConfig(after));
+  const keys = Array.from(new Set([...b.keys(), ...a.keys()])).sort();
+  if (!keys.length) return <span className="font-mono text-xs text-text-muted">(tidak ada perubahan — template kosong untuk ONU ini)</span>;
+  return (
+    <table className="w-full text-left font-mono text-xs">
+      <thead>
+        <tr className="text-text-muted">
+          <th className="py-1 pr-2 font-normal">Field</th>
+          <th className="py-1 pr-2 font-normal">Sebelum</th>
+          <th className="py-1 font-normal">Sesudah</th>
+        </tr>
+      </thead>
+      <tbody>
+        {keys.map((k) => {
+          const bv = b.get(k) ?? '—';
+          const av = a.get(k) ?? '—';
+          const changed = bv !== av;
+          return (
+            <tr key={k} className={changed ? 'text-text-primary' : 'text-text-muted'}>
+              <td className="py-1 pr-2">{k}</td>
+              <td className="py-1 pr-2">{bv}</td>
+              <td className="py-1">{changed ? <strong className="text-noc-cyan">{av}</strong> : av}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
 export default function ProvisioningPage() {
   const { isAuthenticated, hasHydrated, hydrate } = useAuthStore();
   const router = useRouter();
@@ -94,6 +145,11 @@ export default function ProvisioningPage() {
   // Wizard buat/edit preset
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardStep, setWizardStep] = useState(0);
+  // Polish #16: pola yang sama seperti wizard Tambah OLT di Settings
+  // (maxStep + goTo + step1Valid) — step pill 2/3/4 tidak bisa diklik
+  // sebelum langkah 1 valid (Nama terisi).
+  const [wizardMaxStep, setWizardMaxStep] = useState(0);
+  const [wizardNameTouched, setWizardNameTouched] = useState(false);
   const [wizard, setWizard] = useState<WizardState>(emptyWizard);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [wizardBusy, setWizardBusy] = useState(false);
@@ -159,10 +215,22 @@ export default function ProvisioningPage() {
   const selectedIds = Array.from(selected);
 
   // --- Wizard ---
+  const wizardStep1Valid = wizard.name.trim().length > 0;
+  const goToWizardStep = (i: number) => {
+    if (i <= wizardMaxStep) { setWizardStep(i); setWizardError(null); }
+  };
+  const nextWizardStep = () => {
+    const n = Math.min(wizardStep + 1, 3);
+    setWizardMaxStep(Math.max(wizardMaxStep, n));
+    setWizardStep(n);
+    setWizardError(null);
+  };
   const openCreateWizard = () => {
     setEditingId(null);
     setWizard(emptyWizard);
     setWizardStep(0);
+    setWizardMaxStep(0);
+    setWizardNameTouched(false);
     setWizardError(null);
     setWizardOpen(true);
   };
@@ -183,6 +251,9 @@ export default function ProvisioningPage() {
       isDefault: p.is_default,
     });
     setWizardStep(0);
+    // Edit preset yang sudah ada: Nama sudah terisi -> semua langkah terbuka.
+    setWizardMaxStep(3);
+    setWizardNameTouched(false);
     setWizardError(null);
     setWizardOpen(true);
   };
@@ -330,14 +401,18 @@ export default function ProvisioningPage() {
                   <button onClick={() => setWizardOpen(false)} className={btnCls}>Batal</button>
                 </div>
                 <div className="flex gap-2">
-                  {wizardSteps.map((s, i) => (
-                    <button key={s} onClick={() => setWizardStep(i)} className={`rounded-md border px-3 py-1 font-mono text-xs uppercase ${i === wizardStep ? 'border-noc-cyan/40 bg-noc-cyan/10 text-noc-cyan' : 'border-white/10 text-text-muted'}`}>{i + 1}. {s}</button>
-                  ))}
+                  {wizardSteps.map((s, i) => {
+                    const reachable = i <= wizardMaxStep;
+                    return (
+                      <button key={s} onClick={() => goToWizardStep(i)} disabled={!reachable} className={`rounded-md border px-3 py-1 font-mono text-xs uppercase ${i === wizardStep ? 'border-noc-cyan/40 bg-noc-cyan/10 text-noc-cyan' : 'border-white/10 text-text-muted'} ${!reachable ? 'cursor-not-allowed opacity-50' : ''}`}>{i + 1}. {s}</button>
+                    );
+                  })}
                 </div>
                 {wizardStep === 0 && (
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className="space-y-1 text-sm">Nama preset *
-                      <input value={wizard.name} onChange={(e) => setWizard({ ...wizard, name: e.target.value })} placeholder="Mis. PAKET-10M" className={inputCls} />
+                      <input value={wizard.name} onChange={(e) => setWizard({ ...wizard, name: e.target.value })} onBlur={() => setWizardNameTouched(true)} placeholder="Mis. PAKET-10M" className={inputCls} />
+                      {wizardNameTouched && !wizardStep1Valid && <span className="block text-xs text-noc-amber">Wajib diisi</span>}
                     </label>
                     <label className="space-y-1 text-sm">OLT (kosong = semua OLT)
                       <select value={wizard.oltId} onChange={(e) => setWizard({ ...wizard, oltId: e.target.value })} className={selectCls}>
@@ -391,6 +466,7 @@ export default function ProvisioningPage() {
                 {wizardStep === 3 && (
                   <div className="space-y-2 text-sm">
                     <div><span className="text-text-muted">Nama:</span> <strong>{wizard.name || '—'}</strong> {wizard.isDefault && <span className="rounded border border-noc-cyan/40 bg-noc-cyan/10 px-2 py-0.5 font-mono text-[.65rem] uppercase text-noc-cyan">Default</span>}</div>
+                    {!wizardStep1Valid && <p className="text-xs text-noc-amber">Wajib diisi — kembali ke Langkah 1 dan isi Nama preset.</p>}
                     <div><span className="text-text-muted">OLT:</span> {wizard.oltId ? (hsgqOlts.find((o) => o.id === wizard.oltId)?.name || wizard.oltId) : 'Semua OLT (global)'}</div>
                     <div><span className="text-text-muted">Kondisi:</span> PON {wizard.ponText || 'semua'} · SN ~ {wizard.snPattern || '—'} · nama ~ {wizard.namePattern || '—'}</div>
                     <div><span className="text-text-muted">Template:</span> nama {wizard.namingPattern || '—'} · ↓ {wizard.speedDown ? fmtKbps(Number(wizard.speedDown)) : '—'} · ↑ {wizard.speedUp ? fmtKbps(Number(wizard.speedUp)) : '—'} · VLAN {wizard.vlan || '—'} · zona {wizard.zone || '—'}</div>
@@ -401,8 +477,9 @@ export default function ProvisioningPage() {
                 <div className="flex justify-between">
                   <button disabled={wizardStep === 0 || wizardBusy} onClick={() => setWizardStep(wizardStep - 1)} className={btnCls}>← Kembali</button>
                   {wizardStep < 3
-                    ? <button disabled={wizardBusy} onClick={() => setWizardStep(wizardStep + 1)} className={btnPrimaryCls}>Lanjut →</button>
-                    : <button disabled={wizardBusy} onClick={saveWizard} className={btnPrimaryCls}>{wizardBusy ? 'Menyimpan…' : editingId ? 'Simpan Perubahan' : 'Simpan Preset'}</button>}
+                    // Polish #16: "Lanjut" dari langkah 1 terkunci sampai Nama terisi.
+                    ? <button disabled={wizardBusy || (wizardStep === 0 && !wizardStep1Valid)} onClick={nextWizardStep} className={btnPrimaryCls}>Lanjut →</button>
+                    : <button disabled={wizardBusy || !wizardStep1Valid} onClick={saveWizard} className={btnPrimaryCls}>{wizardBusy ? 'Menyimpan…' : editingId ? 'Simpan Perubahan' : 'Simpan Preset'}</button>}
                 </div>
               </div>
             )}
@@ -489,8 +566,12 @@ export default function ProvisioningPage() {
                     </tbody>
                   </table>
                 </div>
-                <div className="flex gap-2">
-                  <button onClick={runPreview} disabled={selectedIds.length === 0 || previewLoading} className={btnPrimaryCls}>{previewLoading ? 'Membaca konfigurasi…' : `Preview (${selectedIds.length} ONU)`}</button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Polish #17(a): lambatnya inheren (baca live dari perangkat,
+                      5 perintah CLI per ONU + jeda setup) — progres jujur, jangan
+                      mengarang angka yang lebih cepat. */}
+                  <button onClick={runPreview} disabled={selectedIds.length === 0 || previewLoading} className={btnPrimaryCls}>{previewLoading ? 'Membaca konfigurasi live dari OLT…' : `Preview (${selectedIds.length} ONU)`}</button>
+                  {previewLoading && <span className="text-xs text-text-muted">Membaca konfigurasi live dari perangkat — biasanya 30–60 detik untuk beberapa ONU (5 perintah CLI per ONU). Mohon tunggu.</span>}
                   {preview && (
                     <button onClick={() => setApplyConfirm(true)} disabled={applyBusy} className={btnDangerCls}>Terapkan ke {selectedIds.length} ONU</button>
                   )}
@@ -513,9 +594,8 @@ export default function ProvisioningPage() {
                     {!o.skipped && (
                       <>
                         <pre className="overflow-auto rounded bg-black/40 p-3 font-mono text-xs leading-relaxed">{o.commands.length ? `interface onu ${o.pon_label}:${o.onu_index}\n${o.commands.join('\n')}\nexit\nsave` : '(tidak ada perubahan — template kosong untuk ONU ini)'}</pre>
-                        <div className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
-                          <div><span className="text-text-muted">Sebelum:</span> <span className="font-mono">{JSON.stringify((o.before as Record<string, unknown>).rate ?? (o.before as Record<string, unknown>).vlan ?? o.before)}</span></div>
-                          <div><span className="text-text-muted">Sesudah (diharapkan):</span> <span className="font-mono">{JSON.stringify((o.after as Record<string, unknown>).rate ?? (o.after as Record<string, unknown>).vlan ?? o.after)}</span></div>
+                        <div className="mt-2 overflow-auto rounded bg-black/20 p-3">
+                          <ConfigDiffTable before={o.before} after={o.after} />
                         </div>
                       </>
                     )}
@@ -585,7 +665,8 @@ export default function ProvisioningPage() {
                     <tr><td colSpan={8} className="px-4 py-10 text-center text-text-muted">Belum ada riwayat provisioning.</td></tr>
                   ) : auditRows.map((r) => (
                     <tr key={r.id} className="hover:bg-white/[.02]">
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-text-secondary">{new Date(r.created_at).toLocaleString('id-ID')}</td>
+                      {/* Polish #12: toLocaleString('id-ID') tanpa opsi = "4/12/2026, 10.24.00" (tanpa nol di depan). */}
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-text-secondary">{formatDateTimeId(r.created_at)}</td>
                       <td className="px-4 py-3">{r.preset_name || '—'}</td>
                       <td className="px-4 py-3">{r.olt_name || '—'}</td>
                       <td className="whitespace-nowrap px-4 py-3 font-mono text-xs">{r.pon_label ? `${r.pon_label}:${r.onu_index}` : '—'}<div className="text-text-muted">{r.onu_name || ''}</div></td>

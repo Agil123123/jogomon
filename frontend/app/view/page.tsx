@@ -116,7 +116,7 @@ function shortOltName(name: string): string {
 }
 
 function Tile({
-    label, value, sub, status = 'online', subWrap = false,
+    label, value, sub, status = 'online', subWrap = false, title,
 }: {
     label: string;
     value: string | number;
@@ -124,9 +124,11 @@ function Tile({
     status?: TileStatus;
     /** Sub panjang (mis. rincian ONU) boleh bungkus 2 baris, bukan terpotong. */
     subWrap?: boolean;
+    /** Tooltip lengkap (mis. rincian yang disingkat di sub 1 baris). */
+    title?: string;
 }) {
     return (
-        <div className={cn('wall-tile', TILE_CLASS[status])}>
+        <div className={cn('wall-tile', TILE_CLASS[status])} title={title}>
             <span className="wall-label">{label}</span>
             <span className="wall-value">{value}</span>
             {sub && <span className={cn('wall-sub', subWrap && 'wall-sub-wrap')}>{sub}</span>}
@@ -476,8 +478,10 @@ export default function WallboardPage() {
                     <Tile
                         label={t.kpiTotalOnu}
                         value={kpi.total_onu}
-                        sub={`${kpi.online_onu} ${t.online} · ${kpi.offline_onu} ${t.offline} · ${kpi.unknown_onu ?? 0} ${t.unknown}`}
-                        subWrap
+                        // Polish #11(a): sub 1 baris ("2 / Tidak Diketahui" membungkus).
+                        // Rincian unknown pindah ke tooltip title.
+                        sub={`${kpi.online_onu} ${t.online} · ${kpi.offline_onu} ${t.offline}`}
+                        title={`${kpi.online_onu} ${t.online} · ${kpi.offline_onu} ${t.offline} · ${kpi.unknown_onu ?? 0} ${t.unknown}`}
                     />
                     <Tile
                         label={`ONU ${t.offline}`}
@@ -655,7 +659,8 @@ export default function WallboardPage() {
                                 <span className="hidden w-16 text-right lg:inline">{formatTemp(o.temperature)}</span>
                                 <span
                                     className={cn(
-                                        'w-14 text-right',
+                                        // Polish #11(b): w-14 (56px) terlalu sempit untuk "16 ALM".
+                                        'w-20 whitespace-nowrap text-right',
                                         o.active_alarms > 0 ? 'text-noc-rose' : 'text-text-muted'
                                     )}
                                 >
@@ -715,7 +720,9 @@ export default function WallboardPage() {
                                         {a.pon_label ? ` · ${a.pon_label}` : ''}
                                         {a.onu_name ? ` · ${a.onu_name}` : (a.onu_serial ? ` · ${a.onu_serial}` : '')}
                                     </span>
-                                    <span className="hidden w-24 flex-shrink-0 break-words whitespace-normal text-right uppercase lg:inline">
+                                    {/* Polish #11(b): w-24 (96px) terlalu sempit untuk
+                                        "HIGH ATTENUATION" (~112px) — jadi w-32. */}
+                                    <span className="hidden w-32 flex-shrink-0 break-words whitespace-normal text-right uppercase lg:inline">
                                         {a.type === 'los' && a.disconnect_reason ? disconnectReasonLabel(a.disconnect_reason) : a.type.replace(/_/g, ' ')}
                                     </span>
                                     {a.rx_power !== null && (
@@ -753,7 +760,8 @@ export default function WallboardPage() {
                             {worst.map((o) => (
                                 <span key={`${copy}-${o.id}`} className="flex items-baseline gap-2 font-mono text-[clamp(0.62rem,0.8vw,0.9rem)]">
                                     <span className="text-text-secondary">{o.olt_name}</span>
-                                    <span className="text-text-muted">{o.pon_label}</span>
+                                    <span className="text-text-muted">·</span>
+                                    <span className="whitespace-nowrap text-text-muted">PON {o.pon_label}</span>
                                     <span className="break-words whitespace-normal text-text-primary">{o.name || o.serial_number}</span>
                                     <span style={{ color: getRxColor(o.rx_power >= -27 ? 'warning' : o.rx_power >= -30 ? 'critical' : 'very_critical') }}>
                                         {formatDbm(o.rx_power)}

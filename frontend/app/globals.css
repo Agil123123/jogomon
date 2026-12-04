@@ -1689,6 +1689,10 @@ body:has(.wallboard) .ambient-glow {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
+  /* Polish #11(c): fade di kedua tepi — teks masuk utuh dari kanan dan
+     keluar utuh di kiri, bukan terpotong mendadak ("NDI -30.46 dBm"). */
+  mask-image: linear-gradient(90deg, transparent 0, black 2.5rem, black calc(100% - 2.5rem), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, black 2.5rem, black calc(100% - 2.5rem), transparent 100%);
 }
 
 .wall-ticker-track {

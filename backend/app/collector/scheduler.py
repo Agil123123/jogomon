@@ -711,6 +711,48 @@ def _merge_onu_traffic(snapshot: OLTSnapshot, snap: OLTSnapshot) -> None:
         )
 
 
+def onu_traffic_reconciles(snapshot: OLTSnapshot) -> tuple[bool, str]:
+    """Rekonsiliasi trafik per-ONU vs uplink OLT (penjaga polish #24, 4 Des 2026).
+
+    Jumlah rate per-ONU (HSGQ, SNMP ifTable) harus mendekati rate uplink OLT
+    yang sama: Σ ONU.out ≈ uplink.in (download pelanggan) dan Σ ONU.in ≈
+    uplink.out (upload pelanggan). Buktinya di Pepe 0,02% dan di Balongan
+    1,7% saat jalur sehat. Pada 3 Des 2026 jumlah per-ONU meleset 119× dari
+    uplink (Balongan: Σ ONU.in setara 22.791 GB/hari vs uplink.out 192
+    GB/hari) — artefak pengukuran, bukan trafik nyata — dan angka kembung
+    itu masuk akumulasi GB harian. Bila selisihnya >2× DAN >20 Mbps
+    (ambang absolut mencegah false positive saat OLT sepi / uplink ~0),
+    kembalikan (False, alasan): pemanggil membuang rate per-ONU siklus itu
+    (fail-closed) supaya tidak pernah masuk akumulasi lagi. Snapshot ONU
+    tetap tersimpan — hanya trafiknya yang dibuang. Uplink None/0 dengan
+    Σ ONU >20 Mbps juga ditandai (uplink mati tapi ONU ramai = tidak mungkin).
+    """
+    total_in = 0.0
+    total_out = 0.0
+    n = 0
+    for p in snapshot.pons:
+        for o in p.onus:
+            if o.traffic_in_mbps is not None:
+                total_in += o.traffic_in_mbps
+                n += 1
+            if o.traffic_out_mbps is not None:
+                total_out += o.traffic_out_mbps
+    if n == 0:
+        return True, ""
+    up_in = snapshot.traffic_in_mbps or 0.0  # uplink in  = download pelanggan
+    up_out = snapshot.traffic_out_mbps or 0.0  # uplink out = upload pelanggan
+    # Σ ONU.out (download) vs uplink.in; Σ ONU.in (upload) vs uplink.out.
+    if total_out > 2 * up_in and (total_out - up_in) > 20:
+        return False, (
+            f"Σ ONU.out {total_out:.1f} Mbps >> uplink.in {up_in:.1f} Mbps"
+        )
+    if total_in > 2 * up_out and (total_in - up_out) > 20:
+        return False, (
+            f"Σ ONU.in {total_in:.1f} Mbps >> uplink.out {up_out:.1f} Mbps"
+        )
+    return True, ""
+
+
 async def poll_olt(olt_id: uuid.UUID) -> None:
     """Poll satu OLT: SSH -> Telnet -> Web -> SNMP, persist, evaluasi alarm, broadcast."""
     async with async_session() as db:
@@ -817,6 +859,25 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
             return
 
         # Reachable: persist snapshot penuh + evaluasi alarm di bawahnya.
+        # Penjaga #24 (4 Des 2026): rekonsiliasi trafik per-ONU vs uplink
+        # SEBELUM persist. Bila jumlah per-ONU meleset jauh dari uplink
+        # (artefak pengukuran 3 Des 2026: 119×), buang rate per-ONU siklus
+        # ini — jangan sampai angka kembung masuk akumulasi GB harian.
+        # Snapshot ONU tetap tersimpan (hanya trafiknya yang dibuang);
+        # _onu_conflict_set juga tidak menimpa rate terakhir yang masih
+        # valid dengan None, jadi kartu trafik memakai nilai terakhir yang
+        # sehat sampai siklus sehat berikutnya.
+        ok, why = onu_traffic_reconciles(snapshot)
+        if not ok:
+            logger.warning(
+                "Trafik per-ONU %s tidak rekonsiliasi (%s) — dibuang siklus ini",
+                olt.name,
+                why,
+            )
+            for p in snapshot.pons:
+                for o in p.onus:
+                    o.traffic_in_mbps = None
+                    o.traffic_out_mbps = None
         traffic_rows = await _persist_snapshot(db, olt, snapshot)
         await db.commit()
         # Akumulasi GB harian per ONU — transaksi TERPISAH + try/except:

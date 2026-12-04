@@ -308,6 +308,12 @@ async def compute_traffic(
         "muncul di laporan ini (bukan 0 GB).",
         "GB adalah estimasi dari sampel polling sekitar 140 detik "
         "(byte = rate sesaat x selang antar sampel), bukan angka billing.",
+        # Polish #24 (4 Des 2026): data 3–4 Des 2026 DIHAPUS karena terbukti
+        # kembung (artefak pengukuran: jumlah per-ONU 119x uplink OLT).
+        # Sejak 4 Des, setiap siklus poll membuang rate per-ONU yang tidak
+        # rekonsiliasi dengan uplink (penjaga di scheduler).
+        "Data 3–4 Des 2026 dihapus (artefak pengukuran, jumlah per-ONU "
+        "119x uplink) — tanggal itu kosong di laporan ini.",
     ]
     if with_data == 0:
         if end_day < DATA_SINCE:

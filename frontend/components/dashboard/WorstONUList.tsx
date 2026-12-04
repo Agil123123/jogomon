@@ -68,7 +68,8 @@ export function WorstONUList({ data }: Props) {
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
                   <span className="font-mono text-[0.65rem] text-noc-cyan">{onu.olt_name}</span>
-                  <span className="font-mono text-[0.65rem] text-text-muted">PON {onu.pon_label}</span>
+                  <span className="font-mono text-[0.65rem] text-text-muted">·</span>
+                  <span className="font-mono text-[0.65rem] text-text-muted whitespace-nowrap">PON {onu.pon_label}</span>
                   {/* Tx power ONU (terukur dari OLT). Trafik per-ONU tidak
                       pernah dikumpulkan kolektor — "0 Mbps" sebelumnya
                       adalah angka palsu, jadi tidak ditampilkan. */}

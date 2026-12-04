@@ -26,6 +26,23 @@ interface Props {
 
 export function POPMap({ olts, groups, selectedGroup, onSelectGroup }: Props) {
   const anchors = Object.entries(GROUP_ANCHOR);
+  // Polish #10: posisi lama memakai indeks GLOBAL (i%3 -> x ±7, y ±6) ->
+  // hanya 6 posisi per anchor; ~13 OLT Kebumen menumpuk 2-3 per titik.
+  // Sekarang grid per-GRUP (4 kolom x N baris, langkah 8%/10%) — tiap
+  // marker punya posisi sendiri. Peta tetap skematik, bukan GPS.
+  const perGroupIdx = new Map<string, number>();
+  const groupPos = new Map<string, { x: number; y: number }>();
+  for (const olt of olts) {
+    const j = perGroupIdx.get(olt.group) ?? 0;
+    perGroupIdx.set(olt.group, j + 1);
+    const a = anchorFor(olt.group);
+    const col = j % 4;
+    const row = Math.floor(j / 4);
+    const rows = Math.ceil((olts.filter((o) => o.group === olt.group).length) / 4);
+    const x = Math.min(94, Math.max(6, a.x + (col - 1.5) * 8));
+    const y = Math.min(88, Math.max(10, a.y + (row - (rows - 1) / 2) * 11));
+    groupPos.set(olt.id, { x, y });
+  }
   return (
     <div className="chart-card p-4">
       <div className="flex items-start justify-between gap-3">
@@ -48,11 +65,9 @@ export function POPMap({ olts, groups, selectedGroup, onSelectGroup }: Props) {
             {name}
           </span>
         ))}
-        {olts.map((olt, i) => {
-          const a = anchorFor(olt.group);
-          const spread = (i % 3) - 1;
-          const x = Math.min(94, Math.max(6, a.x + spread * 7));
-          const y = Math.min(88, Math.max(10, a.y + (Math.floor(i / 3) % 2 === 0 ? -6 : 6)));
+        {olts.map((olt) => {
+          const pos = groupPos.get(olt.id) ?? anchorFor(olt.group);
+          const { x, y } = pos;
           const cls = olt.status === 'online' ? 'pop-marker-online' : olt.status === 'offline' ? 'pop-marker-critical' : 'pop-marker-warning';
           return (
             <button

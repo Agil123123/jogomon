@@ -5,7 +5,7 @@ import { MainLayout } from '@/components/layout/MainLayout';
 import { useAuthStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
 import { useRouter } from 'next/navigation';
-import { cn } from '@/lib/utils';
+import { cn, formatDateTimeId } from '@/lib/utils';
 import {
   fetchThresholds, updateThresholds,
   fetchPollingInterval, updatePollingInterval,
@@ -385,6 +385,9 @@ function AddOLTForm({ isAdmin }: { isAdmin: boolean }) {
   const [maxStep, setMaxStep] = useState(1);
   // Langkah 1 — info dasar
   const [name, setName] = useState('');
+  // Polish #21(a): "Wajib diisi" hanya setelah field disentuh — bukan saat
+  // pertama render (validasi prematur).
+  const [nameTouched, setNameTouched] = useState(false);
   const [ip, setIp] = useState('');
   const [group, setGroup] = useState('');
   const [knownGroups, setKnownGroups] = useState<string[]>([]);
@@ -587,8 +590,8 @@ function AddOLTForm({ isAdmin }: { isAdmin: boolean }) {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="label-caps block mb-1.5">{t.wizName}</label>
-              <input className="noc-input" placeholder="OLT-Bulus" value={name} onChange={(e) => setName(e.target.value)} />
-              {!name.trim() && <p className="mt-1.5 text-[0.6875rem] text-noc-amber">{t.wizRequired}</p>}
+              <input className="noc-input" placeholder="OLT-Bulus" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => setNameTouched(true)} />
+              {nameTouched && !name.trim() && <p className="mt-1.5 text-[0.6875rem] text-noc-amber">{t.wizRequired}</p>}
             </div>
             <div>
               <label className="label-caps block mb-1.5">{t.wizIp}</label>
@@ -1096,7 +1099,8 @@ function AutoNamingForm({ isAdmin }: { isAdmin: boolean }) {
           <p className="font-mono text-xs text-text-muted">{t.autoNamingNeverRun}</p>
         ) : (
           <div className="font-mono text-xs text-text-secondary space-y-1">
-            <p>{lastRunAt.toLocaleString()}</p>
+            {/* Polish #12: toLocaleString() tanpa locale = format US M/D/Y. */}
+            <p>{formatDateTimeId(lastRunAt)}</p>
             <p>
               eligible {totals.eligible ?? 0}
               {' · '}renamed {totals.renamed ?? totals.would_rename ?? 0}

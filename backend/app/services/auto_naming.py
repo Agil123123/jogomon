@@ -1346,7 +1346,12 @@ def rename_hsgq(
         timeout=20,
     )
     d0 = jb.get("data", {}) if isinstance(jb.get("data"), dict) else {}
-    if d0.get("onu_name") == target_name and d0.get("onu_desc") == target_desc:
+    # Polish #14 (4 Des 2026): perangkat HSGQ mengembalikan nama yang
+    # mengandung apostrof sebagai entitas HTML (mis. "D&#039;LAUNDRY" untuk
+    # "D'LAUNDRY" — terbukti 3 baris di DB). Tanpa unescape, perbandingan
+    # ini selalu gagal untuk nama seperti itu (FAILED-verify palsu /
+    # rename berulang yang tidak perlu). Bandingkan setelah decode.
+    if html.unescape(str(d0.get("onu_name") or "")) == target_name and html.unescape(str(d0.get("onu_desc") or "")) == target_desc:
         return "skipped-already-correct", ""
     _st2, jc, _ = web.call(
         "GET", "/onumgmt?form=config&port_id=%d&onu_id=%d" % (port, onu),
@@ -1376,7 +1381,8 @@ def rename_hsgq(
         timeout=20,
     )
     d2 = jb2.get("data", {}) if isinstance(jb2.get("data"), dict) else {}
-    if d2.get("onu_name") == target_name and d2.get("onu_desc") == target_desc:
+    # Polish #14: decode entitas HTML dari jawaban perangkat (lihat atas).
+    if html.unescape(str(d2.get("onu_name") or "")) == target_name and html.unescape(str(d2.get("onu_desc") or "")) == target_desc:
         return "renamed", ""
     return (
         "FAILED-verify",
@@ -1477,7 +1483,13 @@ class HiosoWeb:
         for i in range(0, len(toks) - 21, 22):
             mm = re.match(r"(\d+)/(\d+):(\d+)", toks[i])
             if mm:
-                out[(int(mm.group(2)), int(mm.group(3)))] = toks[i + 1]
+                # Polish #14 (4 Des 2026): halaman .asp ini HTML — nama yang
+                # mengandung apostrof dikembalikan sebagai entitas
+                # (mis. "FINA NI&#039;..."). Tanpa unescape, perbandingan
+                # verify di rename_hioso selalu gagal untuk nama seperti itu
+                # (FAILED-verify palsu) dan nama berentitas bisa lolos ke
+                # tampilan. Decode di sini, sekali, di sumbernya.
+                out[(int(mm.group(2)), int(mm.group(3)))] = html.unescape(toks[i + 1])
         return out, None
 
 
