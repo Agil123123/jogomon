@@ -1143,6 +1143,91 @@ class PruningAuditOut(ORMModel):
     deleted_at: datetime
     backup_table: str | None = None
 
+# --------------------------------------------------------------------------
+# Rekonsiliasi nama ONU dari web perangkat
+# --------------------------------------------------------------------------
+
+
+class NameReconRunIn(BaseModel):
+    """Body POST /api/name-reconciliation/run. Default dry-run (aman).
+
+    max_per_olt di atas 100 mengalahkan cap batch — batas ini HANYA di
+    lapisan API; loop terjadwal internal memakai nilai config, bukan
+    schema ini. max_per_olt default dari config (100).
+    """
+
+    dry_run: bool = True
+    olt_ids: list[uuid.UUID] | None = None
+    max_per_olt: int | None = Field(default=None, ge=1, le=200)
+
+
+class NameReconCandidateOut(BaseModel):
+    onu_uuid: uuid.UUID
+    pon: str
+    onu_number: int
+    old_name: str | None = None
+    new_name: str
+    status: str
+    reason: str
+
+
+class NameReconOltResultOut(BaseModel):
+    olt_id: uuid.UUID
+    olt_name: str
+    status: str
+    candidates: int = 0
+    candidate_detail: list[NameReconCandidateOut] = []
+    updated: int = 0
+    skipped_reason: str | None = None
+    error: str | None = None
+    web_onu_count: int | None = None
+    db_onu_count: int | None = None
+    web_agree: int | None = None
+    web_compared: int | None = None
+    fetch_errors: int = 0
+    duration_seconds: float = 0.0
+
+
+class NameReconRunOut(BaseModel):
+    run_id: uuid.UUID
+    started_at: datetime
+    finished_at: datetime | None = None
+    dry_run: bool
+    mode: str
+    total_olts_checked: int = 0
+    total_olts_skipped: int = 0
+    total_candidates: int = 0
+    total_updated: int = 0
+    error: str | None = None
+    per_olt: list[NameReconOltResultOut] = []
+
+
+class NameReconRunListOut(ORMModel):
+    id: uuid.UUID
+    started_at: datetime
+    finished_at: datetime | None = None
+    dry_run: bool
+    mode: str
+    status: str
+    total_olts_checked: int = 0
+    total_candidates: int = 0
+    total_updated: int = 0
+    total_skipped: int = 0
+    error: str | None = None
+
+
+class NameReconAuditOut(ORMModel):
+    id: uuid.UUID
+    run_id: uuid.UUID
+    olt_id: uuid.UUID | None = None
+    olt_name: str | None = None
+    pon_label: str | None = None
+    onu_number: int | None = None
+    old_name: str | None = None
+    new_name: str | None = None
+    onu_status: str | None = None
+    updated_at: datetime
+    backup_table: str | None = None
 
 __all__ = [
     "LoginRequest",
@@ -1210,4 +1295,10 @@ __all__ = [
     "PruningRunOut",
     "PruningRunListOut",
     "PruningAuditOut",
+    "NameReconRunIn",
+    "NameReconCandidateOut",
+    "NameReconOltResultOut",
+    "NameReconRunOut",
+    "NameReconRunListOut",
+    "NameReconAuditOut",
 ]

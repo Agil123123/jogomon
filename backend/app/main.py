@@ -67,10 +67,28 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         run_pruning_loop(), name="pruning-loop"
     )
     logger.info("Loop pruning ONU dinyalakan")
+    # Loop rekonsiliasi nama ONU dari web perangkat — selalu jalan, tapi
+    # default dry-run saja (ONU_NAME_RECON_AUTO_APPLY=false); UPDATE
+    # terjadwal hanya aktif setelah user menyetujui apply pertama dan
+    # flag itu dinyalakan.
+    from app.collector.scheduler import run_name_recon_loop
+
+    name_recon_task = asyncio.create_task(
+        run_name_recon_loop(), name="name-recon-loop"
+    )
+    logger.info("Loop rekonsiliasi nama dinyalakan")
+
 
     try:
         yield
     finally:
+        if name_recon_task is not None:
+            from app.collector.scheduler import stop_name_recon
+
+            await stop_name_recon()
+            name_recon_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await name_recon_task
         if pruning_task is not None:
             from app.collector.scheduler import stop_pruning
 

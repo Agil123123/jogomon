@@ -491,6 +491,156 @@ def _auto_naming_due(cfg: dict) -> bool:
     return elapsed >= cfg["interval_minutes"] * 60
 
 
+# --- Rekonsiliasi nama ONU dari web perangkat (disisipkan sesudah blok
+# pruning di app/collector/scheduler.py; mengikuti pola run_pruning_loop) ---
+# Loop terpisah dari polling. Satu siklus fetch base-info per ONU semua
+# OLT HSGQ (~2,5 menit untuk ~2.648 ONU) dan TIDAK BOLEH dijalankan di
+# event loop utama — dijalankan sebagai SUBPROCESS (python -m
+# app.services.onu_name_reconciliation --live) dengan timeout 1800 dtk.
+# Parent hanya menunggu proses selesai (non-blocking).
+# Default DRY-RUN saja (ONU_NAME_RECON_AUTO_APPLY=false); UPDATE terjadwal
+# hanya aktif setelah user menyetujui apply pertama dan flag itu
+# dinyalakan.
+_NAME_RECON_CHECK_SECONDS = 60.0
+_NAME_RECON_SUBPROCESS_TIMEOUT = 1800.0
+_NAME_RECON_STATE_FILE = os.path.join(
+    _AUTO_NAMING_REPORT_DIR, "onu-name-recon-state.json"
+)
+
+_name_recon_stop = asyncio.Event()
+
+
+def _name_recon_interval_seconds() -> float:
+    try:
+        return float(os.environ.get(
+            "ONU_NAME_RECON_INTERVAL_HOURS",
+            getattr(settings, "onu_name_recon_interval_hours", 6.0),
+        )) * 3600
+    except (TypeError, ValueError):
+        return 6 * 3600
+
+
+def _name_recon_due() -> bool:
+    """Siklus jatuh tempo kalau belum pernah jalan, atau >= interval sejak
+    last_run_at di file state (tahan restart)."""
+    try:
+        with open(_NAME_RECON_STATE_FILE) as f:
+            state = json.load(f)
+        last = state.get("last_run_at")
+        if not last:
+            return True
+        last_dt = datetime.fromisoformat(last)
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=timezone.utc)
+        elapsed = (datetime.now(timezone.utc) - last_dt).total_seconds()
+        return elapsed >= _name_recon_interval_seconds()
+    except (FileNotFoundError, ValueError, OSError):
+        return True
+
+
+def _name_recon_mark_run(returncode: int | None, error: str | None) -> None:
+    """Tulis last_run_at ke file state — backoff satu interval penuh bahkan
+    kalau siklus gagal, supaya tidak retry membabi buta."""
+    try:
+        os.makedirs(_AUTO_NAMING_REPORT_DIR, exist_ok=True)
+        with open(_NAME_RECON_STATE_FILE, "w") as f:
+            json.dump(
+                {
+                    "last_run_at": datetime.now(timezone.utc).isoformat(),
+                    "returncode": returncode,
+                    "error": error,
+                },
+                f,
+            )
+    except OSError:
+        logger.exception("Rekonsiliasi nama: gagal menulis file state")
+
+
+async def run_name_recon_loop() -> None:
+    """Loop rekonsiliasi nama ONU otomatis. Berjalan sampai
+    `stop_name_recon()`.
+
+    Kegagalan apa pun dicatat dan loop lanjut — tidak pernah membunuh
+    backend atau polling.
+    """
+    logger.info(
+        "Loop rekonsiliasi nama dimulai (interval %.1f jam, cek tiap 60 dtk)",
+        _name_recon_interval_seconds() / 3600,
+    )
+    while not _name_recon_stop.is_set():
+        try:
+            if _name_recon_due():
+                await _run_name_recon_subprocess()
+        except Exception:  # noqa: BLE001 — loop tidak boleh mati
+            logger.exception("Rekonsiliasi nama: error di loop")
+        try:
+            await asyncio.wait_for(
+                _name_recon_stop.wait(), timeout=_NAME_RECON_CHECK_SECONDS
+            )
+        except asyncio.TimeoutError:
+            pass
+    logger.info("Loop rekonsiliasi nama berhenti")
+
+
+async def stop_name_recon() -> None:
+    _name_recon_stop.set()
+
+
+async def _run_name_recon_subprocess() -> dict:
+    """Jalankan satu siklus rekonsiliasi nama lewat subprocess. Tidak pernah raise."""
+    auto_apply = os.environ.get(
+        "ONU_NAME_RECON_AUTO_APPLY",
+        str(getattr(settings, "onu_name_recon_auto_apply", False)),
+    ).lower() in ("1", "true", "yes", "on")
+    cmd = [
+        sys.executable,
+        "-m",
+        "app.services.onu_name_reconciliation",
+        "--live",
+        "--mode",
+        "scheduled",
+    ]
+    if auto_apply:
+        cmd.append("--apply")
+    started = datetime.now(timezone.utc)
+    logger.info(
+        "Rekonsiliasi nama: siklus dimulai (subprocess, timeout 1800 dtk, "
+        "apply=%s)", auto_apply,
+    )
+    summary: dict = {"started_at": started.isoformat(), "error": None}
+    returncode: int | None = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            cwd="/opt/jogomon/backend",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            stdout, stderr = await asyncio.wait_for(
+                proc.communicate(), timeout=_NAME_RECON_SUBPROCESS_TIMEOUT
+            )
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            summary["error"] = "subprocess melewati 1800 dtk, dibatalkan"
+            logger.error("Rekonsiliasi nama: %s", summary["error"])
+            stdout, stderr = b"", b""
+        returncode = proc.returncode
+        out_tail = (stdout or b"").decode(errors="replace")[-2000:]
+        err_tail = (stderr or b"").decode(errors="replace")[-2000:]
+        if out_tail:
+            logger.info("Rekonsiliasi nama: output subprocess:\n%s", out_tail)
+        if err_tail:
+            logger.warning("Rekonsiliasi nama: stderr subprocess:\n%s", err_tail)
+        if returncode not in (0, None) and not summary.get("error"):
+            summary["error"] = "subprocess exit code %s" % returncode
+    except Exception as exc:  # noqa: BLE001
+        summary["error"] = f"{type(exc).__name__}: {exc}"
+        logger.exception("Rekonsiliasi nama: gagal menjalankan subprocess")
+    _name_recon_mark_run(returncode, summary.get("error"))
+    return summary
+
 async def _run_auto_naming_subprocess(cfg: dict) -> dict:
     """Jalankan satu siklus live lewat subprocess. Tidak pernah raise —
     selalu mengembalikan ringkasan (atau error) dan menyimpannya ke DB."""

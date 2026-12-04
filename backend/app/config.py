@@ -99,6 +99,23 @@ class Settings(BaseSettings):
     # False = loop terjadwal hanya dry-run. True = loop terjadwal
     # boleh DELETE. Default False — apply pertama menunggu 'gas' user.
     onu_prune_auto_apply: bool = False
+    # --- Rekonsiliasi nama ONU dari web perangkat ---
+    # Nama lengkap dibaca per-ONU dari web (/onumgmt?form=base-info) lalu
+    # ditulis ke DB bila nama DB adalah prefix dari nama web dan nama web
+    # lebih panjang. Hanya tulis ke DB — tidak ada write ke perangkat.
+    # Sraten + Ngawen dikecualikan selamanya.
+    # OLT hanya direkonsiliasi kalau last_poll-nya lebih fresh dari ini.
+    onu_name_recon_snapshot_fresh_hours: float = 1.0
+    # Maks baris yang di-update per OLT per run (apply).
+    onu_name_recon_max_per_olt: int = 100
+    # Interval loop terjadwal (jam). Default 6 jam — nama berubah lambat;
+    # satu siklus fleet ~2,5 menit (fetch web per ONU 0,05 dtk).
+    # Env ONU_NAME_RECON_INTERVAL_HOURS.
+    onu_name_recon_interval_hours: float = 6.0
+    # False = loop terjadwal hanya dry-run. True = loop terjadwal boleh
+    # UPDATE. Default False — apply pertama menunggu 'gas' user.
+    onu_name_recon_auto_apply: bool = False
+
 
     @field_validator("cors_origins", mode="before")
     @classmethod

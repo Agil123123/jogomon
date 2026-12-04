@@ -891,6 +891,87 @@ class OnuPruningAudit(Base):
         Index("ix_pruning_audit_olt", "olt_id"),
     )
 
+# --- Rekonsiliasi nama ONU dari web perangkat (disisipkan sebelum __all__ di app/models/__init__.py) ---
+
+
+class OnuNameReconRun(Base):
+    """Satu siklus rekonsiliasi nama (dry-run atau apply) — riwayat run.
+
+    Nama lengkap ONU dibaca dari web perangkat per-ONU (`/onumgmt?form=
+    base-info`, BUKAN bulk `/onutable` — endpoint itu mengembalikan body
+    kosong di semua HSGQ kecuali Ngawen, yang justru dikecualikan karena
+    web-nya beku sejak 14 Nov 2026) lalu ditulis ke DB bila nama DB adalah
+    prefix dari nama web dan nama web lebih panjang. Tidak ada write ke
+    perangkat.
+
+    ``status``: running / completed / failed.
+    ``mode``: manual (CLI) / scheduled (loop 6 jam) / api.
+    ``summary`` JSONB: ringkasan per-OLT (kandidat, di-update, skip, error).
+    """
+
+    __tablename__ = "onu_name_recon_runs"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dry_run: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    mode: Mapped[str] = mapped_column(String(20), default="manual", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="running", nullable=False)
+    total_olts_checked: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_candidates: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_updated: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_skipped: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[dict | None] = mapped_column(JSON)
+
+    audits: Mapped[list["OnuNameReconAudit"]] = relationship(
+        back_populates="run", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+    __table_args__ = (Index("ix_name_recon_runs_started", "started_at"),)
+
+
+class OnuNameReconAudit(Base):
+    """Satu baris per ONU yang NAMANYA DI-UPDATE oleh rekonsiliasi (apply saja).
+
+    FK onu_id SET NULL bila baris ONU kelak dihapus pruning — old_name /
+    new_name didenormalisasi agar baris tetap terbaca. ``backup_table``:
+    tabel backup tempat baris ONU (nama lama) tersimpan
+    (onus_name_recon_backup_YYYYMMDD).
+    """
+
+    __tablename__ = "onu_name_recon_audit"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("onu_name_recon_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    olt_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("olts.id", ondelete="SET NULL")
+    )
+    onu_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("onus.id", ondelete="SET NULL")
+    )
+    pon_label: Mapped[str | None] = mapped_column(String(16))
+    onu_number: Mapped[int | None] = mapped_column(Integer)
+    old_name: Mapped[str | None] = mapped_column(String(120))
+    new_name: Mapped[str | None] = mapped_column(String(120))
+    onu_status: Mapped[str | None] = mapped_column(String(20))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    backup_table: Mapped[str | None] = mapped_column(String(64))
+
+    run: Mapped["OnuNameReconRun"] = relationship(back_populates="audits")
+
+    __table_args__ = (
+        Index("ix_name_recon_audit_run", "run_id"),
+        Index("ix_name_recon_audit_olt", "olt_id"),
+    )
 
 __all__ = [
     "UNGROUPED",
@@ -912,6 +993,8 @@ __all__ = [
     "User",
     "OnuPruningRun",
     "OnuPruningAudit",
+    "OnuNameReconRun",
+    "OnuNameReconAudit",
     "DeviceStatus",
     "PortStatus",
     "AlarmSeverity",
