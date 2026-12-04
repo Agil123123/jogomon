@@ -41,6 +41,53 @@ function isPrivateIp(ip: string): boolean {
   return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 }
 
+// Polish #19 (lanjutan, 4 Des 13:xx WIB): sel trafik per-ONU — SATU komponen
+// untuk SEMUA status (online / offline / unknown / stale).
+// Akar masalah: sel trafik sebelumnya punya DUA cabang render — cabang
+// online + tanpa trafik me-render "—" dengan onMouseEnter/onMouseLeave
+// (tooltip muncul, mis. PONIJAN), sedangkan cabang `else` (status apa pun
+// selain 'online' — offline SAIDIN, unknown) me-render "—" polos TANPA
+// handler, sehingga tooltip tidak pernah muncul untuk baris offline
+// (verifikasi visual 4 Des 12:56 WIB: hover presisi + tahan 3 detik,
+// diulang 3 cara, tidak ada elemen tooltip di DOM).
+// Handler di sini dipasang di SELURUH <td> (bukan hanya glyph "—" yang
+// kecil) supaya hover di mana saja di dalam sel memunculkan tooltip —
+// tooltip sebelumnya sensitif penempatan (baru muncul bila hover tepat
+// mendarat di tanda "—"). Wording HSGQ vs non-HSGQ TIDAK diubah.
+// Logika tampil dipertahankan persis seperti sebelumnya: "—" bila ONU
+// tidak online ATAU (online tapi kedua counter null); nilai ↓/↑ hanya
+// bila online dan minimal satu counter ada (nilai lama yang tersimpan di
+// DB untuk ONU offline tetap tidak ditampilkan, seperti sebelumnya).
+function OnuTrafficCell({ onu, vendor, onShowTip, onHideTip }: {
+  onu: ONUDetail;
+  vendor?: string | null;
+  onShowTip: (e: React.MouseEvent, text: string) => void;
+  onHideTip: () => void;
+}) {
+  const hasTraffic = onu.traffic_in_mbps != null || onu.traffic_out_mbps != null;
+  const showDash = onu.status !== 'online' || !hasTraffic;
+  const tipText = vendor?.startsWith('HSGQ')
+    ? 'Trafik per-ONU belum terbaca untuk ONU ini (counter SNMP belum ter-polling)'
+    : 'Trafik per-ONU tidak tersedia untuk perangkat ini — hanya OLT HSGQ yang punya counter per-ONU';
+  return (
+    <td
+      className="font-mono text-xs"
+      onMouseEnter={showDash ? (e) => onShowTip(e, tipText) : undefined}
+      onMouseLeave={showDash ? onHideTip : undefined}
+    >
+      {showDash ? (
+        <span className="text-text-muted cursor-help underline decoration-dotted underline-offset-2">—</span>
+      ) : (
+        <span>
+          <span className="text-noc-cyan font-medium">↓ {formatTraffic(onu.traffic_in_mbps)}</span>
+          <span className="text-text-muted mx-1">/</span>
+          <span className="text-noc-emerald font-medium">↑ {formatTraffic(onu.traffic_out_mbps)}</span>
+        </span>
+      )}
+    </td>
+  );
+}
+
 export default function OLTDetailPage() {
   const params = useParams();
   const router = useRouter();
@@ -618,33 +665,10 @@ export default function OLTDetailPage() {
                                   </td>
                                   <td><span className={cn('inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-mono font-semibold', rxBadge)} title={rxClass}><span className="w-1.5 h-1.5 rounded-full shrink-0" style={{background: rxColor}} />{formatDbm(onu.rx_power)}</span></td>
                                   <td className="text-text-secondary font-mono text-xs">{formatDbm(onu.tx_power)}</td>
-                                  {/* ONU Traffic */}
-                                  <td className="font-mono text-xs">
-                                    {onu.status === 'online' ? (
-                                      onu.traffic_in_mbps == null && onu.traffic_out_mbps == null ? (
-                                        // Polish #19 (sisa): "↓ —/↑ —" tanpa penjelasan.
-                                        // Non-HSGQ memang tidak punya counter per-ONU (by design);
-                                        // HSGQ online tanpa trafik = counter belum terbaca.
-                                        // Tooltip KUSTOM (bukan title native): title tidak muncul
-                                        // di verifikasi visual 4 Des 11:04 WIB walau hover 3 detik.
-                                        <span
-                                          className="text-text-muted cursor-help underline decoration-dotted underline-offset-2"
-                                          onMouseEnter={(e) => showTrafficTip(e, olt.vendor?.startsWith('HSGQ')
-                                            ? 'Trafik per-ONU belum terbaca untuk ONU ini (counter SNMP belum ter-polling)'
-                                            : 'Trafik per-ONU tidak tersedia untuk perangkat ini — hanya OLT HSGQ yang punya counter per-ONU')}
-                                          onMouseLeave={() => setTrafficTip(null)}
-                                        >—</span>
-                                      ) : (
-                                        <span>
-                                          <span className="text-noc-cyan font-medium">↓ {formatTraffic(onu.traffic_in_mbps)}</span>
-                                          <span className="text-text-muted mx-1">/</span>
-                                          <span className="text-noc-emerald font-medium">↑ {formatTraffic(onu.traffic_out_mbps)}</span>
-                                        </span>
-                                      )
-                                    ) : (
-                                      <span className="text-text-muted">—</span>
-                                    )}
-                                  </td>
+                                  {/* ONU Traffic — satu komponen untuk semua status
+                                      (lihat OnuTrafficCell di atas): cabang offline
+                                      sebelumnya me-render "—" polos tanpa handler. */}
+                                  <OnuTrafficCell onu={onu} vendor={olt.vendor} onShowTip={showTrafficTip} onHideTip={() => setTrafficTip(null)} />
                                   {((onus[pon.id] || []).some((o) => o.distance != null)) && <td className="text-text-secondary font-mono text-xs">{onu.distance !== null ? `${onu.distance} m` : '—'}</td>}
                                   <td className="text-text-muted font-mono text-xs">{timeAgo(onu.last_seen)}</td>
                                   {user?.role === 'admin' && (
