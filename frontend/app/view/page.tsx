@@ -626,7 +626,9 @@ export default function WallboardPage() {
                                     )}
                                 />
                                 <span className="flex min-w-0 flex-1 flex-col">
-                                    <span className="truncate text-text-primary">{o.name}</span>
+                                    {/* Blocker 6: nama OLT di Wallboard dibungkus
+                                        (bukan truncate) — TV tidak bisa hover. */}
+                                    <span className="break-words whitespace-normal leading-snug text-text-primary">{o.name}</span>
                                     {o.total_onu === 0 && (o.traffic_in_mbps + o.traffic_out_mbps) > 0 && (
                                         <span
                                             className="font-mono text-[clamp(0.6rem,0.7vw,0.8rem)] text-noc-amber"
@@ -701,15 +703,19 @@ export default function WallboardPage() {
                                     >
                                         {a.severity === 'critical' ? 'SEV1' : a.severity === 'warning' ? 'SEV2' : 'SEV3'}
                                     </span>
+                                    {/* Blocker 6: nama alarm di Wallboard dibungkus
+                                        (bukan truncate) — TV tidak bisa hover;
+                                        nama pelanggan ("MUHAMAD MA…") dan tipe
+                                        alarm ("HIGH ATT…") harus terbaca penuh. */}
                                     <span
-                                        className="min-w-0 flex-1 truncate text-text-primary"
+                                        className="min-w-0 flex-1 break-words whitespace-normal leading-snug text-text-primary"
                                         title={`${a.olt_name}${a.pon_label ? ` · ${a.pon_label}` : ''}${a.onu_name ? ` · ${a.onu_name}` : (a.onu_serial ? ` · ${a.onu_serial}` : '')}`}
                                     >
                                         {shortOltName(a.olt_name)}
                                         {a.pon_label ? ` · ${a.pon_label}` : ''}
                                         {a.onu_name ? ` · ${a.onu_name}` : (a.onu_serial ? ` · ${a.onu_serial}` : '')}
                                     </span>
-                                    <span className="hidden w-24 flex-shrink-0 truncate text-right uppercase lg:inline">
+                                    <span className="hidden w-24 flex-shrink-0 break-words whitespace-normal text-right uppercase lg:inline">
                                         {a.type === 'los' && a.disconnect_reason ? disconnectReasonLabel(a.disconnect_reason) : a.type.replace(/_/g, ' ')}
                                     </span>
                                     {a.rx_power !== null && (

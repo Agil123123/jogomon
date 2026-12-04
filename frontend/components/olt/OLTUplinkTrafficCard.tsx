@@ -27,6 +27,21 @@ export function OLTUplinkTrafficCard({ uplinks, history, oltName }: Props) {
   const primaryUplink = uplinks.find(u => u.status === 'online') || uplinks[0];
   const peakThroughput = Math.max(...(history.length ? history.map(h => h.total_gbps) : [0]));
 
+  // Blocker 3 (4 Des 2026): "Saat ini" HARUS sama dengan titik terakhir
+  // grafik (bukan uplink online PERTAMA — yang sering nyaris 0, mis.
+  // DENNISDIRGA 0,026 Mbps -> header "0.00 Gbps" padahal garis di 0,04-0,06).
+  const lastPoint = filteredHistory.length ? filteredHistory[filteredHistory.length - 1] : null;
+  const currentInGbps = lastPoint ? lastPoint.traffic_in_gbps : (primaryUplink?.traffic_in_mbps || 0) / 1000;
+  const currentOutGbps = lastPoint ? lastPoint.traffic_out_gbps : (primaryUplink?.traffic_out_mbps || 0) / 1000;
+  // Sumbu-Y: auto-scale + headroom 20% dari puncak data YANG DITAMPILKAN
+  // (filteredHistory — mengikuti range 6h/12h/24h). Sebelumnya domain
+  // [0,'auto'] membuat puncak 0,11 G terpotong di sumbu maks 0,1 G.
+  const yPeak = Math.max(
+    0,
+    ...filteredHistory.map(h => Math.max(h.traffic_in_gbps, h.traffic_out_gbps, h.total_gbps)),
+  );
+  const yMax = yPeak > 0 ? Math.ceil(yPeak * 1.2 * 100) / 100 : 0.1;
+
   return (
     <div className="noc-card p-5 space-y-5 relative overflow-hidden">
       <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-noc-cyan/40 to-transparent" />
@@ -121,7 +136,9 @@ export function OLTUplinkTrafficCard({ uplinks, history, oltName }: Props) {
               {/* Utilization progress bar */}
               <div>
                 <div className="flex items-center justify-between text-[0.65rem] font-mono text-text-muted mb-1">
-                  <span>{t.uplinkUtilization}</span>
+                  {/* Blocker 2: kapasitas dari kecepatan port yang sebenarnya
+                      (1G untuk GE/SFP 1G) — BUKAN hardcoded "10G". */}
+                  <span>{t.uplinkUtilization.replace('{capacity}', `${port.speed_gbps}G`)}</span>
                   <span className="font-bold text-text-secondary">{port.utilization_percent}%</span>
                 </div>
                 <div className="h-1.5 w-full bg-white/[0.05] rounded-full overflow-hidden">
@@ -131,7 +148,11 @@ export function OLTUplinkTrafficCard({ uplinks, history, oltName }: Props) {
                       port.utilization_percent > 80 ? 'bg-noc-rose' :
                         port.utilization_percent > 60 ? 'bg-noc-amber' : 'bg-noc-cyan'
                     )}
-                    style={{ width: `${Math.min(port.utilization_percent, 100)}%` }}
+                    // Blocker 2: nilai kecil (>0) tetap terlihat sebagai bar
+                    // (min 0.8% lebar track) — sebelumnya 0,03% tampil
+                    // seperti garis/karakter asing "I". Angka % di label
+                    // tetap nilai sebenarnya.
+                    style={{ width: `${port.utilization_percent > 0 ? Math.max(Math.min(port.utilization_percent, 100), 0.8) : 0}%` }}
                   />
                 </div>
               </div>
@@ -146,8 +167,8 @@ export function OLTUplinkTrafficCard({ uplinks, history, oltName }: Props) {
           <div className="flex items-center justify-between mb-3 text-xs font-mono">
             <span className="text-text-muted">{t.uplinkChartLabel} ({oltName}):</span>
             <div className="flex items-center gap-4 text-xs font-mono">
-              <span className="text-noc-cyan">↓ {t.labelDown} ({t.chartCurrent}): <strong>{((primaryUplink?.traffic_in_mbps || 0) / 1000).toFixed(2)} Gbps</strong></span>
-              <span className="text-noc-emerald">↑ {t.labelUp}: <strong>{((primaryUplink?.traffic_out_mbps || 0) / 1000).toFixed(2)} Gbps</strong></span>
+              <span className="text-noc-cyan">↓ {t.labelDown} ({t.chartCurrent}): <strong>{currentInGbps.toFixed(2)} Gbps</strong></span>
+              <span className="text-noc-emerald">↑ {t.labelUp}: <strong>{currentOutGbps.toFixed(2)} Gbps</strong></span>
               <span className="text-noc-amber">{t.chartPeak24h}: <strong>{peakThroughput.toFixed(2)} Gbps</strong></span>
             </div>
           </div>
@@ -167,7 +188,7 @@ export function OLTUplinkTrafficCard({ uplinks, history, oltName }: Props) {
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.06)" vertical={false} />
                 <XAxis dataKey="time" tick={{ fill: '#94A3B8', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }} axisLine={{ stroke: 'rgba(148,163,184,0.1)' }} tickLine={false} />
-                <YAxis tick={{ fill: '#94A3B8', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" domain={[0, 'auto']} />
+                <YAxis tick={{ fill: '#94A3B8', fontSize: 10, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" domain={[0, yMax]} />
                 <Tooltip
                   content={({ active, payload, label }) => {
                     if (!active || !payload || !payload.length) return null;

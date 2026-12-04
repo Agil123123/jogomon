@@ -127,7 +127,7 @@ async def _summary_for(db: AsyncSession, olts: list[OLT]) -> list[OLTSummaryOut]
     return out
 
 
-def _pon_out(pon: PON) -> PONDetailOut:
+def _pon_out(pon: PON, traffic_available: bool = False) -> PONDetailOut:
     return PONDetailOut(
         id=pon.id,
         olt_id=pon.olt_id,
@@ -141,6 +141,7 @@ def _pon_out(pon: PON) -> PONDetailOut:
         last_poll=pon.last_poll,
         traffic_in_mbps=pon.traffic_in_mbps,
         traffic_out_mbps=pon.traffic_out_mbps,
+        traffic_available=traffic_available,
     )
 
 
@@ -215,6 +216,26 @@ async def get_olt(olt_id: uuid.UUID, db: DB, _: CurrentUser) -> OLTDetailOut:
         .scalars()
         .all()
     )
+    # Blocker 1: PON mana yang punya data trafik per-ONU (ada ONU dengan
+    # traffic_in/out tidak NULL). Satu query agregat untuk semua PON OLT
+    # ini — data-driven, bukan dari vendor. PON tanpa data tampil "—" di UI.
+    traffic_pon_ids: set[uuid.UUID] = set()
+    if pons:
+        traffic_pon_ids = set(
+            (
+                await db.execute(
+                    select(ONU.pon_id)
+                    .where(
+                        ONU.pon_id.in_([p.id for p in pons]),
+                        (ONU.traffic_in_mbps.isnot(None))
+                        | (ONU.traffic_out_mbps.isnot(None)),
+                    )
+                    .distinct()
+                )
+            )
+            .scalars()
+            .all()
+        )
     uplinks = (
         (
             await db.execute(
@@ -283,7 +304,7 @@ async def get_olt(olt_id: uuid.UUID, db: DB, _: CurrentUser) -> OLTDetailOut:
             .scalars()
             .all()[::-1]
         ],
-        pons=[_pon_out(p) for p in pons],
+        pons=[_pon_out(p, traffic_available=p.id in traffic_pon_ids) for p in pons],
     )
 
 

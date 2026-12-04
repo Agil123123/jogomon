@@ -467,6 +467,12 @@ class PONDetailOut(ORMModel):
     last_poll: datetime | None = None
     traffic_in_mbps: float
     traffic_out_mbps: float
+    # Blocker 1 (4 Des 2026): True bila PON ini punya data trafik per-ONU
+    # (ada ONU dengan traffic_in/out tidak NULL — HSGQ via SNMP). False
+    # untuk vendor tanpa counter per-ONU (VSOL/HIOSO/C-Data/G02ID): UI
+    # menampilkan "—" (tidak tersedia), BUKAN "0 Mbps" yang menyesatkan.
+    # Data-driven (bukan dari vendor) — dihitung api/olts.py dari tabel ONU.
+    traffic_available: bool = False
 
 
 class OLTDetailOut(OLTSummaryOut):
@@ -675,6 +681,24 @@ class AlarmOut(BaseModel):
     sent_to_telegram: bool = False
     occurrence_count: int = 1
     last_seen_at: datetime | None = None
+
+
+class AlarmSummaryOut(BaseModel):
+    """Ringkasan alarm TANPA limit baris (blocker 5, 4 Des 2026).
+
+    Dihitung COUNT(*) di DB — satu sumber kebenaran untuk "alarm aktif"
+    di Dashboard (KPI) maupun halaman Alarm. Sebelum ini halaman Alarm
+    menghitung dari `GET /alarms` (default limit 100 baris terbaru) dan
+    mendapat 25, sementara Dashboard (COUNT) mendapat 221 — dua angka
+    berbeda dengan label yang sama. `olt_names` = nama OLT yang punya
+    alarm (status apa pun), untuk dropdown filter halaman Alarm.
+    """
+
+    active: int = 0
+    critical: int = 0
+    unacked: int = 0
+    closed: int = 0
+    olt_names: list[str] = []
 
 
 class ActionResult(BaseModel):

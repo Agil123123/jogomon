@@ -159,12 +159,66 @@ class _Table:
         return self.cell(line, lambda n: any(a in n for a in aliases))
 
 
+# Pola string error CLI (blocker 4, 4 Des 2026): firmware Sraten menolak
+# `show interface brief` ("Unknown command: show interfacebrief") dan
+# `_find_table(lines, "interface")` mencocokkan baris error itu sebagai
+# header tabel ("show interfacebrief" mengandung "interface"), sehingga
+# baris error berikutnya diparse jadi kartu port bernama
+# "vty% [VTY] vty[node:4],Unknown command: show interfacebrief".
+# Nama port yang cocok pola ini JANGAN PERNAH disimpan ke snapshot/DB.
+_CLI_ERROR_TOKENS = (
+    "unknown command",
+    "invalid command",
+    "invalid input",
+    "command incomplete",
+    "ambiguous command",
+    "vty",
+    "[vty]",
+    "syntax error",
+    "% ",
+    "show ",
+)
+
+
+def looks_like_cli_error(name: str, *, check_length: bool = True) -> bool:
+    """True bila `name` terlihat seperti string error CLI, bukan nama port.
+
+    Dipakai parse_uplink (sumber) dan scheduler._upsert_uplink (pertahanan
+    berlapis). Nama port legit di fleet ini: GE01, SFP+, XGE, PON — pendek,
+    tanpa spasi dan tanpa koma. Nama error selalu panjang (>32 karakter)
+    atau mengandung token error / spasi / koma.
+
+    `check_length=False` dipakai _find_table untuk baris header tabel:
+    baris header memang panjang (>32 karakter) dan boleh berkoma — yang
+    dicek hanya token error-nya ("Unknown command", "vty", "show ", ...).
+    """
+    if not name:
+        return False
+    low = name.strip().lower()
+    if any(tok in low for tok in _CLI_ERROR_TOKENS):
+        return True
+    if not check_length:
+        return False
+    if len(name.strip()) > 32:
+        return True
+    if "," in name:
+        return True
+    return False
+
+
 def _find_table(lines: list[str], *required: str) -> tuple[_Table, list[str]] | None:
     """Temukan baris header yang memuat semua kata kunci `required`, kembalikan
-    (tabel, baris-data setelah header)."""
+    (tabel, baris-data setelah header).
+
+    Blocker 4: baris error CLI / echo perintah (mis. "show interfacebrief"
+    atau "vty% ... Unknown command: ...") BUKAN header tabel — lewati,
+    walau mengandung kata kunci yang dicari ("interface").
+    """
     for i, line in enumerate(lines):
         norm = _norm(line)
         if all(req in norm for req in required):
+            if looks_like_cli_error(line, check_length=False):
+                continue
             return _Table(line), lines[i + 1 :]
     return None
 
@@ -438,8 +492,19 @@ def assemble_pons(
             )
 
         pon = PONData(slot=slot, port=port, status=status, onus=onus)
-        pon.traffic_in_mbps = round(sum(o.traffic_in_mbps or 0.0 for o in onus), 3)
-        pon.traffic_out_mbps = round(sum(o.traffic_out_mbps or 0.0 for o in onus), 3)
+        # Arah trafik PON (blocker 1, 4 Des 2026): trafik per-ONU diukur
+        # dari sudut ONU/OLT-PON — `traffic_in` ONU = upload (masuk OLT
+        # dari ONU), `traffic_out` ONU = download (keluar OLT ke ONU).
+        # Sedangkan field PON/UI memakai sudut uplink internet: `in` =
+        # Down (download), `out` = Up (upload). Jadi arahnya DIBALIK:
+        # PON.in (Down) = Σ ONU.out; PON.out (Up) = Σ ONU.in.
+        # Bukti Bulus: Σ ONU.out 92,97 ≈ uplink-in 94,26; Σ ONU.in 10,11
+        # ≈ uplink-out 10,22. Penjumlahan naive in→in/out→out (sebelum
+        # ini) menukar arah dan, karena trafik ONU baru ditempel belakangan
+        # oleh scheduler, nilainya 0 di sini — dihitung ulang di
+        # scheduler._upsert_pon dari trafik ONU yang sudah di-merge.
+        pon.traffic_in_mbps = round(sum(o.traffic_out_mbps or 0.0 for o in onus), 3)
+        pon.traffic_out_mbps = round(sum(o.traffic_in_mbps or 0.0 for o in onus), 3)
         pons.append(pon)
     return pons
 
@@ -505,13 +570,44 @@ def parse_epon_onu_info(port: int, text: str) -> dict[int, ONUData]:
             if name_cell and name_cell.upper() not in {"NO-DESCRIPTION", "NO-DESCRIPTI"}:
                 name = name_cell.strip() or None
                 # Fixed-width ONU-Name column can be shorter than configured label.
-                full_name = re.search(
-                    r"\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}\s+(.+?)\s+NO-DESCRIP",
+                # Kolom nama di baris data bergeser ~3 karakter ke kanan dari
+                # posisi header (kolom Reg-time data 19 karakter vs header 8),
+                # sehingga slice _Table memotong nama jadi 10 karakter
+                # ("HERU WIBOWO" -> "HERU WIBOW"). Nama LENGKAP (sampai
+                # batas tampilan CLI 12 karakter) masih ada di baris mentah
+                # setelah Reg-time. Pemisah nama<->desc TIDAK konsisten:
+                # kolom desc mulai di posisi tetap, jadi namanya 12 karakter
+                # pemisahnya 1 spasi ("AGUS WAGIANT AGUS WAGIANT"), namanya
+                # 11 karakter pemisahnya 2 spasi ("HERU WIBOWO  HERU WIBOWO").
+                # Karena itu regex pemisah "\s{2,}" saja gagal untuk nama
+                # 12 karakter. Urutan pemulihan (fleet ini desc-nya selalu
+                # = nama itu sendiri, atau "NO-DESCRIPTION"):
+                #   1. desc == nama (pengulangan): "NAMA NAMA" -> NAMA.
+                #   2. pemisah 2+ spasi: "NAMA  DESC-LAIN" -> NAMA.
+                #   3. desc NO-DESCRIPTION: "NAMA  NO-DESCRIP..." -> NAMA.
+                # Batas: CLI `show onu-info` sendiri memotong nama di 12
+                # karakter ("AGUS WAGIANTO" -> "AGUS WAGIANT"); nama penuh
+                # 13-26 karakter tidak ada di output CLI ini (hanya di web
+                # /onutable & record PPPoE) — lihat _onu_conflict_set.
+                _after_regtime = re.search(
+                    r"\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}\s+(.+?)\s*$",
                     line,
-                    re.IGNORECASE,
                 )
-                if full_name:
-                    name = full_name.group(1).strip() or name
+                if _after_regtime:
+                    _tail = _after_regtime.group(1).strip()
+                    _rep = re.match(r"^(.+)\s+\1$", _tail)
+                    if _rep:
+                        name = _rep.group(1).strip() or name
+                    else:
+                        _sep2 = re.search(r"^(.+?)\s{2,}", _tail)
+                        if _sep2:
+                            name = _sep2.group(1).strip() or name
+                        else:
+                            _nodesc = re.search(
+                                r"^(.+?)\s+NO-DESCRIP", _tail, re.IGNORECASE
+                            )
+                            if _nodesc:
+                                name = _nodesc.group(1).strip() or name
         if status is DeviceStatus.UNKNOWN:
             token = _status_token(line, ONU_STATE_MAP)
             if token:
@@ -776,6 +872,10 @@ def _mac_address(line: str) -> str | None:
 # --------------------------------------------------------------------------
 
 
+# --- Uplink (SFP+/QSFP) ----------------------------------------------------
+#
+# Denylist string error CLI tinggal di looks_like_cli_error (di atas,
+# sebelum _find_table) — dipakai di sini dan di scheduler._upsert_uplink.
 def parse_uplink(text: str) -> list[UplinkData]:
     """Parse statistik uplink. Best-effort: butuh kolom rate eksplisit.
 
@@ -793,6 +893,9 @@ def parse_uplink(text: str) -> list[UplinkData]:
     for line in data_lines:
         name = tbl.cell_alias(line, "interface", "port", "name")
         if not name:
+            continue
+        # Blocker 4: nama port mirip string error CLI -> buang baris ini.
+        if looks_like_cli_error(name):
             continue
         status_cell = tbl.cell_alias(line, "status", "state", "oper", "link")
         uplinks.append(

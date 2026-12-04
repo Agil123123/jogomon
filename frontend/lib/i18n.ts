@@ -138,6 +138,7 @@ export interface Translations {
   uplinkSubtitle: string;
   ponTrafficTitle: string;
   ponTrafficSubtitle: string;
+  ponTrafficUnavailable: string;
   gponCapacity: string;
   ponBreakdownTitle: string;
   ponClickHint: string;
@@ -532,6 +533,7 @@ const idTranslations: Translations = {
   uplinkSubtitle: 'Throughput uplink ke core network',
   ponTrafficTitle: 'Trafik & Utilisasi Port PON',
   ponTrafficSubtitle: 'Throughput tiap port PON (kapasitas GPON 2.5 Gbps)',
+  ponTrafficUnavailable: 'Trafik per-PON tidak tersedia untuk perangkat ini',
   gponCapacity: 'Kapasitas GPON',
   ponBreakdownTitle: 'Rincian Port PON',
   ponClickHint: 'Klik baris PON untuk lihat daftar ONU pelanggan',
@@ -715,7 +717,7 @@ const idTranslations: Translations = {
   // Uplink card
   uplinkInbound: 'Inbound (Down)',
   uplinkOutbound: 'Outbound (Up)',
-  uplinkUtilization: 'Utilisasi port (kapasitas 10G)',
+  uplinkUtilization: 'Utilisasi port (kapasitas {capacity})',
   uplinkChartLabel: 'Grafik throughput uplink',
   uplinkStandby: 'Standby (LACP)',
   uplinkFullDuplex: 'Full Duplex',
@@ -923,6 +925,7 @@ const enTranslations: Translations = {
   uplinkSubtitle: 'Uplink throughput to core network',
   ponTrafficTitle: 'PON Port Traffic & Utilization',
   ponTrafficSubtitle: 'Throughput per PON port (2.5 Gbps GPON capacity)',
+  ponTrafficUnavailable: 'Per-PON traffic not available on this device',
   gponCapacity: 'GPON Capacity',
   ponBreakdownTitle: 'PON Port Breakdown',
   ponClickHint: 'Click a PON row to view its connected ONU subscribers',
@@ -1106,7 +1109,7 @@ const enTranslations: Translations = {
   // Uplink card
   uplinkInbound: 'Inbound (Down)',
   uplinkOutbound: 'Outbound (Up)',
-  uplinkUtilization: 'Port utilization (10G capacity)',
+  uplinkUtilization: 'Port utilization ({capacity} capacity)',
   uplinkChartLabel: 'Uplink throughput graph',
   uplinkStandby: 'Standby (LACP)',
   uplinkFullDuplex: 'Full Duplex',

@@ -162,9 +162,22 @@ class TestOnuConflictSet(unittest.TestCase):
         o = _onu(1, DeviceStatus.ONLINE, serial_number="AA:BB", name="TOKO", traffic_in_mbps=1.5)
         s = _onu_conflict_set(o, _excluded())
         self.assertEqual(s["serial_number"], "<serial_number>")
-        self.assertEqual(s["name"], "<name>")
+        # Blocker 6 (4 Des 2026): nama tidak lagi `excluded.name` mentah —
+        # ia CASE yang mempertahankan nama DB yang lebih panjang bila nama
+        # poll adalah prefix-nya (truncation CLI 12 karakter). Kunci
+        # "name" tetap HANYA ada bila o.name tidak None (diuji di bawah).
+        from sqlalchemy.sql.elements import Case
+
+        self.assertIn("name", s)
+        self.assertIsInstance(s["name"], Case)
         self.assertEqual(s["traffic_in_mbps"], "<traffic_in>")
         self.assertNotIn("traffic_out_mbps", s)
+
+    def test_name_absent_when_none(self):
+        # Nama None -> kunci "name" tidak ada (jangan timpa nama DB).
+        o = _onu(1, DeviceStatus.ONLINE, serial_number="AA:BB", name=None)
+        s = _onu_conflict_set(o, _excluded())
+        self.assertNotIn("name", s)
 
 
 class TestEffectivePonCounts(unittest.TestCase):

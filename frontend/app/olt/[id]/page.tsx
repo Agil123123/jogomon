@@ -310,7 +310,12 @@ export default function OLTDetailPage() {
             }
           />
 
-          {/* CPU */}
+          {/* CPU — Blocker 2: sembunyikan bila tidak tersedia (null),
+              jangan tampil "—" yang terlihat rusak. CPU tersedia di HSGQ
+              (SSH) + HIOSO/VSOL (web); RAM hanya HIOSO/VSOL; suhu board
+              tidak disediakan vendor mana pun (kartu suhu praktis selalu
+              tersembunyi sampai ada sumbernya). */}
+          {olt.cpu_usage !== null && olt.cpu_usage !== undefined && (
           <KPICard
             title={t.metricCpu}
             value={formatPercent(olt.cpu_usage)}
@@ -320,8 +325,10 @@ export default function OLTDetailPage() {
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="4" y="4" width="16" height="16" rx="2" /><rect x="9" y="9" width="6" height="6" /><line x1="9" y1="1" x2="9" y2="4" /><line x1="15" y1="1" x2="15" y2="4" /><line x1="9" y1="20" x2="9" y2="23" /><line x1="15" y1="20" x2="15" y2="23" /></svg>
             }
           />
+          )}
 
-          {/* Memory */}
+          {/* Memory — Blocker 2: sembunyikan bila tidak tersedia. */}
+          {olt.memory_usage !== null && olt.memory_usage !== undefined && (
           <KPICard
             title={t.metricRam}
             value={formatPercent(olt.memory_usage)}
@@ -331,8 +338,10 @@ export default function OLTDetailPage() {
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M6 19v-3" /><path d="M10 19v-3" /><path d="M14 19v-3" /><path d="M18 19v-3" /><rect x="2" y="5" width="20" height="9" rx="2" /></svg>
             }
           />
+          )}
 
-          {/* Temperature */}
+          {/* Temperature — Blocker 2: sembunyikan bila tidak tersedia. */}
+          {olt.temperature !== null && olt.temperature !== undefined && (
           <KPICard
             title={t.metricTemp}
             value={formatTemp(olt.temperature)}
@@ -342,6 +351,7 @@ export default function OLTDetailPage() {
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z" /></svg>
             }
           />
+          )}
 
           {/* Uptime */}
           <KPICard

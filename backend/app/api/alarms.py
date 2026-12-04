@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from sqlalchemy import Row, Select, select
+from sqlalchemy import Row, Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -26,7 +26,7 @@ from app.models import (
     AlarmStatus,
     AlarmType,
 )
-from app.schemas import ActionResult, AlarmOut
+from app.schemas import ActionResult, AlarmOut, AlarmSummaryOut
 from app.services.auth import AdminUser, CurrentUser
 from app.services.telegram import notify_alarm
 
@@ -117,6 +117,59 @@ async def list_alarms(
     stmt = stmt.order_by(Alarm.created_at.desc()).limit(limit).offset(offset)
     rows: Sequence[Row] = (await db.execute(stmt)).all()
     return [_to_out(r) for r in rows]
+
+
+@router.get("/summary", response_model=AlarmSummaryOut)
+async def alarm_summary(
+    db: DB,
+    _: CurrentUser,
+    group: Annotated[str | None, Query()] = None,
+) -> AlarmSummaryOut:
+    """Ringkasan alarm TANPA limit baris (blocker 5, 4 Des 2026).
+
+    Satu sumber kebenaran untuk "alarm aktif": Dashboard (KPI) dan halaman
+    Alarm sama-sama memakai hitungan COUNT(*) ini. Sebelumnya halaman Alarm
+    menghitung dari `GET /alarms` (default limit 100 baris terbaru) dan
+    mendapat 25, sementara Dashboard mendapat 221 — dua angka berbeda
+    dengan label yang sama. `olt_names` = OLT yang punya alarm (status
+    apa pun), untuk dropdown filter halaman Alarm.
+    """
+    base = select(Alarm).select_from(Alarm)
+    if group:
+        base = base.join(OLT, Alarm.olt_id == OLT.id).where(OLT.group == group)
+
+    async def _run(where_clause) -> int:
+        stmt = select(func.count()).select_from(base.where(where_clause).subquery())
+        return (await db.execute(stmt)).scalar_one()
+
+    active = await _run(Alarm.status != AlarmStatus.CLOSED)
+    critical = await _run(
+        (Alarm.status != AlarmStatus.CLOSED)
+        & (Alarm.severity == AlarmSeverity.CRITICAL)
+    )
+    unacked = await _run(Alarm.status == AlarmStatus.ACTIVE)
+    closed = await _run(Alarm.status == AlarmStatus.CLOSED)
+    olt_names_q = (
+        select(OLT.name)
+        .select_from(Alarm)
+        .join(OLT, Alarm.olt_id == OLT.id)
+        .where(OLT.name.isnot(None))
+    )
+    if group:
+        olt_names_q = olt_names_q.where(OLT.group == group)
+    olt_names = [
+        row[0]
+        for row in (
+            await db.execute(olt_names_q.distinct().order_by(OLT.name))
+        ).all()
+    ]
+    return AlarmSummaryOut(
+        active=active,
+        critical=critical,
+        unacked=unacked,
+        closed=closed,
+        olt_names=olt_names,
+    )
 
 
 @router.post("/{alarm_id}/acknowledge", response_model=AlarmOut)

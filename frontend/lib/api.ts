@@ -9,7 +9,7 @@ import {
   getMockKPI, getMockOpticalSummary, getMockRxDistribution, getMockWorstONUs,
   getMockOLTs, getMockAlarms, getOLTGroups, getMockGroupSummaries, OLT_GROUP_ALL,
   type KPI, type OpticalSummary, type RxDistribution, type WorstONU,
-  type OLTSummary, type OLTDetail, type Alarm, type ONUDetail, type ONUHistory,
+  type OLTSummary, type OLTDetail, type Alarm, type AlarmSummary, type ONUDetail, type ONUHistory,
   type Threshold, type PollingInterval, type TrafficHistoryPoint, type TelegramConfig,
   type OLTGroupSummary,
 } from './mock-data';
@@ -497,6 +497,24 @@ export async function fetchAlarms(filters?: { status?: string; severity?: string
   if (filters?.active_only) extra.active_only = 'true';
   if (filters?.limit) extra.limit = String(filters.limit);
   return apiFetch(`/alarms${scopeQuery(filters?.group, extra)}`);
+}
+
+// Blocker 5 (4 Des 2026): ringkasan alarm TANPA limit baris — satu sumber
+// kebenaran untuk "alarm aktif". Menghitung dari `GET /alarms` (limit 100)
+// memberi angka yang salah (25 vs 221 di Dashboard). Endpoint backend
+// `GET /api/alarms/summary` menghitung COUNT(*) di DB.
+export async function fetchAlarmSummary(group?: string): Promise<AlarmSummary> {
+  if (USE_MOCK) {
+    const alarms = getMockAlarms(group);
+    return {
+      active: alarms.filter((a) => a.status !== 'closed').length,
+      critical: alarms.filter((a) => a.status !== 'closed' && a.severity === 'critical').length,
+      unacked: alarms.filter((a) => a.status === 'active').length,
+      closed: alarms.filter((a) => a.status === 'closed').length,
+      olt_names: Array.from(new Set(alarms.map((a) => a.olt_name))).sort((a, b) => a.localeCompare(b)),
+    };
+  }
+  return apiFetch(`/alarms/summary${scopeQuery(group)}`);
 }
 
 export async function acknowledgeAlarm(alarmId: string): Promise<void> {

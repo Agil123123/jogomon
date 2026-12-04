@@ -28,6 +28,7 @@ from app.api.websocket import broadcast_event
 from app.collector.adapters.cdata import build_collectors as build_cdata_collectors
 from app.collector.adapters.hioso import build_collectors as build_hioso_collectors
 from app.collector.adapters.hsgq import build_collectors as build_hsgq_collectors
+from app.collector.adapters.hsgq.parser import looks_like_cli_error
 from app.collector.adapters.vsol import build_collectors as build_vsol_collectors
 from app.collector.base import Collector, CollectorError, OLTSnapshot, ONUData, PONData, UplinkData
 from app.config import settings
@@ -762,6 +763,17 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
                     snap.protocol = collector.protocol
                     snap.firmware = snap.firmware or snapshot.firmware
                     snap.uptime = snap.uptime or snapshot.uptime
+                    # Blocker 2 (4 Des 2026): SNMP TIDAK BOLEH menimpa
+                    # telemetri SSH dengan None. OID CPU-load / storage
+                    # SNMP tidak ada di firmware HSGQ ini (SNMP selalu
+                    # mengembalikan cpu=None, mem=None), sementara SSH
+                    # berhasil baca CPU ("Get the CPU usage is 25%").
+                    # Tanpa baris ini, CPU SSH 6,06% tertimpa None tiap
+                    # siklus dan kartu CPU/RAM di UI selalu "—".
+                    # Pola yang sama seperti firmware/uptime di atas.
+                    snap.cpu_usage = snap.cpu_usage if snap.cpu_usage is not None else snapshot.cpu_usage
+                    snap.memory_usage = snap.memory_usage if snap.memory_usage is not None else snapshot.memory_usage
+                    snap.temperature = snap.temperature if snap.temperature is not None else snapshot.temperature
                     # Tempel trafik per-ONU (SNMP ifTable, join MAC/nama)
                     # ke data ONU dari SSH.
                     _merge_onu_traffic(snapshot, snap)
@@ -862,10 +874,21 @@ async def _persist_snapshot(
     now = _now()
 
     # --- Telemetry chassis ---
+    # Blocker 2 (4 Des 2026): telemetri HANYA ditimpa bila snapshot punya
+    # nilai — jangan hapus nilai terakhir yang masih valid dengan None.
+    # Pola yang sama seperti trafik ONU di _onu_conflict_set: snapshot
+    # tanpa nilai (mis. SNMP gagal baca CPU, atau vendor tanpa suhu) tidak
+    # boleh mengosongkan kolom yang sudah terisi. Nilai basi tetap lebih
+    # berguna daripada "—", dan last_poll menunjukkan kapan terakhir
+    # diperbarui. (Kasus riil: SNMP menimpa CPU SSH 6,06% dengan None
+    # tiap siklus karena OID CPU/load tidak ada di firmware HSGQ ini.)
     olt.status = DeviceStatus.ONLINE
-    olt.cpu_usage = snap.cpu_usage
-    olt.memory_usage = snap.memory_usage
-    olt.temperature = snap.temperature
+    if snap.cpu_usage is not None:
+        olt.cpu_usage = snap.cpu_usage
+    if snap.memory_usage is not None:
+        olt.memory_usage = snap.memory_usage
+    if snap.temperature is not None:
+        olt.temperature = snap.temperature
     olt.uptime = snap.uptime
     olt.firmware = snap.firmware
     olt.traffic_in_mbps = snap.traffic_in_mbps
@@ -1036,6 +1059,16 @@ async def _accumulate_onu_traffic(
 
 
 async def _upsert_uplink(db: AsyncSession, olt_id: uuid.UUID, u: UplinkData, now: datetime) -> None:
+    # Blocker 4 (pertahanan berlapis, 4 Des 2026): nama port mirip string
+    # error CLI (mis. "vty% [VTY] vty[node:4],Unknown command: ...")
+    # JANGAN PERNAH masuk DB — sumbernya sudah disaring di
+    # parser.parse_uplink, ini jaring pengaman bila ada adapter lain yang
+    # lolos membawa nama error.
+    if looks_like_cli_error(u.name):
+        logger.warning(
+            "Uplink bernama error CLI ditolak (olt %s): %r", olt_id, u.name
+        )
+        return
     stmt = pg_insert(UplinkPort).values(
         olt_id=olt_id,
         name=u.name,
@@ -1087,6 +1120,25 @@ def _effective_pon_counts(
     return total, online, offline
 
 
+def _pon_traffic_from_onus(
+    onus: list[ONUData],
+) -> tuple[float | None, float | None, bool]:
+    """Hitung trafik PON dari trafik per-ONU (blocker 1, 4 Des 2026).
+
+    Mengembalikan (pon_in_mbps, pon_out_mbps, has_traffic). Arah dibalik
+    (lihat parser.assemble_pons): PON.in (Down) = Σ ONU.out (download),
+    PON.out (Up) = Σ ONU.in (upload). `has_traffic` False bila TIDAK ADA
+    ONU bertrafik (vendor tanpa counter per-ONU) — pemanggil JANGAN
+    menimpa nilai lama dengan 0 dalam kasus itu.
+    """
+    onu_in = [o.traffic_in_mbps for o in onus if o.traffic_in_mbps is not None]
+    onu_out = [o.traffic_out_mbps for o in onus if o.traffic_out_mbps is not None]
+    has_traffic = bool(onu_in or onu_out)
+    if not has_traffic:
+        return None, None, False
+    return round(sum(onu_out), 3), round(sum(onu_in), 3), True
+
+
 async def _upsert_pon(
     db: AsyncSession,
     olt_id: uuid.UUID,
@@ -1119,6 +1171,24 @@ async def _upsert_pon(
     total, online, offline = _effective_pon_counts(p, preserved)
     low_rx = sum(1 for o in p.onus if is_degraded(o.rx_power, thresholds))
 
+    # Blocker 1 (4 Des 2026): trafik PON dihitung ulang dari trafik
+    # per-ONU yang sudah di-merge SNMP ke p.onus (lihat
+    # _pon_traffic_from_onus). `assemble_pons` di parser menghitungnya
+    # TERLALU DINI (saat parse, ONU belum punya trafik), jadi nilai
+    # parser selalu 0 dan kartu PON di UI selalu "0 Mbps".
+    # Bila TIDAK ADA ONU bertrafik di PON ini (vendor tanpa counter
+    # per-ONU: VSOL/HIOSO/C-Data/G02ID), JANGAN timpa nilai lama dengan 0
+    # — biarkan nilai terakhir. Nilai 0 di DB untuk PON tanpa data
+    # ditampilkan UI sebagai "—" lewat flag traffic_available (api/olts.py).
+    pon_in, pon_out, has_traffic = _pon_traffic_from_onus(p.onus)
+
+    set_traffic: dict[str, object] = {}
+    if has_traffic:
+        set_traffic = {
+            "traffic_in_mbps": pon_in,
+            "traffic_out_mbps": pon_out,
+        }
+
     stmt = pg_insert(PON).values(
         olt_id=olt_id,
         slot=p.slot,
@@ -1128,8 +1198,11 @@ async def _upsert_pon(
         online_onu=online,
         offline_onu=offline,
         low_rx_onu=low_rx,
-        traffic_in_mbps=p.traffic_in_mbps,
-        traffic_out_mbps=p.traffic_out_mbps,
+        # INSERT baris baru: kolom NOT NULL, jadi tanpa data isi 0.0.
+        # (Baris lama yang konflik tidak tersentuh trafiknya — lihat
+        # set_traffic di bawah.)
+        traffic_in_mbps=pon_in if pon_in is not None else 0.0,
+        traffic_out_mbps=pon_out if pon_out is not None else 0.0,
         last_poll=now,
     )
     excluded = stmt.excluded
@@ -1141,8 +1214,7 @@ async def _upsert_pon(
             "online_onu": excluded.online_onu,
             "offline_onu": excluded.offline_onu,
             "low_rx_onu": excluded.low_rx_onu,
-            "traffic_in_mbps": excluded.traffic_in_mbps,
-            "traffic_out_mbps": excluded.traffic_out_mbps,
+            **set_traffic,
             "last_poll": excluded.last_poll,
         },
     ).returning(PON.id)
@@ -1187,7 +1259,27 @@ def _onu_conflict_set(o: ONUData, excluded) -> dict[str, object]:
     if o.serial_number is not None:
         set_["serial_number"] = excluded.serial_number
     if o.name is not None:
-        set_["name"] = excluded.name
+        # Blocker 6 (4 Des 2026): JANGAN timpa nama DB yang lebih panjang
+        # dengan nama poll yang lebih pendek bila nama poll adalah PREFIX
+        # nama DB — itu truncation tampilan CLI (12 karakter), bukan nama
+        # baru. Contoh: DB "AGUS WAGIANTO" (13, dari auto-naming) vs poll
+        # "AGUS WAGIANT" (12, dari `show onu-info`) — poller TIDAK BOLEH
+        # memotong nama lengkap yang sudah tersimpan. Nama baru yang lebih
+        # panjang atau berbeda tetap ditulis. Diwujudkan sebagai CASE di
+        # SET clause (bukan WHERE — WHERE akan memblokir SEMUA kolom
+        # upsert, bukan cuma nama).
+        set_["name"] = case(
+            (
+                and_(
+                    func.length(ONU.name) > func.length(excluded.name),
+                    # starts_with() fungsi Postgres (bukan LIKE — LIKE
+                    # akan salah bila nama baru mengandung '%'/'_').
+                    func.starts_with(ONU.name, excluded.name),
+                ),
+                ONU.name,
+            ),
+            else_=excluded.name,
+        )
     # Trafik: hanya timpa kalau snapshot punya nilai. Snapshot tanpa suplemen
     # SNMP (mis. SNMP gagal satu siklus, atau vendor tanpa trafik per-ONU)
     # membawa None — menimpanya akan menghapus rate terakhir yang masih

@@ -5,9 +5,9 @@ import { MainLayout } from '@/components/layout/MainLayout';
 import { useAuthStore } from '@/lib/store';
 import { useTranslation } from '@/lib/i18n';
 import { useRouter } from 'next/navigation';
-import { fetchAlarms, acknowledgeAlarm, closeAlarm, resendAlarmToTelegram } from '@/lib/api';
+import { fetchAlarms, fetchAlarmSummary, fetchOLTList, acknowledgeAlarm, closeAlarm, resendAlarmToTelegram } from '@/lib/api';
 import { cn, timeAgo, getBadgeClass, disconnectReasonLabel } from '@/lib/utils';
-import type { Alarm } from '@/lib/mock-data';
+import type { Alarm, AlarmSummary } from '@/lib/mock-data';
 
 const SEVERITY_FILTERS = ['all', 'critical', 'warning', 'info'] as const;
 const STATUS_FILTERS = ['all', 'active', 'acknowledged', 'closed'] as const;
@@ -17,7 +17,10 @@ export default function AlarmsPage() {
   const { t } = useTranslation();
   const router = useRouter();
   const [alarms, setAlarms] = useState<Alarm[]>([]);
-  const [allAlarms, setAllAlarms] = useState<Alarm[]>([]);
+  // Blocker 5: ringkasan TANPA limit baris + daftar OLT LENGKAP — keduanya
+  // dari endpoint yang benar, bukan dari 100 baris alarm terbaru.
+  const [summary, setSummary] = useState<AlarmSummary>({ active: 0, critical: 0, unacked: 0, closed: 0, olt_names: [] });
+  const [oltOptions, setOltOptions] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [severityFilter, setSeverityFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('active');
@@ -41,39 +44,44 @@ export default function AlarmsPage() {
     }
   }, [severityFilter, statusFilter, oltFilter]);
 
-  // Ringkasan dihitung dari daftar tanpa filter, supaya angkanya tidak
-  // ikut berubah saat operator memfilter tabel.
-  const loadAllAlarms = useCallback(async () => {
+  // Blocker 5 (4 Des 2026): ringkasan dihitung server-side oleh
+  // `GET /api/alarms/summary` (COUNT(*) di DB, tanpa limit 100). Sebelumnya
+  // dihitung dari `fetchAlarms({})` — backend default limit 100 — sehingga
+  // halaman Alarm menulis "25 aktif" sementara Dashboard KPI menulis 221.
+  // Definisi "alarm aktif" = status != closed (sama persis dengan KPI).
+  // Filter OLT diambil dari daftar OLT lengkap (27), bukan dari 100 baris
+  // alarm terbaru (sebelumnya hanya 15 OLT; Bulus Ayam Putih tidak ada).
+  const loadSummary = useCallback(async () => {
     try {
-      setAllAlarms(await fetchAlarms({}));
+      setSummary(await fetchAlarmSummary());
     } catch { /* ringkasan boleh kosong; tabel tetap jalan */ }
+  }, []);
+
+  const loadOltOptions = useCallback(async () => {
+    try {
+      const olts = await fetchOLTList();
+      setOltOptions(olts.map((o) => o.name).sort((a, b) => a.localeCompare(b)));
+    } catch { /* filter tetap jalan; opsi boleh kosong */ }
   }, []);
 
   useEffect(() => {
     if (!hasHydrated) return;
     if (!isAuthenticated) { router.push('/login'); return; }
     loadAlarms();
-    loadAllAlarms();
-  }, [isAuthenticated, hasHydrated, router, loadAlarms, loadAllAlarms]);
-
-  const summary = {
-    active: allAlarms.filter((a) => a.status !== 'closed').length,
-    critical: allAlarms.filter((a) => a.status !== 'closed' && a.severity === 'critical').length,
-    unacked: allAlarms.filter((a) => a.status === 'active').length,
-    closed: allAlarms.filter((a) => a.status === 'closed').length,
-  };
-  const oltOptions = Array.from(new Set(allAlarms.map((a) => a.olt_name))).sort((a, b) => a.localeCompare(b));
+    loadSummary();
+    loadOltOptions();
+  }, [isAuthenticated, hasHydrated, router, loadAlarms, loadSummary, loadOltOptions]);
 
   const handleAck = async (id: string) => {
     await acknowledgeAlarm(id);
     loadAlarms();
-    loadAllAlarms();
+    loadSummary();
   };
 
   const handleClose = async (id: string) => {
     await closeAlarm(id);
     loadAlarms();
-    loadAllAlarms();
+    loadSummary();
   };
 
   const handleSendTelegram = async (id: string) => {

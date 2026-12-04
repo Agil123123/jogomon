@@ -16,8 +16,17 @@ export function PONTrafficBreakdown({ pons }: Props) {
   const GPON_DOWN_CAPACITY = 2488;
   const GPON_UP_CAPACITY = 1244;
 
-  const totalPonTrafficIn = pons.reduce((a, p) => a + (p.traffic_in_mbps || 0), 0);
-  const totalPonTrafficOut = pons.reduce((a, p) => a + (p.traffic_out_mbps || 0), 0);
+  // Blocker 1 (4 Des 2026): PON tanpa data trafik per-ONU (vendor tanpa
+  // counter: VSOL/HIOSO/C-Data/G02ID) JANGAN tampil "0 Mbps" — tampil "—".
+  // `traffic_available` datang dari backend (data-driven: ada ONU
+  // bertrafik atau tidak). Fallback untuk mock/data lama tanpa field itu:
+  // dianggap tersedia bila ada trafik > 0.
+  const ponHasTraffic = (p: PONDetail) =>
+    p.traffic_available ?? (p.traffic_in_mbps > 0 || p.traffic_out_mbps > 0);
+  const trafficPons = pons.filter(ponHasTraffic);
+  const totalPonTrafficIn = trafficPons.reduce((a, p) => a + (p.traffic_in_mbps || 0), 0);
+  const totalPonTrafficOut = trafficPons.reduce((a, p) => a + (p.traffic_out_mbps || 0), 0);
+  const hasAnyTraffic = trafficPons.length > 0;
 
   return (
     <div className="noc-card p-5 space-y-4 relative overflow-hidden">
@@ -35,15 +44,16 @@ export function PONTrafficBreakdown({ pons }: Props) {
           </p>
         </div>
 
-        {/* Agregat PON */}
+        {/* Agregat PON — jumlah trafik PON (bukan uplink). Bila tidak ada
+            PON yang punya data trafik, tampil "—" (bukan "0 Mbps"). */}
         <div className="flex items-center gap-3 font-mono text-xs">
           <div className="px-3 py-1 rounded bg-noc-cyan/10 border border-noc-cyan/20">
             <span className="text-text-muted">{t.ponTotalDown}: </span>
-            <span className="font-bold text-noc-cyan">↓ {formatTraffic(totalPonTrafficIn)}</span>
+            <span className="font-bold text-noc-cyan">↓ {hasAnyTraffic ? formatTraffic(totalPonTrafficIn) : '—'}</span>
           </div>
           <div className="px-3 py-1 rounded bg-noc-emerald/10 border border-noc-emerald/20">
             <span className="text-text-muted">{t.ponTotalUp}: </span>
-            <span className="font-bold text-noc-emerald">↑ {formatTraffic(totalPonTrafficOut)}</span>
+            <span className="font-bold text-noc-emerald">↑ {hasAnyTraffic ? formatTraffic(totalPonTrafficOut) : '—'}</span>
           </div>
         </div>
       </div>
@@ -51,8 +61,9 @@ export function PONTrafficBreakdown({ pons }: Props) {
       {/* PON Ports Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
         {pons.map((pon) => {
-          const inMbps = pon.traffic_in_mbps || 0;
-          const outMbps = pon.traffic_out_mbps || 0;
+          const available = ponHasTraffic(pon);
+          const inMbps = available ? (pon.traffic_in_mbps || 0) : 0;
+          const outMbps = available ? (pon.traffic_out_mbps || 0) : 0;
           const downUtil = parseFloat(((inMbps / GPON_DOWN_CAPACITY) * 100).toFixed(1));
           const upUtil = parseFloat(((outMbps / GPON_UP_CAPACITY) * 100).toFixed(1));
 
@@ -81,6 +92,14 @@ export function PONTrafficBreakdown({ pons }: Props) {
                 </span>
               </div>
 
+              {!available ? (
+                // Blocker 1: vendor tanpa counter per-ONU — jangan tampil
+                // "0 Mbps" yang menyesatkan; beri tahu tidak tersedia.
+                <div className="text-[0.7rem] font-mono text-text-muted py-1">
+                  {t.ponTrafficUnavailable || 'Trafik per-PON tidak tersedia untuk perangkat ini'}
+                </div>
+              ) : (
+                <>
               {/* Inbound / Downstream */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[0.65rem] font-mono">
@@ -114,6 +133,8 @@ export function PONTrafficBreakdown({ pons }: Props) {
                   />
                 </div>
               </div>
+                </>
+              )}
             </div>
           );
         })}

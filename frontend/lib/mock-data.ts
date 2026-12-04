@@ -68,6 +68,10 @@ export interface PONDetail {
   last_poll: string;
   traffic_in_mbps: number;
   traffic_out_mbps: number;
+  // Blocker 1 (4 Des 2026): True bila PON ini punya data trafik per-ONU
+  // (HSGQ via SNMP). False = vendor tanpa counter per-ONU — UI tampilkan
+  // "—", bukan "0 Mbps". Opsional agar mock lama tetap jalan.
+  traffic_available?: boolean;
 }
 
 export interface ONUDetail {
@@ -114,6 +118,16 @@ export interface Alarm {
   acknowledged_at: string | null;
   closed_at: string | null;
   sent_to_telegram?: boolean;
+}
+
+// Blocker 5 (4 Des 2026): ringkasan alarm TANPA limit baris — satu sumber
+// kebenaran untuk "alarm aktif" (Dashboard KPI dan halaman Alarm sama).
+export interface AlarmSummary {
+  active: number;
+  critical: number;
+  unacked: number;
+  closed: number;
+  olt_names: string[];
 }
 
 export interface KPI {
