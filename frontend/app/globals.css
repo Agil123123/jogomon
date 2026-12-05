@@ -2503,3 +2503,96 @@ html[data-theme="green"] {
   --foreground: #e6f4ec;
   --focus-ring: #2dd4bf;
 }
+
+/* ==========================================================================
+   Gemini dashboard — light theme scope (.dash-light)
+   Dipakai HANYA oleh dashboard utama (app/page.tsx membungkus kontennya
+   dengan <div className="dash-light">). Halaman lain (OLT, Alarm, dsb.)
+   tetap memakai tema gelap aplikasi. Revert: hapus blok ini + wrapper.
+   ========================================================================== */
+@theme {
+  --color-navy-50: #f0f6fa;
+  --color-navy-100: #dcebf5;
+  --color-navy-200: #b9d6e8;
+  --color-navy-300: #8ab9d4;
+  --color-navy-400: #5496bc;
+  --color-navy-500: #2f7ba8;
+  --color-navy-600: #1b6599;
+  --color-navy-700: #134e78;
+  --color-navy-800: #0c3a5b;
+  --color-navy-900: #092d47;
+  --color-navy-950: #062033;
+  --color-amber-brand: #f5a609;
+}
+
+.dash-light {
+  --color-surface-base: #f1f5f9;
+  --color-surface-1: #ffffff;
+  --color-surface-2: #f8fafc;
+  --color-surface-interactive: #f1f5f9;
+  --color-surface-container: #ffffff;
+  --color-surface-container-low: #f8fafc;
+  --color-text-primary: #0c3a5b;
+  --color-text-secondary: #334155;
+  --color-text-muted: #64748b;
+  --color-border: #e2e8f0;
+  --color-border-strong: #cbd5e1;
+  --color-noc-cyan: #0c3a5b;
+  --color-noc-cyan-dim: #134e78;
+  --color-noc-cyan-soft: #f5a609;
+  --color-noc-emerald: #10b981;
+  --color-noc-emerald-bright: #059669;
+  --color-noc-amber: #f5a609;
+  --color-noc-rose: #e11d48;
+  --color-noc-red-deep: #be123c;
+  background-color: #f1f5f9;
+  color: var(--color-text-primary);
+}
+
+/* Kartu (noc-card / metric-card / chart-card): putih, border terang, bayangan lembut */
+.dash-light .noc-card,
+.dash-light .chart-card,
+.dash-light .metric-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.05);
+  border-radius: 0.75rem;
+}
+/* Hapus dekorasi gelap (wash, rail, radar grid, scan line) di scope terang */
+.dash-light .metric-card::before,
+.dash-light .metric-card::after,
+.dash-light .chart-card::before,
+.dash-light .chart-card::after,
+.dash-light .metric-grid,
+.dash-light .metric-hud,
+.dash-light .chart-plot::before {
+  display: none;
+}
+/* KPI: aksen default navy (di-override per kartu via --metric-accent inline) */
+.dash-light .metric-card { --metric-accent: #0c3a5b; }
+.dash-light .metric-card-icon { background: #f0f6fa; border-color: #dcebf5; color: var(--metric-accent); }
+.dash-light .metric-display { color: #0c3a5b; text-shadow: none; }
+.dash-light .metric-sub { color: #64748b; }
+.dash-light .metric-label { color: #64748b; }
+.dash-light .metric-card:hover { box-shadow: 0 4px 12px rgb(15 23 42 / 0.08); }
+.dash-light .metric-glow { text-shadow: none; }
+
+/* Judul / label */
+.dash-light .section-title { color: #0c3a5b; }
+.dash-light .section-subtitle { color: #64748b; }
+.dash-light .card-title { color: #0c3a5b; }
+.dash-light .label-caps { color: #64748b; }
+.dash-light .page-title { color: #0c3a5b; }
+.dash-light .page-subtitle { color: #64748b; }
+
+/* Tabel (noc-table) di scope terang */
+.dash-light .noc-table thead th { background: #f8fafc; color: #64748b; border-bottom: 1px solid #e2e8f0; }
+.dash-light .noc-table tbody tr { border-bottom: 1px solid #f1f5f9; }
+.dash-light .noc-table tbody tr:nth-child(even) { background: #f8fafc; }
+.dash-light .noc-table tbody tr:hover { background: #f0f6fa; box-shadow: inset 2px 0 0 #0c3a5b; }
+.dash-light .noc-table tbody td { color: #0f172a; }
+
+/* Kontrol */
+.dash-light .btn-ghost { color: #0c3a5b; }
+.dash-light .noc-select { background: #ffffff; border-color: #cbd5e1; color: #0f172a; }
+.dash-light .chart-chip { background: #f8fafc; border-color: #e2e8f0; color: #334155; }

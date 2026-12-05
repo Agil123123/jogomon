@@ -23,6 +23,15 @@ interface KPICardProps {
   /** Optional trend series (e.g. hourly fleet totals) rendered as a sparkline. */
   spark?: number[];
   sparkColor?: string;
+  /** Override the card accent color (icon chip / rail). Used by the light
+      dashboard to give each KPI its own Gemini-style accent. */
+  accent?: string;
+  /** Extra classes on the card root (e.g. a coloured border for the
+      alarm / weak-signal cards). */
+  className?: string;
+  /** Compact mode (Gemini dashboard): hide the fixed-height spark slot so
+      the card is shorter. Default false = original behaviour. */
+  compact?: boolean;
 }
 
 const SPARK_COLOR: Record<KPIStatus, string> = {
@@ -50,10 +59,13 @@ function Sparkline({ data, color }: { data: number[]; color: string }) {
   );
 }
 
-export function KPICard({ title, value, subtitle, delta, status, icon, spark, sparkColor, details }: KPICardProps) {
-  const accent = sparkColor || (status ? SPARK_COLOR[status] : 'var(--color-noc-cyan)');
+export function KPICard({ title, value, subtitle, delta, status, icon, spark, sparkColor, details, accent, className, compact }: KPICardProps) {
+  const sparkAccent = sparkColor || (status ? SPARK_COLOR[status] : 'var(--color-noc-cyan)');
   return (
-    <div className="metric-card flex flex-col p-4">
+    <div
+      className={cn('metric-card flex flex-col p-4', className)}
+      style={accent ? ({ '--metric-accent': accent } as React.CSSProperties) : undefined}
+    >
       <div className="metric-grid" aria-hidden="true" />
       <div className="metric-hud" aria-hidden="true" />
       <div className="relative z-10 flex flex-1 flex-col gap-3">
@@ -112,10 +124,12 @@ export function KPICard({ title, value, subtitle, delta, status, icon, spark, sp
 
         {/* Fixed-height spark slot (28px = .kpi-spark): keeps all four KPI
             cards the same height and the subtitles aligned, whether or not
-            this card has a sparkline. */}
-        <div className="mt-1 h-7">
-          {spark && spark.length > 1 && <Sparkline data={spark} color={accent} />}
-        </div>
+            this card has a sparkline. Hidden in compact mode. */}
+        {!compact && (
+          <div className="mt-1 h-7">
+            {spark && spark.length > 1 && <Sparkline data={spark} color={sparkAccent} />}
+          </div>
+        )}
       </div>
     </div>
   );

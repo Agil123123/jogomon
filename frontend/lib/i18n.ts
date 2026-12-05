@@ -58,6 +58,45 @@ export interface Translations {
   trafficDownload: string;
   trafficUpload: string;
 
+  // Dashboard (Gemini redesign)
+  toolbarPolling: string;
+  toolbarLastUpdated: string;
+  toolbarRefresh: string;
+  toolbarRefreshing: string;
+  groupAllAreas: string;
+  kpiWeakOnu: string;
+  kpiWeakOnuSub: string;
+  kpiWeakCritical: string;
+  kpiWeakNote: string;
+  kpiAlarmUnacked: string;
+  alarmPriorityTitle: string;
+  alarmTableTitle: string;
+  alarmAckMark: string;
+  alarmColTime: string;
+  alarmColOltPon: string;
+  alarmColDevice: string;
+  alarmColMessage: string;
+  weakOnuThreshold: string;
+  weakOnuColId: string;
+  trafficTrendTitle: string;
+  trafficTrendSubtitle: string;
+  trafficPerOltTitle: string;
+  trafficPerOltSubtitle: string;
+  alarmPerOltTitle: string;
+  alarmPerOltSubtitle: string;
+  alarmPerOltEmpty: string;
+  fleetShownOfTotal: string;
+  fleetColArea: string;
+  fleetColWeakOnu: string;
+  mapTitle: string;
+  mapSubtitle: string;
+  mapResetFilter: string;
+  mapBackboneStatus: string;
+  mapCoreBackbone: string;
+  mapAreas: string;
+  onuStatusTitle: string;
+  onuStatusSubtitle: string;
+
   // Charts
   rxDistributionTitle: string;
   rxDistributionSubtitle: string;
@@ -467,6 +506,45 @@ const idTranslations: Translations = {
   trafficDownload: 'Download',
   trafficUpload: 'Upload',
 
+  // Dashboard (Gemini redesign)
+  toolbarPolling: 'Polling 60 dtk',
+  toolbarLastUpdated: 'Terakhir diperbarui',
+  toolbarRefresh: 'Muat Ulang',
+  toolbarRefreshing: 'Memuat ulang…',
+  groupAllAreas: 'Semua Area',
+  kpiWeakOnu: 'ONU Sinyal Lemah',
+  kpiWeakOnuSub: 'Rx < -25 dBm',
+  kpiWeakCritical: 'Kritis (< -27 dBm)',
+  kpiWeakNote: 'Perlu pengecekan redaman optik',
+  kpiAlarmUnacked: 'Belum di-ACK',
+  alarmPriorityTitle: 'Yang Bermasalah Sekarang',
+  alarmTableTitle: 'Alarm Terbaru',
+  alarmAckMark: 'Tandai',
+  alarmColTime: 'Waktu',
+  alarmColOltPon: 'OLT / Port',
+  alarmColDevice: 'Perangkat / ONU',
+  alarmColMessage: 'Keterangan Gangguan',
+  weakOnuThreshold: 'Ambang batas: -25,0 dBm',
+  weakOnuColId: 'ID ONU / SN',
+  trafficTrendTitle: 'Throughput & Tren Traffic (24 Jam)',
+  trafficTrendSubtitle: 'Agregat trafik Download & Upload seluruh OLT',
+  trafficPerOltTitle: 'Traffic per OLT Tertinggi',
+  trafficPerOltSubtitle: 'Beban Download / Upload real-time',
+  alarmPerOltTitle: 'Alarm per OLT',
+  alarmPerOltSubtitle: 'OLT dengan jumlah alarm aktif terbanyak',
+  alarmPerOltEmpty: 'Tidak ada alarm aktif di area ini.',
+  fleetShownOfTotal: 'Menampilkan {shown} dari {total} OLT',
+  fleetColArea: 'Area / POP',
+  fleetColWeakOnu: 'ONU Lemah',
+  mapTitle: 'Peta Skematik POP & OLT',
+  mapSubtitle: 'Klik POP untuk memfilter area dashboard',
+  mapResetFilter: 'Reset Filter POP',
+  mapBackboneStatus: 'Status Link Backbone',
+  mapCoreBackbone: 'Core Backbone',
+  mapAreas: 'Area POP',
+  onuStatusTitle: 'Status ONU',
+  onuStatusSubtitle: 'Komposisi status koneksi ONU',
+
   // Charts
   rxDistributionTitle: 'Sebaran Daya Optik Rx (dBm)',
   rxDistributionSubtitle: 'Level daya terima seluruh ONU per rentang',
@@ -872,6 +950,45 @@ const enTranslations: Translations = {
   kpiTrafficSubtitle: 'Combined throughput across all OLTs',
   trafficDownload: 'Download',
   trafficUpload: 'Upload',
+
+  // Dashboard (Gemini redesign)
+  toolbarPolling: 'Polling 60s',
+  toolbarLastUpdated: 'Last updated',
+  toolbarRefresh: 'Refresh',
+  toolbarRefreshing: 'Refreshing…',
+  groupAllAreas: 'All Areas',
+  kpiWeakOnu: 'Weak-Signal ONUs',
+  kpiWeakOnuSub: 'Rx < -25 dBm',
+  kpiWeakCritical: 'Critical (< -27 dBm)',
+  kpiWeakNote: 'Optical attenuation check needed',
+  kpiAlarmUnacked: 'Unacknowledged',
+  alarmPriorityTitle: 'Issues Right Now',
+  alarmTableTitle: 'Latest Alarms',
+  alarmAckMark: 'Acknowledge',
+  alarmColTime: 'Time',
+  alarmColOltPon: 'OLT / Port',
+  alarmColDevice: 'Device / ONU',
+  alarmColMessage: 'Issue',
+  weakOnuThreshold: 'Threshold: -25.0 dBm',
+  weakOnuColId: 'ONU ID / SN',
+  trafficTrendTitle: 'Throughput & Traffic Trend (24h)',
+  trafficTrendSubtitle: 'Aggregate Download & Upload traffic across all OLTs',
+  trafficPerOltTitle: 'Top Traffic per OLT',
+  trafficPerOltSubtitle: 'Real-time Download / Upload load',
+  alarmPerOltTitle: 'Alarms per OLT',
+  alarmPerOltSubtitle: 'OLTs with the most active alarms',
+  alarmPerOltEmpty: 'No active alarms in this area.',
+  fleetShownOfTotal: 'Showing {shown} of {total} OLTs',
+  fleetColArea: 'Area / POP',
+  fleetColWeakOnu: 'Weak ONUs',
+  mapTitle: 'POP & OLT Schematic Map',
+  mapSubtitle: 'Click a POP to filter the dashboard area',
+  mapResetFilter: 'Reset POP Filter',
+  mapBackboneStatus: 'Backbone Link Status',
+  mapCoreBackbone: 'Core Backbone',
+  mapAreas: 'POP Areas',
+  onuStatusTitle: 'ONU Status',
+  onuStatusSubtitle: 'ONU connection status breakdown',
 
   // Charts
   rxDistributionTitle: 'Rx Optical Power Distribution (dBm)',

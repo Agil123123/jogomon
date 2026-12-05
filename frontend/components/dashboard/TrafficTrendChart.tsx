@@ -1,14 +1,21 @@
 'use client';
 
+// ============================================================
+// JOGO-MON — Traffic Trend Chart (Gemini redesign)
+// Line 24 jam: 2 garis saja — Download (navy) & Upload (amber), sesuai
+// mockup Gemini. Garis "Total" (dashed) dihapus — redundan.
+// Chip "Puncak" = total_gbps tertinggi di 24 jam (data asli).
+// ============================================================
+
 import React from 'react';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend,
 } from 'recharts';
+import { useTranslation } from '@/lib/i18n';
 import type { TrafficHistoryPoint } from '@/lib/mock-data';
 
-/** Multi-line 24h trend: Down / Up / Total. Replaces the IDS/IPS panel
- *  from the reference image with live JOGO-MON telemetry. */
 export function TrafficTrendChart({ data }: { data: TrafficHistoryPoint[] }) {
+  const { t } = useTranslation();
   // fix1: kontras garis dinaikkan + domain dipangkas — garis lama (stroke 1.5-2,
   // grid 0.08, tick #8b949e) hampir tidak terbaca di hitam pekat.
   const maxVal = data.length ? Math.max(...data.map((d) => d.total_gbps)) : 0;
@@ -28,9 +35,12 @@ export function TrafficTrendChart({ data }: { data: TrafficHistoryPoint[] }) {
     <div className="chart-card flex flex-col p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="section-title">Tren Trafik &amp; ONU 24 Jam</h3>
-          <p className="section-subtitle">Down / Up / Total — multi-line</p>
+          <h3 className="section-title">{t.trafficTrendTitle}</h3>
+          <p className="section-subtitle">{t.trafficTrendSubtitle}</p>
         </div>
+        <span className="chart-chip">
+          {t.metricTrafficPeak}: <span className="font-bold text-noc-cyan tabular-nums">{maxVal.toFixed(2).replace('.', ',')} Gbps</span>
+        </span>
       </div>
       <div className="chart-plot mt-3 flex-1 min-h-[240px]">
         <div className="relative z-10 h-full">
@@ -46,9 +56,8 @@ export function TrafficTrendChart({ data }: { data: TrafficHistoryPoint[] }) {
                 formatter={(v) => `${Number(v).toFixed(2)} Gbps`}
               />
               <Legend wrapperStyle={{ fontFamily: 'var(--font-jetbrains)', fontSize: '0.6875rem' }} />
-              <Line type="monotone" dataKey="traffic_in_gbps" name="Down" stroke="var(--color-noc-cyan)" strokeWidth={3} dot={false} />
-              <Line type="monotone" dataKey="traffic_out_gbps" name="Up" stroke="var(--color-noc-cyan-soft)" strokeWidth={3} dot={false} />
-              <Line type="monotone" dataKey="total_gbps" name="Total" stroke="var(--color-text-primary)" strokeWidth={2.5} strokeDasharray="4 3" dot={false} />
+              <Line type="monotone" dataKey="traffic_in_gbps" name={t.trafficDownload} stroke="var(--color-noc-cyan)" strokeWidth={3} dot={false} />
+              <Line type="monotone" dataKey="traffic_out_gbps" name={t.trafficUpload} stroke="var(--color-noc-cyan-soft)" strokeWidth={3} dot={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>

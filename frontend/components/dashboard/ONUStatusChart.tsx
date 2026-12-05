@@ -1,15 +1,21 @@
 'use client';
 
+// ============================================================
+// JOGO-MON — ONU Status Chart (Gemini redesign)
+// Doughnut "Status ONU": Online / Offline / Unknown (data asli dari KPI).
+// Dulu donut ini menampilkan kesehatan optik (normal/warning/kritis) —
+// info optiknya sudah ada di histogram Sebaran Rx di sebelahnya, jadi
+// donut ini mengikuti mockup Gemini (status koneksi).
+// ============================================================
+
 import React from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { useTranslation } from '@/lib/i18n';
-import type { OpticalSummary, RxDistribution } from '@/lib/mock-data';
 
 interface Props {
-  data: OpticalSummary;
-  /** Bucket sebaran Rx (data sama dengan histogram) — ditampilkan ringkas
-      di bawah legenda supaya bagian bawah kartu tidak kosong. */
-  rxDistribution?: RxDistribution[];
+  online: number;
+  offline: number;
+  unknown: number;
 }
 
 /** Glass tooltip, matched to the Rx distribution panel beside it. */
@@ -22,30 +28,29 @@ const TOOLTIP_STYLE: React.CSSProperties = {
   padding: '0.5rem 0.625rem',
 };
 
-export function ONUStatusChart({ data, rxDistribution }: Props) {
+export function ONUStatusChart({ online, offline, unknown }: Props) {
   const { t } = useTranslation();
 
   const statusData = [
-    { key: 'normal', label: t.normal, color: 'var(--color-noc-emerald)' },
-    { key: 'warning', label: t.warning, color: 'var(--color-noc-amber)' },
-    { key: 'critical', label: t.critical, color: 'var(--color-noc-rose)' },
-    { key: 'very_critical', label: t.veryCritical, color: 'var(--color-noc-red-deep)' },
+    { key: 'online', label: t.online, color: 'var(--color-noc-emerald)' },
+    { key: 'offline', label: t.offline, color: 'var(--color-noc-rose)' },
+    { key: 'unknown', label: t.unknown, color: 'var(--color-text-muted)' },
   ];
 
   const chartData = statusData.map((s) => ({
     key: s.key,
     name: s.label,
-    value: data[s.key as keyof OpticalSummary],
+    value: s.key === 'online' ? online : s.key === 'offline' ? offline : unknown,
     color: s.color,
   }));
 
-  const total = chartData.reduce((a, d) => a + d.value, 0);
+  const total = online + offline + unknown;
   const pct = (v: number) => (total > 0 ? (v / total) * 100 : 0);
-  const healthyPct = pct(data.normal);
+  const onlinePct = pct(online);
 
   // The donut's arcs aren't reachable as text, so the composition is restated
   // once for assistive tech (a11y: chart-alt-text).
-  const summary = `${t.opticalHealthTitle} — ${chartData
+  const summary = `${t.onuStatusTitle} — ${chartData
     .map((d) => `${d.name}: ${d.value} (${pct(d.value).toFixed(1)}%)`)
     .join(', ')}`;
 
@@ -53,18 +58,18 @@ export function ONUStatusChart({ data, rxDistribution }: Props) {
     <div className="chart-card flex min-w-0 flex-col p-4">
       <div className="flex items-start justify-between gap-3 mb-4">
         <div className="min-w-0">
-          <h3 className="section-title">{t.opticalHealthTitle}</h3>
-          <p className="section-subtitle">{t.opticalHealthSubtitle}</p>
+          <h3 className="section-title">{t.onuStatusTitle}</h3>
+          <p className="section-subtitle">{t.onuStatusSubtitle}</p>
         </div>
-        {/* Headline health read — colour follows the same thresholds as the KPI tiles */}
+        {/* Headline read — warna mengikuti ambang yang sama dengan KPI */}
         <span
           className="chart-chip chart-chip-accent flex-shrink-0"
           style={{
-            color: healthyPct >= 90 ? 'var(--color-noc-emerald)' : healthyPct >= 75 ? 'var(--color-noc-amber)' : 'var(--color-noc-rose)',
+            color: onlinePct >= 90 ? 'var(--color-noc-emerald)' : onlinePct >= 75 ? 'var(--color-noc-amber)' : 'var(--color-noc-rose)',
           }}
         >
-          {healthyPct.toFixed(1)}%
-          <span className="font-normal opacity-80">{t.labelHealthy}</span>
+          {onlinePct.toFixed(1)}%
+          <span className="font-normal opacity-80"> {t.online}</span>
         </span>
       </div>
 
@@ -142,10 +147,7 @@ export function ONUStatusChart({ data, rxDistribution }: Props) {
             <span className="font-mono text-[1.75rem] leading-8 font-bold tracking-tight text-text-primary metric-glow">
               {total}
             </span>
-            {/* fix1: total di sini hanya ONU yang Rx-nya terukur (591 di
-                live check), bukan total terdaftar (710) — label lama
-                "Total ONU" membuat angka ini terlihat bertentangan. */}
-            <span className="label-caps text-[0.55rem] text-text-muted">{t.rxMeasuredOnu}</span>
+            <span className="label-caps text-[0.55rem] text-text-muted">{t.totalSubscribers}</span>
           </div>
         </div>
 
@@ -180,29 +182,6 @@ export function ONUStatusChart({ data, rxDistribution }: Props) {
             </li>
           ))}
         </ul>
-
-        {/* Sebaran Rx ringkas — angka per bucket, supaya bagian bawah kartu
-            (yang tadinya kosong ~40% karena kartu ketarik setinggi panel
-            ALARM PER OLT di sebelahnya) terisi data asli. */}
-        {rxDistribution && rxDistribution.length > 0 && (
-          <div className="w-full min-w-0 border-t border-border pt-3">
-            <p className="label-caps mb-2 text-text-muted">Sebaran Rx (dBm)</p>
-            <ul className="flex flex-col gap-1.5 list-none">
-              {rxDistribution.map((b) => {
-                const max = Math.max(1, ...rxDistribution.map((x) => x.count));
-                return (
-                  <li key={b.range} className="flex items-center gap-2">
-                    <span className="w-20 flex-shrink-0 font-mono text-[0.625rem] text-text-muted tabular-nums">{b.range}</span>
-                    <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
-                      <span className="block h-full rounded-full bg-noc-cyan/70" style={{ width: `${(b.count / max) * 100}%` }} />
-                    </span>
-                    <span className="w-10 flex-shrink-0 text-right font-mono text-[0.625rem] text-text-primary tabular-nums">{b.count}</span>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        )}
       </div>
     </div>
   );
