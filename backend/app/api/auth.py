@@ -32,14 +32,16 @@ DB = Annotated[AsyncSession, Depends(get_db)]
 
 
 # JM-06/07: cookie sesi. HttpOnly (JS tidak bisa baca -> XSS tidak bisa curi
-# token), Secure (hanya HTTPS), SameSite=Lax (anti-CSRF: tidak dikirim di
+# token), Secure mengikuti settings.cookie_secure (True = hanya HTTPS;
+# False untuk instalasi HTTP — kalau True di HTTP, browser menolak cookie
+# dan login gagal diam-diam), SameSite=Lax (anti-CSRF: tidak dikirim di
 # cross-site POST). Masa berlaku = masa berlaku JWT (12 jam).
 def _set_auth_cookie(response: Response, token: str) -> None:
     response.set_cookie(
         key=AUTH_COOKIE_NAME,
         value=token,
         httponly=True,
-        secure=True,
+        secure=settings.cookie_secure,
         samesite="lax",
         max_age=settings.access_token_expire_minutes * 60,
         path="/",
@@ -73,7 +75,7 @@ async def login(payload: LoginRequest, db: DB, response: Response) -> UserOut:
 async def logout(response: Response) -> dict:
     """Hapus cookie sesi (logout)."""
     response.delete_cookie(
-        key=AUTH_COOKIE_NAME, path="/", httponly=True, secure=True, samesite="lax"
+        key=AUTH_COOKIE_NAME, path="/", httponly=True, secure=settings.cookie_secure, samesite="lax"
     )
     return {"success": True, "message": "Logout berhasil"}
 
@@ -102,7 +104,7 @@ async def change_password(
     await db.commit()
     logger.info("Password diubah untuk username=%s", user.username)
     response.delete_cookie(
-        key=AUTH_COOKIE_NAME, path="/", httponly=True, secure=True, samesite="lax"
+        key=AUTH_COOKIE_NAME, path="/", httponly=True, secure=settings.cookie_secure, samesite="lax"
     )
     return {"success": True, "message": "Password berhasil diubah"}
 

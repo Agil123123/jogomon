@@ -243,6 +243,13 @@ awal sesederhana mungkin. Untuk HTTPS, pilih salah satu:
   yang sama, set `HTTP_PORT=8080` di `.env` lalu proxy dari host ke
   `127.0.0.1:8080`.
 
+> **Penting — cookie login:** kalau instalasi ini sudah diakses lewat
+> HTTPS, ubah `COOKIE_SECURE=true` di `.env` lalu `docker compose restart backend`.
+> Cookie sesi (`jm_token`) harus Secure di HTTPS. Sebaliknya, instalasi HTTP
+> harus `COOKIE_SECURE=false` (default di `.env.example`) — kalau true di
+> HTTP, browser menolak cookie dan login gagal diam-diam (dashboard kembali
+> ke halaman login tanpa pesan error).
+
 ---
 
 ## 10. Troubleshooting

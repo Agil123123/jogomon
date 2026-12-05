@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     secret_key: str = "dev-only-insecure-key-change-me"
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 720
+    # Cookie sesi (jm_token) hanya dikirim lewat HTTPS kalau True.
+    # Default True = perilaku lama (produksi HTTPS aman). Instalasi
+    # Docker default HTTP harus mengeset COOKIE_SECURE=false di .env
+    # (lihat .env.example) — kalau True di HTTP, browser menolak
+    # menyimpan cookie dan login gagal diam-diam (401 di semua API).
+    cookie_secure: bool = True
 
     @field_validator("secret_key")
     @classmethod
