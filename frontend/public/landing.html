@@ -1,0 +1,935 @@
+<!DOCTYPE html>
+<html lang="id" class="scroll-smooth">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pantau — Aplikasi Monitoring OLT &amp; GPON Real-Time untuk ISP Indonesia</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            navy: {
+              950: '#062033',
+              900: '#092D47',
+              800: '#0C3A5B',
+              700: '#134E78',
+              600: '#1B6599',
+              50: '#F0F6FA',
+            },
+            amber: {
+              600: '#D99004',
+              500: '#F5A609',
+              400: '#F7B938',
+              100: '#FEF3C7',
+              50: '#FFFBEB',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #0F172A;
+      background-color: #FFFFFF;
+    }
+    .grid-pattern {
+      background-image: radial-gradient(rgba(12, 58, 91, 0.08) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.7; }
+      70% { transform: scale(1.25); opacity: 0; }
+      100% { transform: scale(1.25); opacity: 0; }
+    }
+    .radar-pulse {
+      animation: pulseRing 2.6s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+      transform-origin: center;
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-amber-100 selection:text-navy-900">
+
+  <!-- 1. HEADER -->
+  <header class="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur">
+    <div class="mx-auto flex max-w-[1440px] items-center justify-between px-6 py-4 lg:px-12">
+      <!-- Logo Pantau -->
+      <a href="#top" class="flex items-center gap-3 focus:outline-none">
+        <img src="/logo-pantau.png" width="38" height="38" class="rounded-[10px]" alt="Logo Pantau" />
+        <div class="flex flex-col">
+          <span class="text-xl font-extrabold tracking-tight text-navy-800 leading-none">Pantau</span>
+          <span class="text-[11px] font-medium text-slate-500 tracking-wide mt-0.5">OLT &amp; GPON Monitor</span>
+        </div>
+      </a>
+
+      <!-- Desktop Nav -->
+      <nav class="hidden md:flex items-center gap-8 text-sm font-medium text-slate-600">
+        <a href="#fitur" class="hover:text-navy-800 transition-colors">Fitur</a>
+        <a href="#cara-kerja" class="hover:text-navy-800 transition-colors">Cara Kerja</a>
+        <a href="#harga" class="hover:text-navy-800 transition-colors">Harga</a>
+        <a href="#faq" class="hover:text-navy-800 transition-colors">FAQ</a>
+      </nav>
+
+      <!-- Desktop CTA Buttons -->
+      <div class="hidden md:flex items-center gap-3">
+        <a href="/login" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-navy-800 hover:bg-slate-50 hover:border-navy-800/40 transition-colors">
+          Masuk
+        </a>
+        <a href="https://wa.me/6285801178872?text=Halo%2C%20saya%20mau%20coba%20Pantau%20paket%20Growth%20untuk%20ISP%20saya." target="_blank" rel="noopener" class="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-navy-950 shadow-sm hover:bg-amber-600 transition-colors">
+          Coba Gratis
+        </a>
+      </div>
+
+      <!-- Mobile Menu Button -->
+      <button id="mobile-menu-btn" type="button" class="md:hidden rounded-lg p-2 text-slate-600 hover:bg-slate-100" aria-label="Buka menu">
+        <i data-lucide="menu" class="h-6 w-6"></i>
+      </button>
+    </div>
+
+    <!-- Mobile Menu Drawer -->
+    <div id="mobile-menu" class="hidden md:hidden border-t border-slate-200 bg-white px-6 py-4 space-y-3">
+      <a href="#fitur" class="block py-1.5 text-sm font-medium text-slate-700 hover:text-navy-800">Fitur</a>
+      <a href="#cara-kerja" class="block py-1.5 text-sm font-medium text-slate-700 hover:text-navy-800">Cara Kerja</a>
+      <a href="#harga" class="block py-1.5 text-sm font-medium text-slate-700 hover:text-navy-800">Harga</a>
+      <a href="#faq" class="block py-1.5 text-sm font-medium text-slate-700 hover:text-navy-800">FAQ</a>
+      <div class="pt-2 flex gap-3">
+        <a href="/login" class="flex-1 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-navy-800">Masuk</a>
+        <a href="https://wa.me/6285801178872?text=Halo%2C%20saya%20mau%20coba%20Pantau%20paket%20Growth%20untuk%20ISP%20saya." target="_blank" rel="noopener" class="flex-1 rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-navy-950">Coba Gratis</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- 2. HERO SECTION -->
+    <section class="relative overflow-hidden bg-gradient-to-b from-slate-50/90 via-white to-white grid-pattern">
+      <div class="mx-auto max-w-[1440px] px-6 pt-12 pb-16 lg:px-12 lg:pt-20 lg:pb-24">
+        <div class="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:items-center">
+          <!-- Left Copy -->
+          <div class="lg:col-span-5 space-y-6">
+            <div class="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-50 px-3.5 py-1.5 text-xs font-semibold text-navy-900">
+              <span class="h-2 w-2 rounded-full bg-amber-500"></span>
+              Monitoring FTTH &amp; GPON untuk ISP Indonesia
+            </div>
+
+            <h1 class="text-4xl font-extrabold tracking-tight text-navy-900 sm:text-5xl lg:text-[52px] lg:leading-[1.12]">
+              Tahu pelanggan putus sebelum mereka menelepon.
+            </h1>
+
+            <p class="text-base leading-relaxed text-slate-600 sm:text-lg">
+              Pantau memantau status OLT, ONU/ONT, sinyal optik (Rx/Tx), dan trafik pelanggan secara real-time—lalu mengirim alarm otomatis ke Telegram saat gangguan terjadi.
+            </p>
+
+            <div class="flex flex-wrap items-center gap-3.5 pt-2">
+              <a href="https://wa.me/6285801178872?text=Halo%2C%20saya%20mau%20coba%20Pantau%20paket%20Growth%20untuk%20ISP%20saya." target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-6 py-3.5 text-sm font-bold text-navy-950 shadow-md shadow-amber-500/20 hover:bg-amber-600 transition-all">
+                Mulai Uji Coba Gratis
+                <i data-lucide="arrow-right" class="h-4 w-4"></i>
+              </a>
+              <a href="#demo-dashboard" id="btn-lihat-demo" class="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-6 py-3.5 text-sm font-semibold text-navy-800 hover:bg-slate-50 hover:border-navy-800/40 transition-all">
+                <i data-lucide="play-circle" class="h-4 w-4 text-navy-800"></i>
+                Lihat Demo
+              </a>
+            </div>
+
+            <!-- Bukti Sosial Singkat -->
+            <div class="flex flex-wrap items-center gap-4 pt-3 border-t border-slate-200/80">
+              <div class="text-xs text-slate-600 leading-snug">
+                <span class="font-semibold text-navy-900">Dipakai harian oleh tim NOC Joglonet</span><br />
+                Mendukung HSGQ, VSOL, HIOSO, C-Data &amp; GPON
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Dashboard Mockup -->
+          <div id="demo-dashboard" class="lg:col-span-7">
+            <div class="rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-navy-900/10 overflow-hidden">
+              <!-- Mockup Window Top Bar -->
+              <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-navy-900 px-4 py-3 text-white">
+                <div class="flex items-center gap-2">
+                  <span class="h-2.5 w-2.5 rounded-full bg-rose-400"></span>
+                  <span class="h-2.5 w-2.5 rounded-full bg-amber-400"></span>
+                  <span class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
+                  <span class="ml-2 text-xs font-medium text-slate-300">app.pantau.id/noc-overview</span>
+                </div>
+                <div class="flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
+                  <span class="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                  Polling 60 dtk
+                </div>
+              </div>
+
+              <!-- Vendor Filter Bar -->
+              <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-4 py-2.5">
+                <span class="text-xs font-semibold text-navy-900">Filter OLT Aktif:</span>
+                <div class="flex flex-wrap gap-1.5" id="olt-filter-group">
+                  <button type="button" data-olt="all" class="olt-filter-btn rounded-md bg-navy-800 px-2.5 py-1 text-xs font-semibold text-white transition-colors">Semua OLT</button>
+                  <button type="button" data-olt="hsgq" class="olt-filter-btn rounded-md bg-white border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors">HSGQ</button>
+                  <button type="button" data-olt="vsol" class="olt-filter-btn rounded-md bg-white border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors">VSOL</button>
+                  <button type="button" data-olt="hioso" class="olt-filter-btn rounded-md bg-white border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors">HIOSO</button>
+                  <button type="button" data-olt="cdata" class="olt-filter-btn rounded-md bg-white border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors">C-Data</button>
+                </div>
+              </div>
+
+              <!-- Mockup Body -->
+              <div class="p-4 sm:p-5 space-y-4 bg-white">
+                <!-- Mini KPI Row -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <div class="text-[11px] font-medium text-slate-500">ONU Online</div>
+                    <div id="kpi-online" class="mt-1 text-lg font-bold text-navy-900">2.418 <span class="text-xs font-semibold text-emerald-600">98,7%</span></div>
+                  </div>
+                  <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <div class="text-[11px] font-medium text-slate-500">Gangguan (LOS)</div>
+                    <div id="kpi-los" class="mt-1 text-lg font-bold text-rose-600">12 <span class="text-xs font-medium text-slate-500">ONU</span></div>
+                  </div>
+                  <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <div class="text-[11px] font-medium text-slate-500">Rata-rata Rx</div>
+                    <div id="kpi-rx" class="mt-1 text-lg font-bold text-navy-900">-19,4 <span class="text-xs font-medium text-slate-500">dBm</span></div>
+                  </div>
+                  <div class="rounded-xl border border-amber-500/30 bg-amber-50/70 p-3">
+                    <div class="text-[11px] font-medium text-navy-800">Alarm Telegram</div>
+                    <div id="kpi-alarm" class="mt-1 text-lg font-bold text-navy-900">Terkirim <span class="text-xs font-semibold text-amber-600">4 dtk</span></div>
+                  </div>
+                </div>
+
+                <!-- Chart + Mini Map Grid -->
+                <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+                  <!-- Signal Chart -->
+                  <div class="md:col-span-7 rounded-xl border border-slate-200 p-3.5">
+                    <div class="flex items-center justify-between mb-2">
+                      <div>
+                        <div class="text-xs font-bold text-navy-900">Grafik Sinyal Optik (Rx/Tx dBm)</div>
+                        <div class="text-[11px] text-slate-500">Pemantauan 6 jam terakhir</div>
+                      </div>
+                      <span class="rounded-md bg-navy-50 px-2 py-0.5 text-[11px] font-semibold text-navy-800">Batas Aman &gt; -25 dBm</span>
+                    </div>
+                    <div class="relative h-44">
+                      <canvas id="signalChart"></canvas>
+                    </div>
+                  </div>
+
+                  <!-- Mini POP Map -->
+                  <div class="md:col-span-5 rounded-xl border border-slate-200 bg-navy-950 p-3.5 text-white flex flex-col justify-between">
+                    <div class="flex items-center justify-between">
+                      <span class="text-xs font-bold text-white">Peta Sebaran POP / OLT</span>
+                      <span class="text-[10px] font-medium text-amber-400">4 POP Aktif</span>
+                    </div>
+                    <!-- Stylized Network Topology -->
+                    <div class="relative my-2 h-32 rounded-lg bg-navy-900/90 border border-navy-700/80 overflow-hidden p-3">
+                      <svg class="absolute inset-0 w-full h-full opacity-25" viewBox="0 0 240 120" fill="none">
+                        <path d="M40 35 L115 60 L195 30" stroke="#F5A609" stroke-width="1.5" stroke-dasharray="3 3" />
+                        <path d="M115 60 L170 92" stroke="#38BDF8" stroke-width="1.5" stroke-dasharray="3 3" />
+                        <path d="M40 35 L65 90 L115 60" stroke="#38BDF8" stroke-width="1.2" stroke-opacity="0.6" />
+                      </svg>
+                      <div class="relative z-10 flex flex-col justify-between h-full text-[10px]">
+                        <div class="flex justify-between">
+                          <span class="inline-flex items-center gap-1 rounded bg-navy-800/90 px-2 py-0.5 border border-emerald-400/40">
+                            <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span> POP Pusat
+                          </span>
+                          <span class="inline-flex items-center gap-1 rounded bg-navy-800/90 px-2 py-0.5 border border-emerald-400/40">
+                            <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span> POP Timur
+                          </span>
+                        </div>
+                        <div class="flex justify-center">
+                          <span class="inline-flex items-center gap-1 rounded bg-amber-500/20 px-2 py-0.5 border border-amber-400/60 text-amber-300 font-semibold">
+                            <span class="h-1.5 w-1.5 rounded-full bg-amber-400"></span> Core NOC
+                          </span>
+                        </div>
+                        <div class="flex justify-between">
+                          <span class="inline-flex items-center gap-1 rounded bg-navy-800/90 px-2 py-0.5 border border-rose-400/60 text-rose-200">
+                            <span class="h-1.5 w-1.5 rounded-full bg-rose-400"></span> POP Barat (2 LOS)
+                          </span>
+                          <span class="inline-flex items-center gap-1 rounded bg-navy-800/90 px-2 py-0.5 border border-emerald-400/40">
+                            <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span> POP Selatan
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="text-[11px] text-slate-300 flex items-center justify-between">
+                      <span>Sinkronisasi PPPoE</span>
+                      <span class="font-semibold text-emerald-400">Aktif</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- OLT Table -->
+                <div class="rounded-xl border border-slate-200 overflow-hidden">
+                  <div class="bg-slate-50 px-3.5 py-2 border-b border-slate-200 flex items-center justify-between">
+                    <span class="text-xs font-bold text-navy-900">Daftar OLT &amp; Status Pelanggan</span>
+                    <span class="text-[11px] text-slate-500">Penamaan otomatis dari PPPoE</span>
+                  </div>
+                  <div class="overflow-x-auto">
+                    <table class="w-full text-left text-xs">
+                      <thead class="border-b border-slate-100 text-[11px] text-slate-500 bg-white">
+                        <tr>
+                          <th class="px-3.5 py-2 font-semibold">Nama OLT</th>
+                          <th class="px-3.5 py-2 font-semibold">Vendor</th>
+                          <th class="px-3.5 py-2 font-semibold">ONU Online</th>
+                          <th class="px-3.5 py-2 font-semibold">Rata-rata Rx</th>
+                          <th class="px-3.5 py-2 font-semibold">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody id="olt-table-body" class="divide-y divide-slate-100 text-slate-700">
+                        <!-- Rendered via JS -->
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. STRIP ANGKA KEPERCAYAAN -->
+    <section class="bg-navy-800 py-10 text-white">
+      <div class="mx-auto max-w-[1440px] px-6 lg:px-12">
+        <div class="grid grid-cols-2 gap-8 md:grid-cols-4 text-center md:text-left">
+          <div class="space-y-1">
+            <div class="text-3xl font-extrabold text-amber-400 sm:text-4xl">26</div>
+            <div class="text-sm font-medium text-slate-200">OLT Multi-Vendor Dipantau</div>
+          </div>
+          <div class="space-y-1">
+            <div class="text-3xl font-extrabold text-amber-400 sm:text-4xl">3.000+</div>
+            <div class="text-sm font-medium text-slate-200">ONU/ONT Pelanggan Aktif</div>
+          </div>
+          <div class="space-y-1">
+            <div class="text-3xl font-extrabold text-amber-400 sm:text-4xl">5</div>
+            <div class="text-sm font-medium text-slate-200">Vendor OLT Didukung</div>
+          </div>
+          <div class="space-y-1">
+            <div class="text-3xl font-extrabold text-amber-400 sm:text-4xl">24/7</div>
+            <div class="text-sm font-medium text-slate-200">Monitoring Berjalan Terus</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. FITUR UTAMA (6 KARTU BERIKON) -->
+    <section id="fitur" class="py-20 lg:py-24 bg-white">
+      <div class="mx-auto max-w-[1440px] px-6 lg:px-12">
+        <div class="mx-auto max-w-2xl text-center space-y-3 mb-14">
+          <span class="text-xs font-bold uppercase tracking-widest text-amber-600">Fitur Utama</span>
+          <h2 class="text-3xl font-extrabold tracking-tight text-navy-900 sm:text-4xl">
+            Semua kebutuhan tim NOC dalam satu dashboard Bahasa Indonesia
+          </h2>
+          <p class="text-base text-slate-600">
+            Berhenti membuka CLI atau web OLT satu per satu. Pantau kesehatan jaringan FTTH Anda dari satu tempat yang cepat dan rapi.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+          <!-- Card 1 -->
+          <div class="rounded-2xl border border-slate-200 bg-white p-7 hover:border-navy-800/30 hover:shadow-lg transition-all">
+            <div class="mb-5 inline-flex h-12 w-12 items-center justify-center rounded-xl bg-navy-50 text-navy-800">
+              <i data-lucide="activity" class="h-6 w-6"></i>
+            </div>
+            <h3 class="text-lg font-bold text-navy-900">Monitoring Real-Time</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-600">
+              Pantau status OLT, ONU/ONT pelanggan, kekuatan sinyal optik (Rx/Tx), serta trafik per pelanggan secara langsung tanpa perlu refresh manual.
+            </p>
+          </div>
+
+          <!-- Card 2 -->
+          <div class="rounded-2xl border border-slate-200 bg-white p-7 hover:border-navy-800/30 hover:shadow-lg transition-all">
+            <div class="mb-5 inline-flex h-12 w-12 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+              <i data-lucide="bell-ring" class="h-6 w-6"></i>
+            </div>
+            <h3 class="text-lg font-bold text-navy-900">Alarm Telegram Otomatis</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-600">
+              Dapatkan notifikasi instan ke grup Telegram NOC dan teknisi lapangan begitu terjadi LOS, dying gasp, atau redaman optik melewati batas.
+            </p>
+          </div>
+
+          <!-- Card 3 -->
+          <div class="rounded-2xl border border-slate-200 bg-white p-7 hover:border-navy-800/30 hover:shadow-lg transition-all">
+            <div class="mb-5 inline-flex h-12 w-12 items-center justify-center rounded-xl bg-navy-50 text-navy-800">
+              <i data-lucide="file-bar-chart-2" class="h-6 w-6"></i>
+            </div>
+            <h3 class="text-lg font-bold text-navy-900">Laporan SLA &amp; Kominfo</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-600">
+              Susun laporan SLA, QoS jaringan, dan rekap kepatuhan Kominfo siap unduh secara otomatis—hemat waktu administrasi bulanan tim Anda.
+            </p>
+          </div>
+
+          <!-- Card 4 -->
+          <div class="rounded-2xl border border-slate-200 bg-white p-7 hover:border-navy-800/30 hover:shadow-lg transition-all">
+            <div class="mb-5 inline-flex h-12 w-12 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+              <i data-lucide="tags" class="h-6 w-6"></i>
+            </div>
+            <h3 class="text-lg font-bold text-navy-900">Penamaan ONU Otomatis</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-600">
+              Sinkronisasi otomatis nama pelanggan dari data PPPoE ke setiap ONU. Tim NOC langsung tahu siapa yang terdampak tanpa mencocokkan SN manual.
+            </p>
+          </div>
+
+          <!-- Card 5 -->
+          <div class="rounded-2xl border border-slate-200 bg-white p-7 hover:border-navy-800/30 hover:shadow-lg transition-all">
+            <div class="mb-5 inline-flex h-12 w-12 items-center justify-center rounded-xl bg-navy-50 text-navy-800">
+              <i data-lucide="server" class="h-6 w-6"></i>
+            </div>
+            <h3 class="text-lg font-bold text-navy-900">Multi-Vendor OLT</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-600">
+              Kompatibel dengan OLT HSGQ, VSOL, HIOSO, C-Data, dan GPON standar. Tersedia dalam layanan SaaS maupun lisensi self-hosted di server Anda.
+            </p>
+          </div>
+
+          <!-- Card 6 -->
+          <div class="rounded-2xl border border-slate-200 bg-white p-7 hover:border-navy-800/30 hover:shadow-lg transition-all">
+            <div class="mb-5 inline-flex h-12 w-12 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
+              <i data-lucide="line-chart" class="h-6 w-6"></i>
+            </div>
+            <h3 class="text-lg font-bold text-navy-900">Riwayat Sinyal &amp; Deteksi Dini</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-600">
+              Simpan grafik historis sinyal optik dan lihat peta sebaran POP/OLT untuk mendeteksi kabel tertekuk atau redaman naik sebelum koneksi putus total.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. CARA KERJA (3 LANGKAH) -->
+    <section id="cara-kerja" class="py-20 lg:py-24 bg-slate-50 border-y border-slate-200/80">
+      <div class="mx-auto max-w-[1440px] px-6 lg:px-12">
+        <div class="mx-auto max-w-2xl text-center space-y-3 mb-14">
+          <span class="text-xs font-bold uppercase tracking-widest text-amber-600">Cara Kerja</span>
+          <h2 class="text-3xl font-extrabold tracking-tight text-navy-900 sm:text-4xl">
+            Aktif dalam 3 langkah sederhana
+          </h2>
+          <p class="text-base text-slate-600">
+            Tanpa instalasi rumit dan tanpa mengganggu koneksi pelanggan yang sedang berjalan.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 gap-8 md:grid-cols-3">
+          <!-- Step 1 -->
+          <div class="relative rounded-2xl border border-slate-200 bg-white p-8">
+            <div class="mb-5 flex items-center justify-between">
+              <span class="inline-flex h-10 w-10 items-center justify-center rounded-full bg-navy-800 text-base font-extrabold text-amber-400">1</span>
+              <i data-lucide="plug-zap" class="h-6 w-6 text-slate-400"></i>
+            </div>
+            <h3 class="text-lg font-bold text-navy-900">Tambah OLT</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-600">
+              Masukkan IP/akses OLT HSGQ, VSOL, HIOSO, atau C-Data Anda beserta integrasi PPPoE untuk penamaan ONU otomatis.
+            </p>
+          </div>
+
+          <!-- Step 2 -->
+          <div class="relative rounded-2xl border border-slate-200 bg-white p-8">
+            <div class="mb-5 flex items-center justify-between">
+              <span class="inline-flex h-10 w-10 items-center justify-center rounded-full bg-navy-800 text-base font-extrabold text-amber-400">2</span>
+              <i data-lucide="radar" class="h-6 w-6 text-slate-400"></i>
+            </div>
+            <h3 class="text-lg font-bold text-navy-900">Pantau Otomatis 24/7</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-600">
+              Sistem Pantau menarik metrik sinyal Rx/Tx, status ONU, trafik, dan suhu OLT secara berkala ke dashboard NOC &amp; peta POP.
+            </p>
+          </div>
+
+          <!-- Step 3 -->
+          <div class="relative rounded-2xl border border-slate-200 bg-white p-8">
+            <div class="mb-5 flex items-center justify-between">
+              <span class="inline-flex h-10 w-10 items-center justify-center rounded-full bg-amber-500 text-base font-extrabold text-navy-950">3</span>
+              <i data-lucide="send" class="h-6 w-6 text-slate-400"></i>
+            </div>
+            <h3 class="text-lg font-bold text-navy-900">Terima Alarm &amp; Laporan</h3>
+            <p class="mt-2 text-sm leading-relaxed text-slate-600">
+              Tim Anda menerima alarm gangguan langsung di Telegram dan bisa mengunduh laporan SLA, QoS, serta Kominfo kapan saja.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. HARGA (3 PAKET) -->
+    <section id="harga" class="py-20 lg:py-24 bg-white">
+      <div class="mx-auto max-w-[1440px] px-6 lg:px-12">
+        <div class="mx-auto max-w-2xl text-center space-y-3 mb-14">
+          <span class="text-xs font-bold uppercase tracking-widest text-amber-600">Harga Transparan</span>
+          <h2 class="text-3xl font-extrabold tracking-tight text-navy-900 sm:text-4xl">
+            Paket fleksibel sesuai skala jaringan ISP Anda
+          </h2>
+          <p class="text-base text-slate-600">
+            Mulai dengan uji coba gratis 14 hari. Tersedia pilihan SaaS cloud maupun lisensi self-hosted.
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 gap-8 lg:grid-cols-3 lg:items-stretch">
+          <!-- Paket Starter -->
+          <div class="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-8">
+            <div>
+              <h3 class="text-lg font-bold text-navy-900">Starter</h3>
+              <p class="mt-1 text-sm text-slate-500">Untuk ISP rintisan &amp; RT/RW Net berizin.</p>
+              <div class="mt-6 flex items-baseline gap-1">
+                <span class="text-4xl font-extrabold text-navy-900">Rp5 juta</span>
+                <span class="text-sm font-medium text-slate-500">/tahun</span>
+              </div>
+              <div class="mt-2 inline-block rounded-md bg-slate-100 px-2.5 py-1 text-xs font-semibold text-navy-800">
+                s.d. 5 OLT / 500 ONU
+              </div>
+
+              <ul class="mt-6 space-y-3 text-sm text-slate-600">
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-emerald-600 mt-0.5"></i>
+                  Dashboard NOC real-time
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-emerald-600 mt-0.5"></i>
+                  Alarm Telegram otomatis (LOS &amp; redaman)
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-emerald-600 mt-0.5"></i>
+                  Penamaan ONU otomatis dari PPPoE
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-emerald-600 mt-0.5"></i>
+                  Riwayat sinyal optik 30 hari
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-emerald-600 mt-0.5"></i>
+                  Dukungan multi-vendor OLT
+                </li>
+              </ul>
+            </div>
+            <a href="https://wa.me/6285801178872?text=Halo%2C%20saya%20mau%20coba%20Pantau%20paket%20Starter%20untuk%20ISP%20saya." target="_blank" rel="noopener" class="mt-8 w-full rounded-xl border border-navy-800 bg-white py-3 text-sm font-bold text-navy-800 hover:bg-navy-50 transition-colors">
+              Pilih Paket Starter
+            </a>
+          </div>
+
+          <!-- Paket Growth (Paling Populer) -->
+          <div class="relative flex flex-col justify-between rounded-2xl border-2 border-amber-500 bg-navy-900 p-8 text-white shadow-2xl shadow-navy-900/15">
+            <div class="absolute -top-3.5 left-1/2 -translate-x-1/2 rounded-full bg-amber-500 px-4 py-1 text-xs font-extrabold uppercase tracking-wide text-navy-950 shadow">
+              Paling Populer
+            </div>
+            <div>
+              <h3 class="text-lg font-bold text-white">Growth</h3>
+              <p class="mt-1 text-sm text-slate-300">Untuk ISP berkembang dengan beberapa POP.</p>
+              <div class="mt-6 flex items-baseline gap-1">
+                <span class="text-4xl font-extrabold text-amber-400">Rp15 juta</span>
+                <span class="text-sm font-medium text-slate-300">/tahun</span>
+              </div>
+              <div class="mt-2 inline-block rounded-md bg-navy-800 border border-navy-700 px-2.5 py-1 text-xs font-semibold text-amber-300">
+                s.d. 20 OLT / 3.000 ONU
+              </div>
+
+              <ul class="mt-6 space-y-3 text-sm text-slate-200">
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-amber-400 mt-0.5"></i>
+                  Semua fitur paket Starter
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-amber-400 mt-0.5"></i>
+                  Laporan SLA &amp; QoS otomatis
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-amber-400 mt-0.5"></i>
+                  Ekspor laporan kepatuhan Kominfo
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-amber-400 mt-0.5"></i>
+                  Peta sebaran POP/OLT interaktif
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-amber-400 mt-0.5"></i>
+                  Riwayat sinyal optik 90 hari &amp; support prioritas
+                </li>
+              </ul>
+            </div>
+            <a href="https://wa.me/6285801178872?text=Halo%2C%20saya%20mau%20coba%20Pantau%20paket%20Growth%20untuk%20ISP%20saya." target="_blank" rel="noopener" class="mt-8 w-full rounded-xl bg-amber-500 py-3 text-sm font-bold text-navy-950 hover:bg-amber-400 transition-colors shadow-lg shadow-amber-500/20">
+              Coba Growth Gratis
+            </a>
+          </div>
+
+          <!-- Paket Scale -->
+          <div class="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-8">
+            <div>
+              <h3 class="text-lg font-bold text-navy-900">Scale</h3>
+              <p class="mt-1 text-sm text-slate-500">Untuk ISP menengah-besar &amp; kebutuhan self-hosted.</p>
+              <div class="mt-6 flex items-baseline gap-1">
+                <span class="text-4xl font-extrabold text-navy-900">Rp30 juta</span>
+                <span class="text-sm font-medium text-slate-500">/tahun</span>
+              </div>
+              <div class="mt-2 inline-block rounded-md bg-slate-100 px-2.5 py-1 text-xs font-semibold text-navy-800">
+                Tanpa batas OLT &amp; ONU
+              </div>
+
+              <ul class="mt-6 space-y-3 text-sm text-slate-600">
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-emerald-600 mt-0.5"></i>
+                  Semua fitur paket Growth
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-emerald-600 mt-0.5"></i>
+                  Opsi lisensi Self-Hosted (on-premise)
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-emerald-600 mt-0.5"></i>
+                  Riwayat sinyal optik 1 tahun penuh
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-emerald-600 mt-0.5"></i>
+                  Integrasi API &amp; webhook billing
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <i data-lucide="check-circle-2" class="h-4 w-4 shrink-0 text-emerald-600 mt-0.5"></i>
+                  Onboarding khusus &amp; SLA dukungan 99,9%
+                </li>
+              </ul>
+            </div>
+            <a href="https://wa.me/6285801178872?text=Halo%2C%20saya%20mau%20coba%20Pantau%20paket%20Scale%20untuk%20ISP%20saya." target="_blank" rel="noopener" class="mt-8 w-full rounded-xl border border-navy-800 bg-white py-3 text-sm font-bold text-navy-800 hover:bg-navy-50 transition-colors">
+              Pilih Paket Scale
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8. FAQ SINGKAT -->
+    <section id="faq" class="py-20 lg:py-24 bg-white">
+      <div class="mx-auto max-w-3xl px-6">
+        <div class="text-center space-y-3 mb-12">
+          <span class="text-xs font-bold uppercase tracking-widest text-amber-600">FAQ</span>
+          <h2 class="text-3xl font-extrabold tracking-tight text-navy-900 sm:text-4xl">
+            Pertanyaan yang sering diajukan
+          </h2>
+        </div>
+
+        <div class="space-y-3" id="faq-list">
+          <div class="faq-item rounded-xl border border-slate-200 bg-white">
+            <button type="button" class="faq-toggle flex w-full items-center justify-between px-6 py-4 text-left text-sm font-bold text-navy-900 sm:text-base">
+              <span>OLT merek apa saja yang didukung oleh Pantau?</span>
+              <i data-lucide="chevron-down" class="faq-icon h-5 w-5 text-slate-500 transition-transform"></i>
+            </button>
+            <div class="faq-content hidden px-6 pb-5 text-sm leading-relaxed text-slate-600">
+              Pantau mendukung OLT multi-vendor yang umum dipakai ISP di Indonesia, termasuk HSGQ, VSOL, HIOSO, C-Data, serta perangkat GPON standar lainnya.
+            </div>
+          </div>
+
+          <div class="faq-item rounded-xl border border-slate-200 bg-white">
+            <button type="button" class="faq-toggle flex w-full items-center justify-between px-6 py-4 text-left text-sm font-bold text-navy-900 sm:text-base">
+              <span>Apakah tersedia versi Self-Hosted di server sendiri?</span>
+              <i data-lucide="chevron-down" class="faq-icon h-5 w-5 text-slate-500 transition-transform"></i>
+            </button>
+            <div class="faq-content hidden px-6 pb-5 text-sm leading-relaxed text-slate-600">
+              Ya. Selain versi SaaS cloud yang siap pakai dalam hitungan menit, kami menyediakan lisensi Self-Hosted (on-premise) pada paket Scale agar seluruh data tetap berada di server internal ISP Anda.
+            </div>
+          </div>
+
+          <div class="faq-item rounded-xl border border-slate-200 bg-white">
+            <button type="button" class="faq-toggle flex w-full items-center justify-between px-6 py-4 text-left text-sm font-bold text-navy-900 sm:text-base">
+              <span>Bagaimana cara kerja penamaan ONU otomatis dari data PPPoE?</span>
+              <i data-lucide="chevron-down" class="faq-icon h-5 w-5 text-slate-500 transition-transform"></i>
+            </button>
+            <div class="faq-content hidden px-6 pb-5 text-sm leading-relaxed text-slate-600">
+              Cukup hubungkan Pantau dengan router PPPoE/MikroTik Anda secara read-only. Sistem akan mencocokkan MAC address atau serial number ONU dengan username pelanggan secara otomatis.
+            </div>
+          </div>
+
+          <div class="faq-item rounded-xl border border-slate-200 bg-white">
+            <button type="button" class="faq-toggle flex w-full items-center justify-between px-6 py-4 text-left text-sm font-bold text-navy-900 sm:text-base">
+              <span>Berapa lama proses setup sampai alarm Telegram aktif?</span>
+              <i data-lucide="chevron-down" class="faq-icon h-5 w-5 text-slate-500 transition-transform"></i>
+            </button>
+            <div class="faq-content hidden px-6 pb-5 text-sm leading-relaxed text-slate-600">
+              Kurang dari 15 menit. Setelah mendaftar uji coba gratis, Anda tinggal menambahkan OLT pertama, menautkan bot Telegram ke grup NOC, dan Pantau langsung mulai memantau 24/7.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 9. CTA PENUTUP -->
+    <section class="bg-navy-900 py-16 lg:py-20 text-white">
+      <div class="mx-auto max-w-[1440px] px-6 lg:px-12">
+        <div class="flex flex-col items-center justify-between gap-8 rounded-3xl bg-navy-800/80 border border-navy-700 p-8 sm:p-12 lg:flex-row">
+          <div class="max-w-2xl space-y-3 text-center lg:text-left">
+            <h2 class="text-2xl font-extrabold tracking-tight sm:text-3xl">
+              Siap tinggalkan cara cek OLT manual satu per satu?
+            </h2>
+            <p class="text-sm sm:text-base text-slate-300">
+              Coba Pantau gratis selama 14 hari tanpa kartu kredit, atau langsung masuk jika tim Anda sudah memiliki akun.
+            </p>
+          </div>
+          <div class="flex flex-wrap justify-center gap-3.5 shrink-0">
+            <a href="https://wa.me/6285801178872?text=Halo%2C%20saya%20mau%20coba%20Pantau%20paket%20Growth%20untuk%20ISP%20saya." target="_blank" rel="noopener" class="rounded-xl bg-amber-500 px-6 py-3.5 text-sm font-bold text-navy-950 hover:bg-amber-400 transition-colors shadow-lg shadow-amber-500/20">
+              Coba Gratis 14 Hari
+            </a>
+            <a href="/login" class="rounded-xl border border-slate-400/50 bg-navy-900 px-6 py-3.5 text-sm font-semibold text-white hover:bg-navy-950 transition-colors">
+              Masuk ke Akun
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- FOOTER -->
+  <footer class="bg-navy-950 text-slate-300 py-12 border-t border-navy-800">
+    <div class="mx-auto max-w-[1440px] px-6 lg:px-12">
+      <div class="grid grid-cols-1 gap-10 md:grid-cols-4">
+        <div class="md:col-span-2 space-y-4">
+          <div class="flex items-center gap-3">
+            <img src="/logo-pantau.png" width="32" height="32" class="rounded-lg" alt="Logo Pantau" />
+            <span class="text-lg font-extrabold text-white">Pantau</span>
+          </div>
+          <p class="max-w-md text-sm text-slate-400 leading-relaxed">
+            Aplikasi monitoring OLT, GPON, dan jaringan FTTH real-time untuk ISP kecil dan menengah di Indonesia. Tersedia dalam versi SaaS dan lisensi self-hosted.
+          </p>
+        </div>
+
+        <div>
+          <h4 class="text-sm font-bold text-white mb-4">Navigasi</h4>
+          <ul class="space-y-2.5 text-sm">
+            <li><a href="#fitur" class="hover:text-amber-400 transition-colors">Fitur Utama</a></li>
+            <li><a href="#cara-kerja" class="hover:text-amber-400 transition-colors">Cara Kerja</a></li>
+            <li><a href="#harga" class="hover:text-amber-400 transition-colors">Harga Paket</a></li>
+            <li><a href="#faq" class="hover:text-amber-400 transition-colors">FAQ</a></li>
+          </ul>
+        </div>
+
+        <div>
+          <h4 class="text-sm font-bold text-white mb-4">Kontak &amp; Akses</h4>
+          <ul class="space-y-2.5 text-sm">
+            <li class="flex items-center gap-2">
+              <i data-lucide="mail" class="h-4 w-4 text-amber-400"></i>
+              <span>admin@ptindotek.co.id</span>
+            </li>
+            <li class="flex items-center gap-2">
+              <i data-lucide="message-circle" class="h-4 w-4 text-amber-400"></i>
+              <span>WhatsApp: +62 858-0117-8872</span>
+            </li>
+            <li class="flex items-center gap-2">
+              <i data-lucide="map-pin" class="h-4 w-4 text-amber-400"></i>
+              <span>Klaten, Jawa Tengah, Indonesia</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="mt-10 border-t border-navy-800 pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+        <span>&copy; 2026 Pantau. Seluruh hak cipta dilindungi.</span>
+        <div class="flex gap-5">
+          <a href="/login" class="hover:text-white transition-colors">Masuk Dashboard</a>
+          <a href="https://wa.me/6285801178872?text=Halo%2C%20saya%20mau%20coba%20Pantau%20paket%20Growth%20untuk%20ISP%20saya." target="_blank" rel="noopener" class="hover:text-white transition-colors">Daftar Uji Coba</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+<script>
+    // Initialize Lucide icons
+    if (window.lucide) {
+      window.lucide.createIcons();
+    }
+
+    // Dashboard Mockup Data by Vendor
+    const oltDatasets = {
+      all: {
+        online: '2.418 <span class="text-xs font-semibold text-emerald-600">98,7%</span>',
+        los: '12 <span class="text-xs font-medium text-slate-500">ONU</span>',
+        rx: '-19,4 <span class="text-xs font-medium text-slate-500">dBm</span>',
+        alarm: 'Terkirim <span class="text-xs font-semibold text-amber-600">4 dtk</span>',
+        rxSeries: [-19.2, -19.5, -19.1, -19.8, -19.4, -19.3, -19.4],
+        txSeries: [2.4, 2.5, 2.4, 2.3, 2.5, 2.4, 2.5],
+        rows: [
+          { name: 'OLT-Pusat-01', vendor: 'HSGQ', online: '612 / 618', rx: '-18,9 dBm', status: 'Normal', ok: true },
+          { name: 'OLT-Timur-02', vendor: 'VSOL', online: '740 / 742', rx: '-19,6 dBm', status: 'Normal', ok: true },
+          { name: 'OLT-Barat-03', vendor: 'HIOSO', online: '488 / 496', rx: '-21,2 dBm', status: '2 LOS', ok: false },
+          { name: 'OLT-Selatan-04', vendor: 'C-Data', online: '578 / 580', rx: '-18,4 dBm', status: 'Normal', ok: true },
+        ],
+      },
+      hsgq: {
+        online: '612 <span class="text-xs font-semibold text-emerald-600">99,0%</span>',
+        los: '6 <span class="text-xs font-medium text-slate-500">ONU</span>',
+        rx: '-18,9 <span class="text-xs font-medium text-slate-500">dBm</span>',
+        alarm: 'Terkirim <span class="text-xs font-semibold text-amber-600">3 dtk</span>',
+        rxSeries: [-18.8, -19.0, -18.7, -18.9, -19.1, -18.8, -18.9],
+        txSeries: [2.6, 2.5, 2.6, 2.5, 2.6, 2.6, 2.5],
+        rows: [
+          { name: 'OLT-Pusat-01', vendor: 'HSGQ', online: '612 / 618', rx: '-18,9 dBm', status: 'Normal', ok: true },
+        ],
+      },
+      vsol: {
+        online: '740 <span class="text-xs font-semibold text-emerald-600">99,7%</span>',
+        los: '2 <span class="text-xs font-medium text-slate-500">ONU</span>',
+        rx: '-19,6 <span class="text-xs font-medium text-slate-500">dBm</span>',
+        alarm: 'Terkirim <span class="text-xs font-semibold text-amber-600">4 dtk</span>',
+        rxSeries: [-19.5, -19.7, -19.4, -19.8, -19.6, -19.5, -19.6],
+        txSeries: [2.3, 2.4, 2.3, 2.3, 2.4, 2.4, 2.3],
+        rows: [
+          { name: 'OLT-Timur-02', vendor: 'VSOL', online: '740 / 742', rx: '-19,6 dBm', status: 'Normal', ok: true },
+        ],
+      },
+      hioso: {
+        online: '488 <span class="text-xs font-semibold text-amber-600">98,4%</span>',
+        los: '8 <span class="text-xs font-medium text-slate-500">ONU</span>',
+        rx: '-21,2 <span class="text-xs font-medium text-slate-500">dBm</span>',
+        alarm: 'Alert <span class="text-xs font-semibold text-rose-600">2 LOS</span>',
+        rxSeries: [-20.1, -20.4, -20.9, -21.5, -21.3, -21.2, -21.2],
+        txSeries: [2.1, 2.0, 2.1, 1.9, 2.0, 2.1, 2.0],
+        rows: [
+          { name: 'OLT-Barat-03', vendor: 'HIOSO', online: '488 / 496', rx: '-21,2 dBm', status: '2 LOS', ok: false },
+        ],
+      },
+      cdata: {
+        online: '578 <span class="text-xs font-semibold text-emerald-600">99,6%</span>',
+        los: '2 <span class="text-xs font-medium text-slate-500">ONU</span>',
+        rx: '-18,4 <span class="text-xs font-medium text-slate-500">dBm</span>',
+        alarm: 'Terkirim <span class="text-xs font-semibold text-amber-600">3 dtk</span>',
+        rxSeries: [-18.3, -18.5, -18.2, -18.4, -18.6, -18.3, -18.4],
+        txSeries: [2.7, 2.6, 2.7, 2.7, 2.6, 2.7, 2.7],
+        rows: [
+          { name: 'OLT-Selatan-04', vendor: 'C-Data', online: '578 / 580', rx: '-18,4 dBm', status: 'Normal', ok: true },
+        ],
+      },
+    };
+
+    // Chart.js Initialization
+    let signalChart = null;
+    function initChart(initialData) {
+      const ctx = document.getElementById('signalChart');
+      if (!ctx || !window.Chart) return;
+      signalChart = new window.Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00'],
+          datasets: [
+            {
+              label: 'Rx Rata-rata (dBm)',
+              data: initialData.rxSeries,
+              borderColor: '#0C3A5B',
+              backgroundColor: 'rgba(12, 58, 91, 0.1)',
+              borderWidth: 2.5,
+              tension: 0.35,
+              fill: true,
+              pointRadius: 3,
+              pointBackgroundColor: '#0C3A5B',
+            },
+            {
+              label: 'Tx OLT (dBm)',
+              data: initialData.txSeries,
+              borderColor: '#F5A609',
+              backgroundColor: 'rgba(245, 166, 9, 0.08)',
+              borderWidth: 2,
+              tension: 0.35,
+              fill: false,
+              pointRadius: 3,
+              pointBackgroundColor: '#F5A609',
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              position: 'bottom',
+              labels: { boxWidth: 10, font: { size: 11, family: 'Inter' } },
+            },
+          },
+          scales: {
+            y: {
+              grid: { color: '#F1F5F9' },
+              ticks: { font: { size: 10, family: 'Inter' }, color: '#64748B' },
+            },
+            x: {
+              grid: { display: false },
+              ticks: { font: { size: 10, family: 'Inter' }, color: '#64748B' },
+            },
+          },
+        },
+      });
+    }
+
+    function renderOltDashboard(vendorKey) {
+      const data = oltDatasets[vendorKey] || oltDatasets.all;
+      document.getElementById('kpi-online').innerHTML = data.online;
+      document.getElementById('kpi-los').innerHTML = data.los;
+      document.getElementById('kpi-rx').innerHTML = data.rx;
+      document.getElementById('kpi-alarm').innerHTML = data.alarm;
+
+      const tbody = document.getElementById('olt-table-body');
+      tbody.innerHTML = data.rows
+        .map(
+          (r) => `
+          <tr class="hover:bg-slate-50/70">
+            <td class="px-3.5 py-2.5 font-semibold text-navy-900">${r.name}</td>
+            <td class="px-3.5 py-2.5"><span class="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">${r.vendor}</span></td>
+            <td class="px-3.5 py-2.5 font-medium">${r.online}</td>
+            <td class="px-3.5 py-2.5 font-medium">${r.rx}</td>
+            <td class="px-3.5 py-2.5">
+              <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                r.ok ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+              }">
+                <span class="h-1.5 w-1.5 rounded-full ${r.ok ? 'bg-emerald-500' : 'bg-rose-500'}"></span>
+                ${r.status}
+              </span>
+            </td>
+          </tr>`
+        )
+        .join('');
+
+      if (signalChart) {
+        signalChart.data.datasets[0].data = data.rxSeries;
+        signalChart.data.datasets[1].data = data.txSeries;
+        signalChart.update();
+      }
+    }
+
+    initChart(oltDatasets.all);
+    renderOltDashboard('all');
+
+    // Vendor Filter Clicks
+    document.querySelectorAll('.olt-filter-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.olt-filter-btn').forEach((b) => {
+          b.className =
+            'olt-filter-btn rounded-md bg-white border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors';
+        });
+        btn.className =
+          'olt-filter-btn rounded-md bg-navy-800 px-2.5 py-1 text-xs font-semibold text-white transition-colors';
+        renderOltDashboard(btn.dataset.olt);
+      });
+    });
+
+    // Mobile Menu Toggle
+    const mobileBtn = document.getElementById('mobile-menu-btn');
+    const mobileMenu = document.getElementById('mobile-menu');
+    mobileBtn.addEventListener('click', () => {
+      mobileMenu.classList.toggle('hidden');
+    });
+    mobileMenu.querySelectorAll('a').forEach((link) => {
+      link.addEventListener('click', () => mobileMenu.classList.add('hidden'));
+    });
+
+    // FAQ Accordion
+    document.querySelectorAll('.faq-toggle').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const item = btn.closest('.faq-item');
+        const content = item.querySelector('.faq-content');
+        const icon = item.querySelector('.faq-icon');
+        const isOpen = !content.classList.contains('hidden');
+
+        document.querySelectorAll('.faq-content').forEach((c) => c.classList.add('hidden'));
+        document.querySelectorAll('.faq-icon').forEach((i) => i.classList.remove('rotate-180'));
+
+        if (!isOpen) {
+          content.classList.remove('hidden');
+          icon.classList.add('rotate-180');
+        }
+      });
+    });
+
+  </script>
+</body>
+</html>
