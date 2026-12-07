@@ -1,15 +1,15 @@
 'use client';
 
 // ============================================================
-// JOGO-MON — Group Breakdown (Gemini redesign)
-// Kartu ringkasan per grup area, kompak ala mockup Gemini: nama area,
-// "N OLT • N ONU", dan badge alarm. Kartu "Semua Area" (total gabungan,
-// data asli) selalu pertama. Klik kartu memfilter dasbor ke area itu;
-// klik kedua melepas filter. Semua angka dari API asli.
+// JOGO-MON — Group Breakdown
+// Kartu ringkasan per grup site. Dipakai operator NOC buat lihat
+// wilayah mana yang sedang bermasalah, lalu klik untuk fokus dasbor
+// ke grup itu tanpa pindah halaman.
 // ============================================================
 
 import React from 'react';
 import { useTranslation } from '@/lib/i18n';
+import { formatTraffic } from '@/lib/utils';
 import { OLT_GROUP_ALL, type OLTGroupSummary } from '@/lib/mock-data';
 
 interface Props {
@@ -20,17 +20,17 @@ interface Props {
 }
 
 /** Grup dianggap bermasalah kalau ada OLT mati atau alarm kritis menumpuk —
- *  urutan pengecekan ini yang menentukan warna badge alarm. */
+ *  urutan pengecekan ini yang menentukan warna aksen kartu. */
 function groupSeverity(g: OLTGroupSummary): 'critical' | 'warning' | 'online' {
     if (g.offline_olt > 0) return 'critical';
     if (g.active_alarms > 0 || g.low_rx_onu > 0) return 'warning';
     return 'online';
 }
 
-const BADGE_STYLE: Record<'critical' | 'warning' | 'online', string> = {
-    critical: 'border-rose-200 bg-rose-50 text-rose-700',
-    warning: 'border-amber-200 bg-amber-50 text-amber-700',
-    online: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+const SEVERITY_STYLE: Record<'critical' | 'warning' | 'online', { dot: string; value: string }> = {
+    critical: { dot: 'bg-noc-rose', value: 'text-noc-rose' },
+    warning: { dot: 'bg-noc-amber', value: 'text-noc-amber' },
+    online: { dot: 'bg-noc-emerald', value: 'text-noc-emerald' },
 };
 
 export function GroupBreakdown({ data, selected, onSelect }: Props) {
@@ -38,10 +38,12 @@ export function GroupBreakdown({ data, selected, onSelect }: Props) {
 
     if (!data.length) return null;
 
-    // Kartu "Semua Area" (total gabungan — data asli) selalu pertama,
-    // diikuti grup-grup yang benar-benar ada di API.
+    // Kartu "Semua Grup" (total gabungan — data asli) mengisi slot ketiga
+    // saat grup yang ada kurang dari 3. Grup Purworejo tidak diada-adakan;
+    // kartunya muncul sendiri begitu OLT Purworejo masuk.
+    const showTotal = data.length < 3;
     const total: OLTGroupSummary = {
-        group: t.groupAllAreas,
+        group: 'Semua Grup',
         total_olt: data.reduce((a, g) => a + g.total_olt, 0),
         online_olt: data.reduce((a, g) => a + g.online_olt, 0),
         offline_olt: data.reduce((a, g) => a + g.offline_olt, 0),
@@ -54,14 +56,26 @@ export function GroupBreakdown({ data, selected, onSelect }: Props) {
         traffic_in_mbps: data.reduce((a, g) => a + g.traffic_in_mbps, 0),
         traffic_out_mbps: data.reduce((a, g) => a + g.traffic_out_mbps, 0),
     };
-    const cards = [total, ...data];
+    const cards = showTotal ? [...data, total] : data;
 
     return (
-        <section aria-label={t.groupBreakdownTitle}>
-            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        <section className="noc-card p-4 sm:p-5" aria-labelledby="group-breakdown-heading">
+            <div className="mb-4 flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+                <h2 id="group-breakdown-heading" className="card-title">
+                    {t.groupBreakdownTitle}
+                </h2>
+                <p className="text-[0.6875rem] text-text-muted">{t.groupBreakdownSubtitle}</p>
+            </div>
+            {/* fix1: angka grup berasal dari counter PON (polling), bukan dari
+                tabel ONU — tanpa catatan ini 584/607 terlihat bertentangan
+                dengan KPI 603 online / 710 total. */}
+            <p className="mb-4 text-[0.6875rem] text-text-muted">{t.groupCountNote}</p>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {cards.map((g) => {
                     const severity = groupSeverity(g);
-                    const isTotal = g.group === t.groupAllAreas;
+                    const style = SEVERITY_STYLE[severity];
+                    const isTotal = g.group === 'Semua Grup';
                     const isSelected = isTotal ? selected === OLT_GROUP_ALL : selected === g.group;
 
                     return (
@@ -72,23 +86,46 @@ export function GroupBreakdown({ data, selected, onSelect }: Props) {
                             // jalan satu arah, supaya operator tidak perlu cari tombol reset.
                             onClick={() => onSelect(isTotal || isSelected ? OLT_GROUP_ALL : g.group)}
                             aria-pressed={isSelected}
-                            className={`flex items-center justify-between gap-2 rounded-xl border bg-white px-4 py-2.5 text-left shadow-sm transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-navy-800 ${
-                                isSelected
-                                    ? 'border-2 border-navy-800'
-                                    : 'border-slate-200 hover:border-navy-300'
-                            }`}
+                            className={`group rounded-lg border p-3.5 text-left transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-noc-cyan ${isSelected
+                                ? 'border-noc-cyan/40 bg-noc-cyan/[0.07]'
+                                : 'border-white/[0.06] bg-surface-2 hover:border-noc-cyan/20 hover:bg-white/[0.03]'
+                                }`}
                         >
-                            <span className="min-w-0">
-                                <span className={`block truncate text-[11px] font-bold uppercase tracking-wider ${isSelected ? 'text-navy-800' : 'text-slate-500'}`}>
-                                    {g.group}
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="flex min-w-0 items-center gap-2">
+                                    <span aria-hidden="true" className={`h-2 w-2 flex-shrink-0 rounded-full ${style.dot}`} />
+                                    <span className="truncate text-sm font-semibold text-text-primary">{g.group}</span>
                                 </span>
-                                <span className="mt-0.5 block truncate text-sm font-bold text-slate-900 tabular-nums">
-                                    {g.total_olt} OLT • {g.total_onu} ONU
+                                <span className="flex-shrink-0 font-mono text-[0.6875rem] text-text-muted">
+                                    {g.total_olt} {t.groupDeviceCount}
                                 </span>
-                            </span>
-                            <span className={`flex-shrink-0 rounded-full border px-2 py-0.5 font-mono text-[0.6875rem] font-semibold tabular-nums ${BADGE_STYLE[severity]}`}>
-                                {g.active_alarms} {t.colAlarms}
-                            </span>
+                            </div>
+
+                            <div className="mt-3 grid grid-cols-3 gap-2">
+                                <div>
+                                    <span className="label-caps block text-text-muted">{t.colOnuTotal}</span>
+                                    <span className="font-mono text-sm text-text-primary">
+                                        {g.online_onu}
+                                        <span className="text-text-muted">/{g.total_onu}</span>
+                                    </span>
+                                </div>
+                                <div>
+                                    <span className="label-caps block text-text-muted">{t.colAlarms}</span>
+                                    {/* Angka alarm 0 tetap netral; hanya yang >0 diberi warna severity
+                                        supaya kartu sehat tidak ikut "berteriak". */}
+                                    <span
+                                        className={`font-mono text-sm ${g.active_alarms > 0 ? style.value : 'text-text-primary'}`}
+                                    >
+                                        {g.active_alarms}
+                                    </span>
+                                </div>
+                                <div>
+                                    <span className="label-caps block text-text-muted">{t.colTraffic}</span>
+                                    <span className="font-mono text-sm text-text-primary">
+                                        {formatTraffic(g.traffic_in_mbps + g.traffic_out_mbps)}
+                                    </span>
+                                </div>
+                            </div>
                         </button>
                     );
                 })}

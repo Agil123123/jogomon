@@ -1,20 +1,27 @@
 'use client';
 
-// ============================================================
-// JOGO-MON — Traffic per OLT (Gemini redesign)
-// List top 5 OLT berdasarkan total trafik (Down + Up), progress bar
-// navy ala Gemini. Dulu bar chart Recharts semua OLT.
-// ============================================================
-
 import React from 'react';
-import Link from 'next/link';
-import { useTranslation } from '@/lib/i18n';
+import {
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+} from 'recharts';
 import type { OLTSummary } from '@/lib/mock-data';
 
-/** Short display name — nama OLT penuh tidak muat di baris list.
- *  trim() dulu, lalu buang prefix "OLT" + "DIST"/"POP"; buang kata area
- *  di depan (BULUS/MIRIT/ARAH/POP/TO/JL) selama masih ada token lain;
- *  cap 26 karakter dengan potong di batas kata + "…" (safety net). */
+/** Traffic per OLT — horizontal lollipop-style bars, Down cyan / Up pale.
+ *  Green is NOT used for traffic (green = normal status only). */
+/** Short display name for the Y axis — the full OLT name never fits in
+ *  175-190px and Recharts was mangling it mid-word ("OLT DIST JLPEMU",
+ *  "OLT DISTSRATEN-..."). Full name stays in the tooltip + title (fix1).
+ *  Polish #8 (sisa): singkatan commit 76ec90c masih kepanjangan —
+ *  "BULUS ARAH AYAM…" kehilangan "PUTIH" (ciri pembeda), dan nama DB
+ *  Ngawen punya SPASI DI DEPAN (" OLT-DIST-...") sehingga strip prefix
+ *  "^OLT" gagal → "OLT-DIST-NGAWEN-JON…". Perbaikan:
+ *  1. trim() dulu, lalu buang prefix "OLT" + "DIST"/"POP" (spasi/hyphen);
+ *  2. buang kata area di depan (BULUS/MIRIT/ARAH/POP/TO/JL) selama masih
+ *     ada token lain — yang tersisa adalah nama khasnya ("AYAM PUTIH");
+ *  3. buang prefix hyphen ("POP-DANGURAN" -> "DANGURAN");
+ *  4. cap 26 karakter dengan potong di batas kata + "…" (safety net).
+ *  Hasil: semua 27 OLT unik, terpanjang 25 karakter ("NGAWEN-...-KWAREN",
+ *  "SRATEN-...-NGINGAS") — muat di YAxis 190px. */
 const OLT_AREA_STOP_WORDS = new Set(['BULUS', 'MIRIT', 'ARAH', 'POP', 'TO', 'JL']);
 
 function shortOltName(name: string): string {
@@ -41,75 +48,65 @@ export function uniqueShortNames(names: string[]): Map<string, string> {
     if ((counts.get(shorts[i]) ?? 0) <= 1) {
       out.set(names[i], shorts[i]);
     } else {
+      // Tabrakan: pakai nama lengkap tanpa prefix (masih muat di YAxis 190px
+      // untuk nama ~25 karakter; tooltip tetap menampilkan nama penuh).
       out.set(names[i], names[i].trim().replace(/^OLT(?:[ -](?:DIST|POP))?[ -]?/i, '').trim());
     }
   }
   return out;
 }
 
-/** Format Gbps 2 desimal dengan koma (ID), mis. 1,28. */
-function fmtGbps(v: number): string {
-  return v.toFixed(2).replace('.', ',');
+/** Format tick sumbu-X (Gbps) — polish #8: format lama membulatkan ke
+ *  1 desimal sehingga tick berbeda jadi label sama ("0,1 G" dua kali).
+ *  2 desimal + buang nol akhir: 0.05 -> "0,05", 0.1 -> "0,1", 1 -> "1". */
+export function formatGbpsTick(v: number): string {
+  const s = v.toFixed(2).replace(/\.?0+$/, '');
+  return s.replace('.', ',');
 }
 
 export function TrafficPerOLTChart({ data }: { data: OLTSummary[] }) {
-  const { t } = useTranslation();
   const uniq = uniqueShortNames(data.map((o) => o.name));
   const rows = [...data]
     .map((o) => ({
-      id: o.id,
       name: uniq.get(o.name) ?? shortOltName(o.name),
       fullName: o.name,
-      vendor: o.vendor,
-      downGbps: o.traffic_in_mbps / 1000,
-      upMbps: o.traffic_out_mbps,
+      down: parseFloat((o.traffic_in_mbps / 1000).toFixed(2)),
+      up: parseFloat((o.traffic_out_mbps / 1000).toFixed(2)),
       total: o.traffic_in_mbps + o.traffic_out_mbps,
     }))
-    .sort((a, b) => b.total - a.total)
-    .slice(0, 5);
-  const maxTotal = rows.length > 0 ? rows[0].total : 0;
+    .sort((a, b) => b.total - a.total);
 
   return (
-    <div className="flex h-full flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div>
-        <h3 className="text-sm font-bold text-navy-800">{t.trafficPerOltTitle}</h3>
-        <p className="mt-0.5 text-xs text-slate-500">{t.trafficPerOltSubtitle}</p>
+    <div className="chart-card flex flex-col p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="section-title">Trafik per OLT</h3>
+          <p className="section-subtitle">Down / Up per perangkat (Gbps)</p>
+        </div>
+        <div className="flex gap-1.5">
+          <span className="chart-chip" style={{ color: 'var(--color-noc-cyan)' }}>↓ Down</span>
+          <span className="chart-chip" style={{ color: 'var(--color-noc-cyan-soft)' }}>↑ Up</span>
+        </div>
       </div>
-
-      <div className="mt-4 flex flex-1 flex-col justify-between gap-4">
-        {rows.length === 0 ? (
-          <p className="py-8 text-center text-sm text-slate-500">{t.oltNoMatch}</p>
-        ) : (
-          rows.map((r) => {
-            const pct = maxTotal > 0 ? Math.round((r.total / maxTotal) * 100) : 0;
-            return (
-              <div key={r.id}>
-                <div className="flex items-baseline justify-between gap-2">
-                  <Link
-                    href={`/olt/${r.id}`}
-                    title={r.fullName}
-                    className="min-w-0 truncate text-sm font-bold text-navy-800 hover:underline"
-                  >
-                    {r.name}
-                    <span className="ml-1.5 font-mono text-[0.65rem] font-normal text-slate-400">{r.vendor}</span>
-                  </Link>
-                  <span className="flex-shrink-0 font-mono text-xs text-slate-600 tabular-nums">
-                    <span className="font-bold text-navy-800">{fmtGbps(r.downGbps)} Gbps</span>
-                    {' / '}
-                    <span>{r.upMbps.toFixed(0).replace('.', ',')} Mbps</span>
-                  </span>
-                </div>
-                <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100">
-                  <div className="h-full rounded-full bg-navy-800" style={{ width: `${pct}%` }} />
-                </div>
-                <div className="mt-1 flex justify-between font-mono text-[0.65rem] text-slate-400">
-                  <span>↓ {t.trafficDownload} {fmtGbps(r.downGbps)} Gbps</span>
-                  <span>↑ {t.trafficUpload} {r.upMbps.toFixed(0)} Mbps</span>
-                </div>
-              </div>
-            );
-          })
-        )}
+      <div className="chart-plot mt-3 flex-1" style={{ minHeight: Math.max(320, rows.length * 16) }}>
+        <div className="relative z-10 h-full">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={rows} layout="vertical" margin={{ top: 8, right: 32, bottom: 0, left: 0 }}>
+              <CartesianGrid strokeDasharray="2 6" stroke="rgba(148,163,184,0.16)" horizontal={false} />
+              <XAxis type="number" tick={{ fill: 'var(--color-text-secondary)', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} unit=" G" tickFormatter={formatGbpsTick} />
+              <YAxis type="category" dataKey="name" width={190} interval={0} tick={{ fill: 'var(--color-text-secondary)', fontSize: 11, fontFamily: 'var(--font-jetbrains)' }} axisLine={false} tickLine={false} />
+              <Tooltip
+                contentStyle={{ background: 'var(--color-surface-1)', border: '1px solid rgba(87,172,191,0.35)', borderRadius: '0.5rem', backdropFilter: 'blur(10px)' }}
+                labelStyle={{ color: 'var(--color-noc-cyan)', fontFamily: 'var(--font-jetbrains)', fontSize: '0.6875rem' }}
+                itemStyle={{ color: 'var(--color-text-primary)', fontFamily: 'var(--font-jetbrains)', fontSize: '0.75rem' }}
+                labelFormatter={(label, payload) => (payload?.[0]?.payload?.fullName as string) || label}
+                formatter={(v, name) => [`${Number(v).toFixed(2)} Gbps`, name === 'down' ? 'Down' : 'Up'] as [string, string]}
+              />
+              <Bar dataKey="down" fill="var(--color-noc-cyan)" fillOpacity={0.95} barSize={10} radius={[0, 4, 4, 0]} />
+              <Bar dataKey="up" fill="var(--color-noc-cyan-soft)" fillOpacity={0.9} barSize={10} radius={[0, 4, 4, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
       </div>
     </div>
   );
