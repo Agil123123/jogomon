@@ -19,7 +19,11 @@ export function Sidebar({ isOpen, onClose, collapsed = false }: SidebarProps) {
   const pathname = usePathname();
   const { t } = useTranslation();
   // White-label: logo kustom dari /api/branding (kosong = /logo.png bawaan).
+  // brand.loaded = false selagi fetch berjalan — area merek dirender netral
+  // (skeleton) sampai merek asli termuat, supaya tidak sempat tampil merek
+  // default JOGO-MON di instalasi Pantau (pola yang sama seperti login).
   const brand = useBranding();
+  const brandReady = brand.loaded;
 
   const navItems = [
     {
@@ -105,9 +109,12 @@ export function Sidebar({ isOpen, onClose, collapsed = false }: SidebarProps) {
         collapsed ? 'lg:hidden' : ''
       )}
     >
-      {/* Brand */}
+      {/* Brand — selagi branding dimuat, tampilkan skeleton netral
+          (tanpa logo/nama default) supaya tidak ada kedip JOGO-MON. */}
       <div className="flex items-center gap-3 border-b border-border px-4 py-4">
-        {brand.logoUrl ? (
+        {!brandReady ? (
+          <div aria-hidden="true" className="h-9 w-9 shrink-0 animate-pulse rounded bg-surface-2" />
+        ) : brand.logoUrl ? (
           // Logo kustom (URL eksternal) — <img> biasa, bukan next/image,
           // supaya tidak butuh remotePatterns di next.config.
           <img src={brand.logoUrl} alt="" aria-hidden="true" width={36} height={36} className="rounded" />
@@ -115,10 +122,19 @@ export function Sidebar({ isOpen, onClose, collapsed = false }: SidebarProps) {
           <Image src="/logo.png" alt="" aria-hidden="true" width={36} height={36} className="rounded" />
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="text-sm font-bold tracking-wide text-text-primary">{t.brandTitle}</h1>
-          <p className="text-[0.6rem] font-medium tracking-wider text-text-muted uppercase">
-            {t.brandSubtitle}
-          </p>
+          {brandReady ? (
+            <>
+              <h1 className="text-sm font-bold tracking-wide text-text-primary">{t.brandTitle}</h1>
+              <p className="text-[0.6rem] font-medium tracking-wider text-text-muted uppercase">
+                {t.brandSubtitle}
+              </p>
+            </>
+          ) : (
+            <>
+              <div aria-hidden="true" className="h-4 w-24 animate-pulse rounded bg-surface-2" />
+              <div aria-hidden="true" className="mt-1.5 h-2.5 w-32 animate-pulse rounded bg-surface-2" />
+            </>
+          )}
         </div>
         {/* Explicit dismiss inside the drawer — the scrim is decorative and
             Escape isn't discoverable on touch (a11y: escape-routes) */}
