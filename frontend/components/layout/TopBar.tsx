@@ -14,9 +14,12 @@ interface TopBarProps {
   onMenuClick: () => void;
   /** Drawer state, so the trigger can expose aria-expanded (a11y: state-in-aria) */
   sidebarOpen?: boolean;
+  /** Desktop: sembunyiin/tampilin sidebar (disimpan di localStorage). */
+  onToggleCollapse?: () => void;
+  sidebarCollapsed?: boolean;
 }
 
-export function TopBar({ onMenuClick, sidebarOpen = false }: TopBarProps) {
+export function TopBar({ onMenuClick, sidebarOpen = false, onToggleCollapse, sidebarCollapsed = false }: TopBarProps) {
   const { user, logout } = useAuthStore();
   const { t, language, setLanguage } = useTranslation();
   const router = useRouter();
@@ -63,6 +66,27 @@ export function TopBar({ onMenuClick, sidebarOpen = false }: TopBarProps) {
             <line x1="3" y1="6" x2="21" y2="6" />
             <line x1="3" y1="12" x2="21" y2="12" />
             <line x1="3" y1="18" x2="21" y2="18" />
+          </svg>
+        </button>
+        {/* Desktop: tombol sembunyiin/tampilin sidebar (ikon panel + chevron:
+            "<" saat sidebar tampil, ">" saat tersembunyi). Mobile pakai
+            hamburger di atas; tombol ini hanya muncul di lg+. */}
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className="-ml-2 hidden min-h-11 min-w-11 items-center justify-center rounded-md text-text-muted transition-colors hover:text-text-primary [touch-action:manipulation] lg:flex"
+          aria-label={sidebarCollapsed ? t.openMenu : t.closeMenu}
+          aria-expanded={!sidebarCollapsed}
+          aria-controls="primary-nav"
+        >
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <line x1="9" y1="3" x2="9" y2="21" />
+            {sidebarCollapsed ? (
+              <polyline points="13 8 16 12 13 16" />
+            ) : (
+              <polyline points="15 8 12 12 15 16" />
+            )}
           </svg>
         </button>
         {/* Polling heartbeat — beacon is decorative, the caption carries meaning

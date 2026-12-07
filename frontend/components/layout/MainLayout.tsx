@@ -21,13 +21,64 @@ type LiveAlarm = {
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Sidebar desktop bisa disembunyiin (tombol di TopBar) — preferensi disimpan
+  // di localStorage supaya tetap tersembunyi setelah refresh. Mobile tidak
+  // terpengaruh: drawer mobile tetap pakai sidebarOpen.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('jogomon-sidebar-collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const { t } = useTranslation();
   const pathname = usePathname();
   const mainRef = useRef<HTMLElement>(null);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const [toasts, setToasts] = useState<Array<LiveAlarm & { key: string }>>([]);
+  // Posisi awal sentuhan untuk deteksi swipe (drawer mobile).
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
+  const toggleSidebarCollapsed = useCallback(
+    () => setSidebarCollapsed((current) => !current),
+    []
+  );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('jogomon-sidebar-collapsed', sidebarCollapsed ? '1' : '0');
+    } catch { /* abaikan: storage penuh / mode privat */ }
+  }, [sidebarCollapsed]);
+
+  // Swipe drawer mobile: geser kiri di drawer/scrim = tutup; geser kanan dari
+  // tepi kiri layar = buka. Hanya aktif di bawah breakpoint lg (desktop pakai
+  // tombol collapse). Tidak ada preventDefault — scroll & tap tidak terganggu.
+  const handleTouchStart = useCallback((event: React.TouchEvent) => {
+    const touch = event.touches[0];
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  }, []);
+
+  const handleTouchEnd = useCallback(
+    (event: React.TouchEvent) => {
+      const start = touchStartRef.current;
+      touchStartRef.current = null;
+      if (!start) return;
+      const touch = event.changedTouches[0];
+      const dx = touch.clientX - start.x;
+      const dy = touch.clientY - start.y;
+      // Abaikan scroll vertikal.
+      if (Math.abs(dy) > Math.abs(dx)) return;
+      if (typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches) return;
+      if (sidebarOpen && dx < -60) {
+        closeSidebar();
+      } else if (!sidebarOpen && start.x <= 32 && dx > 60) {
+        setSidebarOpen(true);
+      }
+    },
+    [sidebarOpen, closeSidebar]
+  );
 
   useEffect(() => {
     if (!isAuthenticated || typeof window === 'undefined') return;
@@ -67,7 +118,11 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-transparent relative">
+    <div
+      className="flex h-screen overflow-hidden bg-transparent relative"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+    >
       {/* Root is transparent on purpose: the fixed .earth-bg layer (and the
           body gradients) live behind it. An opaque bg here is what made the
           Earth invisible on the live page (fix1). */}
@@ -107,11 +162,16 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
           alarm dirender dua kali (toast ganda). Satu container, satu toast
           per aksi. Feedback "Disalin" ditangani per-tombol di oltdetail. */}
       {/* Sidebar */}
-      <Sidebar isOpen={sidebarOpen} onClose={closeSidebar} />
+      <Sidebar isOpen={sidebarOpen} onClose={closeSidebar} collapsed={sidebarCollapsed} />
 
       {/* Main content */}
       <div className="relative z-[1] flex flex-1 flex-col overflow-hidden">
-        <TopBar onMenuClick={() => setSidebarOpen(true)} sidebarOpen={sidebarOpen} />
+        <TopBar
+          onMenuClick={() => setSidebarOpen(true)}
+          sidebarOpen={sidebarOpen}
+          onToggleCollapse={toggleSidebarCollapsed}
+          sidebarCollapsed={sidebarCollapsed}
+        />
         <main
           ref={mainRef}
           id="main-content"

@@ -11,9 +11,11 @@ import { useBranding } from '@/lib/branding';
 interface SidebarProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Desktop: sidebar disembunyiin via tombol collapse di TopBar (lg:hidden). */
+  collapsed?: boolean;
 }
 
-export function Sidebar({ isOpen, onClose }: SidebarProps) {
+export function Sidebar({ isOpen, onClose, collapsed = false }: SidebarProps) {
   const pathname = usePathname();
   const { t } = useTranslation();
   // White-label: logo kustom dari /api/branding (kosong = /logo.png bawaan).
@@ -97,7 +99,10 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
         // visibility (not just translate) so an off-screen drawer stays out of
         // the tab order on mobile — hidden focusable content is a a11y trap.
         // Desktop is always visible via lg:visible above.
-        isOpen ? 'translate-x-0' : 'invisible -translate-x-full'
+        isOpen ? 'translate-x-0' : 'invisible -translate-x-full',
+        // Desktop collapse: display:none di lg+ (mengalahkan lg:visible karena
+        // properti display; di bawah lg tidak berpengaruh, drawer tetap jalan).
+        collapsed ? 'lg:hidden' : ''
       )}
     >
       {/* Brand */}
