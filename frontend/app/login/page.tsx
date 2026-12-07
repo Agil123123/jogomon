@@ -17,7 +17,11 @@ export default function LoginPage() {
   const { login, isAuthenticated, hasHydrated, hydrate } = useAuthStore();
   const { t, language, setLanguage } = useTranslation();
   // White-label: nama perusahaan + logo kustom dari /api/branding.
+  // brand.loaded = false selagi fetch berjalan — area merek dirender netral
+  // (skeleton) sampai merek asli termuat, supaya tidak sempat tampil merek
+  // default JOGO-MON di instalasi Pantau.
   const brand = useBranding();
+  const brandReady = brand.loaded;
   const router = useRouter();
 
   useEffect(() => {
@@ -80,9 +84,12 @@ export default function LoginPage() {
 
       {/* Login Card */}
       <div className="noc-card-glow w-full max-w-sm mx-4 p-8 relative z-10">
-        {/* Logo + Brand */}
+        {/* Logo + Brand — selagi branding dimuat, tampilkan skeleton netral
+            (tanpa logo/nama default) supaya tidak ada kedip JOGO-MON. */}
         <div className="flex flex-col items-center mb-8">
-          {brand.logoUrl ? (
+          {!brandReady ? (
+            <div aria-hidden="true" className="mb-4 h-16 w-16 animate-pulse rounded-lg bg-surface-2" />
+          ) : brand.logoUrl ? (
             // Logo kustom (URL eksternal) — <img> biasa, bukan next/image,
             // supaya tidak butuh remotePatterns di next.config.
             <img
@@ -101,10 +108,19 @@ export default function LoginPage() {
               className="rounded-lg mb-4"
             />
           )}
-          <h1 className="text-xl font-bold text-text-primary tracking-wide">{t.loginTitle}</h1>
-          <p className="label-caps mt-1 text-[0.65rem] text-center text-text-muted">
-            {t.loginSubtitle}
-          </p>
+          {brandReady ? (
+            <>
+              <h1 className="text-xl font-bold text-text-primary tracking-wide">{t.loginTitle}</h1>
+              <p className="label-caps mt-1 text-[0.65rem] text-center text-text-muted">
+                {t.loginSubtitle}
+              </p>
+            </>
+          ) : (
+            <>
+              <div aria-hidden="true" className="h-6 w-40 animate-pulse rounded bg-surface-2" />
+              <div aria-hidden="true" className="mt-2 h-3 w-56 animate-pulse rounded bg-surface-2" />
+            </>
+          )}
         </div>
 
         {/* Form */}
@@ -162,10 +178,13 @@ export default function LoginPage() {
         </form>
 
 
-        {/* Footer hint */}
-        <p className="text-center mt-6 font-mono text-[0.6rem] text-text-muted uppercase tracking-wider">
-          {brand.companyName} Network Operations Center
-        </p>
+        {/* Footer hint — hanya setelah merek termuat, supaya tidak tampil
+            "Joglonet Network Operations Center" selagi fetch berjalan. */}
+        {brandReady && (
+          <p className="text-center mt-6 font-mono text-[0.6rem] text-text-muted uppercase tracking-wider">
+            {brand.companyName} Network Operations Center
+          </p>
+        )}
       </div>
     </div>
   );
