@@ -30,6 +30,12 @@ ARG BRAND_APP_NAME=JOGO-MON
 ARG BRAND_COMPANY_NAME=Joglonet
 ENV BRAND_APP_NAME=$BRAND_APP_NAME
 ENV BRAND_COMPANY_NAME=$BRAND_COMPANY_NAME
+# Landing page publik di "/" hanya untuk instalasi Pantau — penentunya
+# dibakar ke middleware saat build (NEXT_PUBLIC_*). LANDING_ENABLED
+# true/false = override; kosong = ikut BRAND_APP_NAME (Pantau = aktif).
+ARG LANDING_ENABLED=
+ENV NEXT_PUBLIC_BRAND_APP_NAME=$BRAND_APP_NAME
+ENV NEXT_PUBLIC_LANDING_ENABLED=$LANDING_ENABLED
 # next/font/google mengunduh font saat build — butuh internet.
 RUN npm run build
 

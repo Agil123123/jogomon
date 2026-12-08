@@ -64,6 +64,10 @@ services:
         # Judul tab statis saat build (runtime tetap dikoreksi via /api/branding).
         BRAND_APP_NAME: ${BRAND_APP_NAME:-JOGO-MON}
         BRAND_COMPANY_NAME: ${BRAND_COMPANY_NAME:-Joglonet}
+        # Landing publik di "/" (khusus Pantau). Kosong = ikut
+        # BRAND_APP_NAME; isi true/false untuk override. Dibakar saat
+        # build — mengubahnya butuh rebuild frontend.
+        LANDING_ENABLED: ${LANDING_ENABLED:-}
     restart: unless-stopped
     environment:
       NODE_ENV: production
