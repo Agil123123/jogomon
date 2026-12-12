@@ -91,6 +91,15 @@ class UserRole(str, enum.Enum):
     VIEWER = "viewer"
 
 
+class TenantStatus(str, enum.Enum):
+    TRIAL = "trial"
+    ACTIVE = "active"
+    PAST_DUE = "past_due"
+    READ_ONLY = "read_only"
+    SUSPENDED = "suspended"
+    CANCELLED = "cancelled"
+
+
 def _enum(py_enum: type[enum.Enum], name: str) -> Enum:
     """VARCHAR + CHECK, nilai kolom = value enum (bukan nama atribut)."""
     return Enum(
@@ -127,12 +136,76 @@ class TimestampMixin:
     )
 
 
+# Tenant bawaan instalasi self-hosted (SaaS Tahap B langkah 1, 12 Des 2026).
+# UUID tetap supaya migrasi, seed, dan default kolom selalu menunjuk baris
+# yang sama di semua instalasi. Self-hosted = satu tenant ini; SaaS menambah
+# tenant lain di tabel yang sama. Scoping query/RLS menyusul langkah 2-3 —
+# untuk sekarang tenant_id hanya kolom + default, perilaku aplikasi sama.
+DEFAULT_TENANT_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
+
+
+class TenantMixin:
+    """Kolom tenant_id untuk semua tabel milik tenant (26 tabel aplikasi).
+
+    Nullable dulu (langkah 1); NOT NULL menyusul langkah 5 setelah semua
+    jalur tulis tenant-scoped. Default Python + server_default sama-sama
+    tenant bawaan supaya baris baru dari kode lama tetap terisi benar.
+    """
+
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("tenants.id"),
+        nullable=True,
+        default=DEFAULT_TENANT_ID,
+        server_default=text("'00000000-0000-4000-8000-000000000001'::uuid"),
+    )
+
+
+class Plan(TimestampMixin, Base):
+    """Paket langganan SaaS. max_olt/max_onu NULL = tanpa batas (Scale)."""
+
+    __tablename__ = "plans"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    max_olt: Mapped[int | None] = mapped_column(Integer)
+    max_onu: Mapped[int | None] = mapped_column(Integer)
+    price_monthly_idr: Mapped[int] = mapped_column(Integer, nullable=False)
+    optical_retention_days: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    def __repr__(self) -> str:
+        return f"<Plan {self.name}>"
+
+
+class Tenant(TimestampMixin, Base):
+    """Satu ISP pelanggan SaaS; instalasi self-hosted punya satu tenant bawaan."""
+
+    __tablename__ = "tenants"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    slug: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[TenantStatus] = mapped_column(
+        _enum(TenantStatus, "tenant_status"),
+        default=TenantStatus.ACTIVE,
+        server_default=text("'active'"),
+        nullable=False,
+    )
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("plans.id")
+    )
+    trial_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    def __repr__(self) -> str:
+        return f"<Tenant {self.slug} ({self.status})>"
+
+
 # --------------------------------------------------------------------------
 # Core hierarchy
 # --------------------------------------------------------------------------
 
 
-class OLT(TimestampMixin, Base):
+class OLT(TimestampMixin, TenantMixin, Base):
     __tablename__ = "olts"
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -207,7 +280,7 @@ class OLT(TimestampMixin, Base):
         return f"<OLT {self.name} ({self.ip_address}) {self.status}>"
 
 
-class PON(TimestampMixin, Base):
+class PON(TimestampMixin, TenantMixin, Base):
     __tablename__ = "pons"
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -246,7 +319,7 @@ class PON(TimestampMixin, Base):
         return f"<PON {self.label} olt={self.olt_id}>"
 
 
-class ONU(TimestampMixin, Base):
+class ONU(TimestampMixin, TenantMixin, Base):
     __tablename__ = "onus"
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -304,7 +377,7 @@ class ONU(TimestampMixin, Base):
         return f"<ONU {self.serial_number or self.onu_id} rx={self.rx_power}>"
 
 
-class ONUOpticalHistory(Base):
+class ONUOpticalHistory(TenantMixin, Base):
     """Time-series Rx/Tx per ONU untuk grafik tren."""
 
     __tablename__ = "onu_optical_history"
@@ -324,7 +397,7 @@ class ONUOpticalHistory(Base):
     __table_args__ = (Index("ix_onu_history_onu_ts", "onu_id", "timestamp"),)
 
 
-class OnuRxDaily(Base):
+class OnuRxDaily(TenantMixin, Base):
     """Rollup harian median Rx per ONU — input watchlist "Sinyal Melemah".
 
     Diisi inkremental (1-2 hari terakhir) oleh app/services/rx_prediction.py
@@ -355,7 +428,7 @@ class OnuRxDaily(Base):
     )
 
 
-class OnuRxPrediction(Base):
+class OnuRxPrediction(TenantMixin, Base):
     """Satu baris per ONU di watchlist "Sinyal Melemah".
 
     BUKAN prediksi LOS — backtest 2 Des 2026 membuktikan tren Rx tidak
@@ -398,7 +471,7 @@ class OnuRxPrediction(Base):
 # --------------------------------------------------------------------------
 
 
-class UplinkPort(TimestampMixin, Base):
+class UplinkPort(TimestampMixin, TenantMixin, Base):
     """Port uplink OLT (SFP+/QSFP) — dipakai kartu trafik di halaman OLT."""
 
     __tablename__ = "uplink_ports"
@@ -430,7 +503,7 @@ class UplinkPort(TimestampMixin, Base):
         return round(min(busiest / capacity_mbps * 100, 100.0), 2)
 
 
-class TrafficHistory(Base):
+class TrafficHistory(TenantMixin, Base):
     """Snapshot trafik per OLT. Agregat armada/grup = SUM lalu GROUP BY timestamp."""
 
     __tablename__ = "traffic_history"
@@ -448,7 +521,7 @@ class TrafficHistory(Base):
     __table_args__ = (Index("ix_traffic_history_olt_ts", "olt_id", "timestamp"),)
 
 
-class OnuTrafficDaily(Base):
+class OnuTrafficDaily(TenantMixin, Base):
     """Akumulasi trafik per ONU per hari (untuk laporan GB per pelanggan).
 
     Satu baris per (onu_id, day). Diisi inkremental oleh scheduler di tiap
@@ -495,7 +568,7 @@ class OnuTrafficDaily(Base):
 # --------------------------------------------------------------------------
 
 
-class Alarm(Base):
+class Alarm(TenantMixin, Base):
     __tablename__ = "alarms"
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -560,7 +633,7 @@ class Alarm(Base):
         return f"<Alarm {self.severity}/{self.type} {self.status}>"
 
 
-class PollingLog(Base):
+class PollingLog(TenantMixin, Base):
     __tablename__ = "polling_logs"
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -583,7 +656,7 @@ class PollingLog(Base):
     __table_args__ = (Index("ix_polling_logs_olt_created", "olt_id", "created_at"),)
 
 
-class AutoNamingAudit(Base):
+class AutoNamingAudit(TenantMixin, Base):
     """Audit trail for ONU auto-naming renames — one row per rename attempt.
 
     Written best-effort by the poller (app/services/auto_naming.py) after
@@ -629,7 +702,7 @@ class AutoNamingAudit(Base):
     )
 
 
-class OnuProvisioningPreset(TimestampMixin, Base):
+class OnuProvisioningPreset(TimestampMixin, TenantMixin, Base):
     """Preset provisioning ONU (Fase 2B #6 — adaptasi Authorization Presets
     SmartOLT ke HSGQ EPON).
 
@@ -669,7 +742,7 @@ class OnuProvisioningPreset(TimestampMixin, Base):
     )
 
 
-class OnuProvisioningAudit(Base):
+class OnuProvisioningAudit(TenantMixin, Base):
     """Audit trail provisioning ONU — satu baris per aksi.
 
     ``action``: apply_preset / reboot / set_speed / set_vlan / rename.
@@ -717,7 +790,7 @@ class OnuProvisioningAudit(Base):
 # --------------------------------------------------------------------------
 
 
-class Threshold(TimestampMixin, Base):
+class Threshold(TimestampMixin, TenantMixin, Base):
     """Ambang batas Rx (dBm). Singleton: baris is_active=True yang dipakai."""
 
     __tablename__ = "thresholds"
@@ -730,7 +803,7 @@ class Threshold(TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
-class PollingInterval(TimestampMixin, Base):
+class PollingInterval(TimestampMixin, TenantMixin, Base):
     """Interval polling per jenis metrik (detik)."""
 
     __tablename__ = "polling_intervals"
@@ -751,7 +824,7 @@ class PollingInterval(TimestampMixin, Base):
     )
 
 
-class TelegramConfig(TimestampMixin, Base):
+class TelegramConfig(TimestampMixin, TenantMixin, Base):
     """Integrasi bot Telegram NOC. Singleton."""
 
     __tablename__ = "telegram_config"
@@ -770,7 +843,7 @@ class TelegramConfig(TimestampMixin, Base):
     last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class AutoNamingConfig(TimestampMixin, Base):
+class AutoNamingConfig(TimestampMixin, TenantMixin, Base):
     """Konfigurasi poller penamaan otomatis ONU. Singleton (satu baris).
 
     `enabled` adalah saklar utama (default mati — live rename butuh
@@ -796,11 +869,14 @@ class AutoNamingConfig(TimestampMixin, Base):
     )
 
 
-class User(TimestampMixin, Base):
+class User(TimestampMixin, TenantMixin, Base):
     __tablename__ = "users"
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    # Login SaaS pakai email unik global (keputusan 12 Des 2026). Nullable
+    # dulu; belum dipakai jalur login di langkah ini.
+    email: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[UserRole] = mapped_column(
         _enum(UserRole, "user_role"), default=UserRole.VIEWER, nullable=False
@@ -814,7 +890,7 @@ class User(TimestampMixin, Base):
 
 # --- Pruning ONU otomatis (disisipkan sebelum __all__ di app/models/__init__.py) ---
 
-class OnuPruningRun(Base):
+class OnuPruningRun(TenantMixin, Base):
     """Satu siklus pruning (dry-run atau apply) — riwayat run.
 
     ``status``: running / completed / failed.
@@ -846,7 +922,7 @@ class OnuPruningRun(Base):
     __table_args__ = (Index("ix_pruning_runs_started", "started_at"),)
 
 
-class OnuPruningAudit(Base):
+class OnuPruningAudit(TenantMixin, Base):
     """Satu baris per ONU yang DIHAPUS oleh pruning (apply saja).
 
     FK onu_id ON DELETE SET NULL (baris ONU sudah dihapus) — pon_label /
@@ -894,7 +970,7 @@ class OnuPruningAudit(Base):
 # --- Rekonsiliasi nama ONU dari web perangkat (disisipkan sebelum __all__ di app/models/__init__.py) ---
 
 
-class OnuNameReconRun(Base):
+class OnuNameReconRun(TenantMixin, Base):
     """Satu siklus rekonsiliasi nama (dry-run atau apply) — riwayat run.
 
     Nama lengkap ONU dibaca dari web perangkat per-ONU (`/onumgmt?form=
@@ -933,7 +1009,7 @@ class OnuNameReconRun(Base):
     __table_args__ = (Index("ix_name_recon_runs_started", "started_at"),)
 
 
-class OnuNameReconAudit(Base):
+class OnuNameReconAudit(TenantMixin, Base):
     """Satu baris per ONU yang NAMANYA DI-UPDATE oleh rekonsiliasi (apply saja).
 
     FK onu_id SET NULL bila baris ONU kelak dihapus pruning — old_name /
@@ -977,7 +1053,7 @@ class OnuNameReconAudit(Base):
 # --- Toggle auto-apply terjadwal (disisipkan sebelum __all__ di app/models/__init__.py) ---
 
 
-class AutoApplyConfig(TimestampMixin, Base):
+class AutoApplyConfig(TimestampMixin, TenantMixin, Base):
     """Saklar auto-apply loop terjadwal: rekonsiliasi nama + pruning. Singleton.
 
     Sumber kebenaran TUNGGAL sesudah seeding pertama. Baris dibuat saat
@@ -1003,8 +1079,47 @@ class AutoApplyConfig(TimestampMixin, Base):
     )
 
 
+# Index tenant_id (SaaS Tahap B langkah 1). Didefinisikan eksplisit di sini
+# supaya nama index sama persis antara create_all (fresh install), migrasi
+# Alembic (tabel kecil-menengah), dan script CONCURRENTLY (tabel besar:
+# onu_optical_history, polling_logs, traffic_history, alarms).
+Index("ix_olts_tenant_id", OLT.tenant_id)
+Index("ix_pons_tenant_id", PON.tenant_id)
+Index("ix_onus_tenant_id", ONU.tenant_id)
+Index(
+    "ix_onu_optical_history_tenant_onu_ts",
+    ONUOpticalHistory.tenant_id,
+    ONUOpticalHistory.onu_id,
+    ONUOpticalHistory.timestamp,
+)
+Index("ix_onu_rx_daily_tenant_id", OnuRxDaily.tenant_id)
+Index("ix_onu_rx_prediction_tenant_id", OnuRxPrediction.tenant_id)
+Index("ix_uplink_ports_tenant_id", UplinkPort.tenant_id)
+Index("ix_traffic_history_tenant_id", TrafficHistory.tenant_id)
+Index("ix_onu_traffic_daily_tenant_id", OnuTrafficDaily.tenant_id)
+Index("ix_alarms_tenant_id", Alarm.tenant_id)
+Index("ix_polling_logs_tenant_id", PollingLog.tenant_id)
+Index("ix_auto_naming_audit_tenant_id", AutoNamingAudit.tenant_id)
+Index("ix_onu_provisioning_presets_tenant_id", OnuProvisioningPreset.tenant_id)
+Index("ix_onu_provisioning_audit_tenant_id", OnuProvisioningAudit.tenant_id)
+Index("ix_thresholds_tenant_id", Threshold.tenant_id)
+Index("ix_polling_intervals_tenant_id", PollingInterval.tenant_id)
+Index("ix_telegram_config_tenant_id", TelegramConfig.tenant_id)
+Index("ix_auto_naming_config_tenant_id", AutoNamingConfig.tenant_id)
+Index("ix_users_tenant_id", User.tenant_id)
+Index("ix_onu_pruning_runs_tenant_id", OnuPruningRun.tenant_id)
+Index("ix_onu_pruning_audit_tenant_id", OnuPruningAudit.tenant_id)
+Index("ix_onu_name_recon_runs_tenant_id", OnuNameReconRun.tenant_id)
+Index("ix_onu_name_recon_audit_tenant_id", OnuNameReconAudit.tenant_id)
+Index("ix_auto_apply_config_tenant_id", AutoApplyConfig.tenant_id)
+
+
 __all__ = [
     "UNGROUPED",
+    "DEFAULT_TENANT_ID",
+    "Plan",
+    "Tenant",
+    "TenantStatus",
     "OLT",
     "PON",
     "ONU",

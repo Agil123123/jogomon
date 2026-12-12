@@ -17,7 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db
-from app.models import User, UserRole
+from app.models import DEFAULT_TENANT_ID, User, UserRole
+from app.services.tenancy import seed_tenancy
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +167,10 @@ async def seed_admin(db: AsyncSession) -> None:
     random dan dicetak ke log sekali — tidak pernah memakai default yang bisa
     ditebak.
     """
+    # Plans + tenant bawaan harus ada sebelum user pertama dibuat
+    # (FK users.tenant_id). Idempoten, jalan juga di DB lama.
+    await seed_tenancy(db)
+
     existing = await db.execute(select(User.id).limit(1))
     if existing.first() is not None:
         return
@@ -177,6 +182,7 @@ async def seed_admin(db: AsyncSession) -> None:
         generated = True
 
     admin = User(
+        tenant_id=DEFAULT_TENANT_ID,
         username=settings.seed_admin_username,
         password_hash=hash_password(password),
         role=UserRole.ADMIN,
