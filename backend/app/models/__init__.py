@@ -158,15 +158,16 @@ def _default_tenant_id() -> uuid.UUID:
 class TenantMixin:
     """Kolom tenant_id untuk semua tabel milik tenant (24 tabel aplikasi).
 
-    Nullable dulu (langkah 1); NOT NULL menyusul langkah 5 setelah semua
-    jalur tulis tenant-scoped. Default Python sadar-context (langkah 2);
-    server_default tetap tenant bawaan untuk insert SQL mentah lama.
+    NOT NULL sejak langkah 5 (semua jalur tulis tenant-scoped langkah
+    3-4). Default Python sadar-context (langkah 2); server_default tetap
+    tenant bawaan sebagai pengaman insert SQL mentah self-hosted — RLS
+    WITH CHECK tetap menolak insert tenant salah saat context tenant lain.
     """
 
-    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
         PGUUID(as_uuid=True),
         ForeignKey("tenants.id"),
-        nullable=True,
+        nullable=False,
         default=_default_tenant_id,
         server_default=text("'00000000-0000-4000-8000-000000000001'::uuid"),
     )

@@ -3,7 +3,7 @@
 Murni metadata + fake session — tidak ada DB nyata.
 
 - Semua tabel aplikasi (selain plans/tenants) punya kolom tenant_id
-  nullable, FK ke tenants.id, default tenant bawaan.
+  NOT NULL (langkah 5), FK ke tenants.id, default tenant bawaan.
 - Plan/Tenant terdaftar; slug + nama plan unik; email user unik.
 - seed_tenancy idempoten: panggilan kedua tidak menambah baris.
 - Harga/batas plans sesuai keputusan penetrasi 12 Des 2026.
@@ -36,7 +36,7 @@ class TestMetadata(unittest.TestCase):
         self.assertEqual(len(tenant_tables), 24)
         for table in tenant_tables:
             col = table.c.tenant_id
-            self.assertTrue(col.nullable, table.name)
+            self.assertFalse(col.nullable, table.name)
             fks = {fk.target_fullname for fk in col.foreign_keys}
             self.assertEqual(fks, {"tenants.id"}, table.name)
             self.assertIsNotNone(col.server_default, table.name)
