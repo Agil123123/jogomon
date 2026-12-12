@@ -20,6 +20,7 @@ from app.services.auth import (
     CurrentUser,
     authenticate_user,
     create_access_token,
+    get_impersonated_by,
     hash_password,
     verify_password,
 )
@@ -111,5 +112,11 @@ async def change_password(
 
 @router.get("/me", response_model=UserOut)
 async def me(user: CurrentUser) -> UserOut:
-    """Identitas pemegang token. Dipakai frontend untuk rehydrate sesi."""
-    return UserOut.model_validate(user)
+    """Identitas pemegang token. Dipakai frontend untuk rehydrate sesi.
+
+    impersonated_by terisi bila sesi ini token login-as support
+    (langkah 6) — frontend menampilkan banner impersonasi.
+    """
+    out = UserOut.model_validate(user)
+    out.impersonated_by = get_impersonated_by()
+    return out

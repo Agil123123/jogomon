@@ -509,7 +509,7 @@ export default function OLTInventoryPage() {
                                                     <Link href={`/olt/${olt.id}`} className="btn-ghost px-2.5 py-1 text-xs text-noc-cyan">
                                                         {t.btnDetail} →
                                                     </Link>
-                                                    {user?.role === 'admin' && (
+                                                    {(user?.role === 'admin' || user?.role === 'super_admin') && (
                                                         <button type="button" onClick={() => openEdit(olt)} disabled={loadingEdit === olt.id} className="btn-ghost px-2 py-1 text-xs disabled:opacity-50" title={t.editOlt}>
                                                             {loadingEdit === olt.id ? '…' : t.editOlt}
                                                         </button>

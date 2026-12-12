@@ -96,7 +96,7 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
 // --- Auth ---
 // JM-06/07: login mengembalikan user saja. Token TIDAK ada di body —
 // backend menyetelnya sebagai httpOnly cookie (Set-Cookie).
-export async function apiLogin(username: string, password: string): Promise<{ id: string; username: string; role: 'admin' | 'viewer' }> {
+export async function apiLogin(username: string, password: string): Promise<{ id: string; username: string; role: 'admin' | 'viewer' | 'super_admin' }> {
   if (USE_MOCK) {
     await new Promise(r => setTimeout(r, 500));
     return { id: '1', username, role: 'admin' };
@@ -120,7 +120,7 @@ export async function apiChangePassword(currentPassword: string, newPassword: st
 export type AppUser = {
   id: string;
   username: string;
-  role: 'admin' | 'viewer';
+  role: 'admin' | 'viewer' | 'super_admin';
   is_active: boolean;
   created_at: string;
 };
@@ -846,4 +846,53 @@ export async function fetchProvisioningAudit(filters: { preset_id?: string; olt_
   if (filters.result) params.set('result', filters.result);
   params.set('limit', String(filters.limit ?? 200));
   return apiFetch(`/provisioning/audit?${params.toString()}`);
+}
+
+// --- Super-admin panel (SaaS langkah 6) ---
+export type SaasTenant = {
+  id: string; slug: string; name: string; status: string;
+  plan: string | null; plan_id: string | null;
+  trial_ends_at: string | null; created_at: string | null;
+  olt_count: number; onu_count: number; user_count: number;
+};
+export type SaasPlan = {
+  id: string; name: string; max_olt: number | null; max_onu: number | null;
+  price_monthly_idr: number; optical_retention_days: number;
+};
+export type SuperAdminAuditRow = {
+  id: string; actor_email: string | null; tenant_id: string | null;
+  action: string; detail: Record<string, unknown>; created_at: string | null;
+};
+
+export async function apiMe(): Promise<{ id: string; username: string; email?: string | null; role: 'admin' | 'viewer' | 'super_admin'; impersonated_by?: string | null }> {
+  return apiFetch('/auth/me');
+}
+export async function apiListTenants(): Promise<SaasTenant[]> {
+  return apiFetch('/super-admin/tenants');
+}
+export async function apiListPlans(): Promise<SaasPlan[]> {
+  return apiFetch('/super-admin/plans');
+}
+export async function apiCreateTenant(body: {
+  name: string; slug: string; plan: string;
+  admin_email: string; admin_username: string; admin_password: string; trial_days: number;
+}): Promise<SaasTenant> {
+  return apiFetch('/super-admin/tenants', { method: 'POST', body: JSON.stringify(body) });
+}
+export async function apiPatchTenant(id: string, body: { status?: string; plan?: string; name?: string }): Promise<SaasTenant> {
+  return apiFetch(`/super-admin/tenants/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+}
+export async function apiResetTenantAdminPassword(id: string, password: string): Promise<{ success: boolean; message: string }> {
+  return apiFetch(`/super-admin/tenants/${id}/reset-admin-password`, {
+    method: 'POST', body: JSON.stringify({ password }),
+  });
+}
+export async function apiImpersonateTenant(id: string): Promise<{
+  success: boolean; tenant_slug: string; expires_minutes: number;
+  user: { id: string; username: string; email?: string | null; role: 'admin' | 'viewer' | 'super_admin'; impersonated_by?: string | null };
+}> {
+  return apiFetch(`/super-admin/tenants/${id}/impersonate`, { method: 'POST' });
+}
+export async function apiSuperAdminAudit(limit = 50): Promise<SuperAdminAuditRow[]> {
+  return apiFetch(`/super-admin/audit?limit=${limit}`);
 }

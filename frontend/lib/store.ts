@@ -9,7 +9,9 @@ import { create } from 'zustand';
 interface User {
   id: string;
   username: string;
-  role: 'admin' | 'viewer';
+  role: 'admin' | 'viewer' | 'super_admin';
+  email?: string | null;
+  impersonated_by?: string | null;
 }
 
 interface AuthState {

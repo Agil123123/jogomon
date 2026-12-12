@@ -362,7 +362,7 @@ export default function OLTDetailPage() {
             <span className="font-mono text-xs text-text-muted bg-surface-2 px-3 py-1 rounded-md border border-white/[0.06]">
               {t.colLastPoll}: <span className="text-text-secondary">{timeAgo(olt.last_poll)}</span>
             </span>
-            {user?.role === 'admin' && (
+            {(user?.role === 'admin' || user?.role === 'super_admin') && (
               <button onClick={() => setShowEdit(true)} className="btn-secondary !h-8 !px-4" title={t.editOlt}>
                 {t.editOlt}
               </button>
@@ -616,7 +616,7 @@ export default function OLTDetailPage() {
                                   menyediakan jarak; VSOL/HIOSO/C-Data punya). */}
                               {((onus[pon.id] || []).some((o) => o.distance != null)) && <th className="!bg-surface-dim">{t.colDistance}</th>}
                               <th className="!bg-surface-dim">{t.colLastSeen}</th>
-                              {user?.role === 'admin' && <th className="!bg-surface-dim">Aksi</th>}
+                              {(user?.role === 'admin' || user?.role === 'super_admin') && <th className="!bg-surface-dim">Aksi</th>}
                             </tr>
                           </thead>
                           <tbody>
@@ -624,7 +624,7 @@ export default function OLTDetailPage() {
                               const q=(onuQuery[pon.id]||'').toLowerCase();
                               const st=onuStatus[pon.id]||'all';
                               const filtered=(onus[pon.id]||[]).filter(o=>{ const ms=st==='all'||o.status===st; const hay=((o.name||'')+' '+(o.serial_number||'')+' '+o.onu_id).toLowerCase(); const mq=!q||hay.includes(q); return ms&&mq; });
-                              if(filtered.length===0) return (<tr><td colSpan={user?.role === 'admin' ? 9 : 8} className="py-8 text-center"><span className="label-caps text-text-muted">Tidak ada ONU cocok filter</span></td></tr>);
+                              if(filtered.length===0) return (<tr><td colSpan={(user?.role === 'admin' || user?.role === 'super_admin') ? 9 : 8} className="py-8 text-center"><span className="label-caps text-text-muted">Tidak ada ONU cocok filter</span></td></tr>);
                               return filtered.map((onu) => {
                               const rxClass = classifyRxPower(onu.rx_power);
                               const rxColor = getRxColor(rxClass);
@@ -671,7 +671,7 @@ export default function OLTDetailPage() {
                                   <OnuTrafficCell onu={onu} vendor={olt.vendor} onShowTip={showTrafficTip} onHideTip={() => setTrafficTip(null)} />
                                   {((onus[pon.id] || []).some((o) => o.distance != null)) && <td className="text-text-secondary font-mono text-xs">{onu.distance !== null ? `${onu.distance} m` : '—'}</td>}
                                   <td className="text-text-muted font-mono text-xs">{timeAgo(onu.last_seen)}</td>
-                                  {user?.role === 'admin' && (
+                                  {(user?.role === 'admin' || user?.role === 'super_admin') && (
                                     <td>
                                       <button
                                         onClick={(e) => openMenu(e, pon.id, onu)}

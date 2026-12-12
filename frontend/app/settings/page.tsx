@@ -44,7 +44,7 @@ export default function SettingsPage() {
   }
   if (!isAuthenticated) return null;
 
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = (user?.role === 'admin' || user?.role === 'super_admin');
 
   return (
     <MainLayout>
@@ -318,7 +318,7 @@ function UserManagementForm({ isAdmin }: { isAdmin: boolean }) {
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <span className={cn('rounded px-2 py-0.5 font-mono text-[0.6875rem]', u.role === 'admin' ? 'bg-noc-cyan/15 text-noc-cyan' : 'bg-surface-2 text-text-secondary')}>
-                      {u.role === 'admin' ? t.userRoleAdmin : t.userRoleViewer}
+                      {u.role === 'super_admin' ? 'Super Admin' : u.role === 'admin' ? t.userRoleAdmin : t.userRoleViewer}
                     </span>
                     <button
                       type="button"

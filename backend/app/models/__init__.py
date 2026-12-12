@@ -89,6 +89,9 @@ class PollingStatus(str, enum.Enum):
 class UserRole(str, enum.Enum):
     ADMIN = "admin"
     VIEWER = "viewer"
+    # Operator platform SaaS (langkah 6). Hanya dibuat/dipromosikan lewat
+    # script server, tidak pernah lewat API publik/signup.
+    SUPER_ADMIN = "super_admin"
 
 
 class TenantStatus(str, enum.Enum):
@@ -1093,6 +1096,37 @@ class AutoApplyConfig(TimestampMixin, TenantMixin, Base):
     )
     pruning_auto_apply: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False
+    )
+
+
+class SuperAdminAudit(Base):
+    """Audit aksi panel super-admin (langkah 6) — platform-level.
+
+    Sengaja BUKAN TenantMixin dan tidak di-RLS tenant: barisnya milik
+    platform, target tenant dicatat di tenant_id nullable. Hanya
+    super_admin yang bisa membaca lewat API. Detail JSON tidak boleh
+    berisi password/secret.
+    """
+
+    __tablename__ = "super_admin_audit"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    actor_email: Mapped[str | None] = mapped_column(String(255))
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("tenants.id", ondelete="SET NULL")
+    )
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    detail: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        Index("ix_super_admin_audit_created_at", "created_at"),
+        Index("ix_super_admin_audit_tenant_created", "tenant_id", "created_at"),
     )
 
 

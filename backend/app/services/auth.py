@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import secrets
 import uuid
@@ -34,6 +35,18 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 # Nama cookie sesi (JM-06/07). JWT disimpan di httpOnly cookie, BUKAN localStorage.
 AUTH_COOKIE_NAME = "jm_token"
+
+
+# Klaim impersonasi token saat ini (langkah 6): email/id super_admin yang
+# membuat token login-as, None untuk sesi normal. Diisi get_current_user
+# dari JWT yang sudah terverifikasi tanda tangannya.
+_impersonated_by: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "impersonated_by", default=None
+)
+
+
+def get_impersonated_by() -> str | None:
+    return _impersonated_by.get()
 
 
 CREDENTIALS_ERROR = HTTPException(
@@ -79,6 +92,27 @@ def create_access_token(user: User) -> str:
         "tenant_id": str(user.tenant_id or DEFAULT_TENANT_ID),
         "iat": now,
         "exp": now + timedelta(minutes=settings.access_token_expire_minutes),
+    }
+    return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
+
+
+def create_impersonation_token(target: User, actor: User) -> str:
+    """Token login-as support: umur maks 15 menit, klaim impersonated_by.
+
+    Subjeknya admin tenant target (role admin), jadi token ini secara
+    struktural tidak bisa mengakses /api/super-admin/* (butuh role
+    super_admin di baris user DB). Pembuatan token diaudit pemanggil.
+    """
+    now = datetime.now(timezone.utc)
+    payload: dict[str, Any] = {
+        "sub": str(target.id),
+        "username": target.username,
+        "role": target.role.value,
+        "tenant_id": str(target.tenant_id or DEFAULT_TENANT_ID),
+        "impersonated_by": actor.email or actor.username,
+        "impersonator_id": str(actor.id),
+        "iat": now,
+        "exp": now + timedelta(minutes=15),
     }
     return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
 
@@ -163,6 +197,9 @@ async def get_current_user(
     if not token:
         raise CREDENTIALS_ERROR
     user = await get_user_by_token(db, token)
+    payload = decode_token(token)
+    impersonated_by = payload.get("impersonated_by")
+    _impersonated_by.set(str(impersonated_by) if impersonated_by else None)
     # Context tenant SELALU dari baris user di DB (sumber kebenaran),
     # bukan dari klaim token apalagi header/body client. Klaim tenant_id
     # di JWT hanya petunjuk; kalau user pindah tenant, DB yang menang.
@@ -174,7 +211,9 @@ async def get_current_user(
 async def require_admin(
     user: Annotated[User, Depends(get_current_user)],
 ) -> User:
-    if user.role is not UserRole.ADMIN:
+    # Super-admin adalah operator platform: kemampuan admin tenant
+    # bawaan/platform termasuk di dalamnya.
+    if user.role not in (UserRole.ADMIN, UserRole.SUPER_ADMIN):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Butuh role admin untuk aksi ini",
@@ -182,8 +221,22 @@ async def require_admin(
     return user
 
 
+async def require_super_admin(
+    user: Annotated[User, Depends(get_current_user)],
+) -> User:
+    # Token impersonasi subjeknya admin tenant target, jadi role DB-nya
+    # bukan super_admin; cek impersonated_by adalah lapis kedua.
+    if user.role is not UserRole.SUPER_ADMIN or get_impersonated_by():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Butuh role super admin untuk aksi ini",
+        )
+    return user
+
+
 CurrentUser = Annotated[User, Depends(get_current_user)]
 AdminUser = Annotated[User, Depends(require_admin)]
+SuperAdminUser = Annotated[User, Depends(require_super_admin)]
 
 
 # --------------------------------------------------------------------------

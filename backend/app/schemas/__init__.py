@@ -22,7 +22,10 @@ PortStatusStr = Literal["online", "offline", "standby"]
 SeverityStr = Literal["critical", "warning", "info"]
 AlarmStatusStr = Literal["active", "acknowledged", "closed"]
 AlarmTypeStr = Literal["los", "high_attenuation", "olt_unreachable", "laser_out"]
-RoleStr = Literal["admin", "viewer"]
+RoleStr = Literal["admin", "viewer", "super_admin"]
+# Role yang boleh dibuat lewat API manajemen user tenant — super_admin
+# hanya lewat script server (langkah 6), tidak pernah dari API.
+TenantRoleStr = Literal["admin", "viewer"]
 OpticalClass = Literal["normal", "warning", "critical", "very_critical"]
 
 Dbm = Annotated[float, Field(ge=-60, le=20)]
@@ -55,6 +58,8 @@ class UserOut(ORMModel):
     username: str
     email: str | None = None
     role: RoleStr
+    # Diisi /auth/me + login-as bila sesi ini hasil impersonasi support.
+    impersonated_by: str | None = None
 
 
 class UserCreate(BaseModel):
@@ -63,7 +68,7 @@ class UserCreate(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     email: str | None = Field(default=None, max_length=255)
     password: str = Field(min_length=8, max_length=200)
-    role: RoleStr = "viewer"
+    role: TenantRoleStr = "viewer"
 
 
 class UserListOut(UserOut):

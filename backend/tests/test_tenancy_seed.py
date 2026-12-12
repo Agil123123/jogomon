@@ -31,7 +31,7 @@ class TestMetadata(unittest.TestCase):
         tenant_tables = [
             t
             for name, t in Base.metadata.tables.items()
-            if name not in ("plans", "tenants")
+            if name not in ("plans", "tenants", "super_admin_audit")
         ]
         self.assertEqual(len(tenant_tables), 24)
         for table in tenant_tables:

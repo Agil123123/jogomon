@@ -159,7 +159,7 @@ export function TopBar({ onMenuClick, sidebarOpen = false, onToggleCollapse, sid
             <div className="text-right">
               <p className="font-mono text-xs text-text-primary">{user.username}</p>
               <p className="font-mono text-[0.6rem] uppercase tracking-wider text-noc-cyan">
-                {user.role === 'admin' ? t.roleAdmin : t.roleViewer}
+                {user.role === 'super_admin' ? 'Super Admin' : user.role === 'admin' ? t.roleAdmin : t.roleViewer}
               </p>
             </div>
             <button

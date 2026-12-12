@@ -6,6 +6,7 @@ import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { useTranslation } from '@/lib/i18n';
 import { useAuthStore } from '@/lib/store';
+import { apiMe } from '@/lib/api';
 
 type LiveAlarm = {
   alarm_id?: string;
@@ -36,6 +37,8 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const mainRef = useRef<HTMLElement>(null);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const user = useAuthStore((state) => state.user);
+  const loginStore = useAuthStore((state) => state.login);
   const [toasts, setToasts] = useState<Array<LiveAlarm & { key: string }>>([]);
   // Posisi awal sentuhan untuk deteksi swipe (drawer mobile).
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -79,6 +82,16 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
     },
     [sidebarOpen, closeSidebar]
   );
+
+  // Segarkan identitas dari /auth/me sekali per sesi: role super_admin
+  // dan banner impersonasi harus mengikuti token, bukan localStorage lama.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let cancelled = false;
+    apiMe().then((me) => { if (!cancelled) loginStore(me); }).catch(() => {});
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated]);
 
   useEffect(() => {
     if (!isAuthenticated || typeof window === 'undefined') return;
@@ -172,6 +185,11 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
           onToggleCollapse={toggleSidebarCollapsed}
           sidebarCollapsed={sidebarCollapsed}
         />
+        {user?.impersonated_by && (
+          <div className="border-b border-noc-amber/50 bg-noc-amber/10 px-4 py-2 text-center text-xs font-semibold text-noc-amber" role="alert">
+            Mode support: Anda masuk sebagai {user.username} (impersonasi oleh {user.impersonated_by}, maks 15 menit). Logout untuk mengakhiri.
+          </div>
+        )}
         <main
           ref={mainRef}
           id="main-content"

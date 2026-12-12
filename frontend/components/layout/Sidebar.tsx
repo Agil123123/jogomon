@@ -7,6 +7,7 @@ import Image from 'next/image';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/lib/i18n';
 import { useBranding } from '@/lib/branding';
+import { useAuthStore } from '@/lib/store';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -23,6 +24,7 @@ export function Sidebar({ isOpen, onClose, collapsed = false }: SidebarProps) {
   // (skeleton) sampai merek asli termuat, supaya tidak sempat tampil merek
   // default JOGO-MON di instalasi Pantau (pola yang sama seperti login).
   const brand = useBranding();
+  const user = useAuthStore((state) => state.user);
   const brandReady = brand.loaded;
 
   const navItems = [
@@ -81,6 +83,15 @@ export function Sidebar({ isOpen, onClose, collapsed = false }: SidebarProps) {
         </svg>
       ),
     },
+    ...(user?.role === 'super_admin' ? [{
+      label: 'Panel Tenant',
+      href: '/super-admin',
+      icon: (
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z" /><path d="M9 12l2 2 4-4" />
+        </svg>
+      ),
+    }] : []),
     {
       label: t.navSettings,
       href: '/settings',
