@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import contextvars
 import logging
+import uuid
 from collections.abc import AsyncGenerator
 
 import sqlalchemy as sa
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import DeclarativeBase, Session
 
 from app.config import settings
 
@@ -46,6 +49,83 @@ async_session = async_sessionmaker(
     expire_on_commit=False,
     autoflush=False,
 )
+
+# ---------------------------------------------------------------------------
+# Context tenant per request (SaaS Tahap B langkah 2, 12 Des 2026)
+#
+# Diisi HANYA dari user terautentikasi (dependency get_current_user /
+# handshake WebSocket), tidak pernah dari header/body client. Setiap
+# transaksi DB yang dimulai saat context terisi menjalankan
+# SET LOCAL app.tenant_id supaya policy RLS mengisolasi baris tenant itu.
+# Context kosong (request publik, poller, job background) = policy longgar
+# tahap ini: semua baris terlihat. Pengetatan menyusul langkah 3-4.
+# ---------------------------------------------------------------------------
+
+_tenant_context: contextvars.ContextVar[uuid.UUID | None] = contextvars.ContextVar(
+    "pantau_tenant_id", default=None
+)
+
+
+def set_tenant_context(tenant_id: uuid.UUID | None) -> contextvars.Token:
+    """Pasang tenant aktif untuk task/request ini; kembalikan token reset."""
+    return _tenant_context.set(tenant_id)
+
+
+def reset_tenant_context(token: contextvars.Token) -> None:
+    _tenant_context.reset(token)
+
+
+def get_tenant_context() -> uuid.UUID | None:
+    return _tenant_context.get()
+
+
+async def apply_tenant_context(db: AsyncSession) -> None:
+    """Terapkan context ke transaksi yang SEDANG berjalan di sesi ini.
+
+    Event after_begin di bawah hanya menangkap transaksi berikutnya;
+    lookup user saat autentikasi sudah membuka transaksi, jadi sesudah
+    context dipasang kita set juga transaksi berjalan ini secara eksplisit.
+    """
+    tenant_id = _tenant_context.get()
+    if tenant_id is None:
+        return
+    if db.bind is not None and db.bind.dialect.name != "postgresql":
+        return
+    await db.execute(
+        sa.text("SELECT set_config('app.tenant_id', :tid, true)"),
+        {"tid": str(tenant_id)},
+    )
+    # Superuser bypass RLS walau FORCE; turun ke role aplikasi
+    # non-superuser (dibuat migrasi RLS) supaya policy menegakkan.
+    # Instalasi fresh create_all belum punya role ini -> lewati.
+    await db.execute(
+        sa.text(
+            "DO $$ BEGIN "
+            "IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'pantau_app') THEN "
+            "EXECUTE 'SET LOCAL ROLE pantau_app'; "
+            "END IF; END $$"
+        )
+    )
+
+
+@event.listens_for(Session, "after_begin")
+def _set_tenant_on_begin(session, transaction, connection) -> None:
+    """SET LOCAL app.tenant_id di awal tiap transaksi (termasuk sesudah
+    commit di tengah request, karena SET LOCAL gugur saat commit)."""
+    tenant_id = _tenant_context.get()
+    if tenant_id is None:
+        return
+    if connection.dialect.name != "postgresql":
+        return
+    connection.exec_driver_sql(
+        "SELECT set_config('app.tenant_id', $1, true)", (str(tenant_id),)
+    )
+    connection.exec_driver_sql(
+        "DO $$ BEGIN "
+        "IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'pantau_app') THEN "
+        "EXECUTE 'SET LOCAL ROLE pantau_app'; "
+        "END IF; END $$"
+    )
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

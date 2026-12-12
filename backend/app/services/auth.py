@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.database import get_db
+from app.database import apply_tenant_context, get_db, set_tenant_context
 from app.models import DEFAULT_TENANT_ID, User, UserRole
 from app.services.tenancy import seed_tenancy
 
@@ -69,6 +69,9 @@ def create_access_token(user: User) -> str:
         "sub": str(user.id),
         "username": user.username,
         "role": user.role.value,
+        # SaaS Tahap B langkah 2: tenant pemilik user. Token lama tanpa
+        # klaim ini tetap diterima — tenant diambil dari baris user di DB.
+        "tenant_id": str(user.tenant_id or DEFAULT_TENANT_ID),
         "iat": now,
         "exp": now + timedelta(minutes=settings.access_token_expire_minutes),
     }
@@ -137,7 +140,13 @@ async def get_current_user(
         token = request.cookies.get(AUTH_COOKIE_NAME)
     if not token:
         raise CREDENTIALS_ERROR
-    return await get_user_by_token(db, token)
+    user = await get_user_by_token(db, token)
+    # Context tenant SELALU dari baris user di DB (sumber kebenaran),
+    # bukan dari klaim token apalagi header/body client. Klaim tenant_id
+    # di JWT hanya petunjuk; kalau user pindah tenant, DB yang menang.
+    set_tenant_context(user.tenant_id or DEFAULT_TENANT_ID)
+    await apply_tenant_context(db)
+    return user
 
 
 async def require_admin(

@@ -35,7 +35,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.database import Base
+from app.database import Base, get_tenant_context
 
 # --------------------------------------------------------------------------
 # Enums
@@ -144,19 +144,30 @@ class TimestampMixin:
 DEFAULT_TENANT_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
 
 
+def _default_tenant_id() -> uuid.UUID:
+    """Tenant untuk baris baru: context request bila ada, else bawaan.
+
+    Langkah 2: insert ORM di request terautentikasi otomatis milik
+    tenant user-nya (tanpa ini, baris config singleton tenant baru
+    tertolak WITH CHECK RLS karena default-nya tenant bawaan).
+    Job background tanpa context tetap tenant bawaan.
+    """
+    return get_tenant_context() or DEFAULT_TENANT_ID
+
+
 class TenantMixin:
-    """Kolom tenant_id untuk semua tabel milik tenant (26 tabel aplikasi).
+    """Kolom tenant_id untuk semua tabel milik tenant (24 tabel aplikasi).
 
     Nullable dulu (langkah 1); NOT NULL menyusul langkah 5 setelah semua
-    jalur tulis tenant-scoped. Default Python + server_default sama-sama
-    tenant bawaan supaya baris baru dari kode lama tetap terisi benar.
+    jalur tulis tenant-scoped. Default Python sadar-context (langkah 2);
+    server_default tetap tenant bawaan untuk insert SQL mentah lama.
     """
 
     tenant_id: Mapped[uuid.UUID | None] = mapped_column(
         PGUUID(as_uuid=True),
         ForeignKey("tenants.id"),
         nullable=True,
-        default=DEFAULT_TENANT_ID,
+        default=_default_tenant_id,
         server_default=text("'00000000-0000-4000-8000-000000000001'::uuid"),
     )
 

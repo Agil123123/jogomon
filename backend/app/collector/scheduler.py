@@ -1033,6 +1033,7 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
                 WS_OLT_STATUS,
                 {"olt_id": str(olt.id), "status": DeviceStatus.OFFLINE.value, "group": olt.group},
                 group=olt.group,
+                tenant_id=olt.tenant_id,
             )
             await db.refresh(olt)
             await _evaluate_and_notify(db, olt)
@@ -1077,6 +1078,7 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
             WS_OLT_STATUS,
             {"olt_id": str(olt.id), "status": DeviceStatus.ONLINE.value, "group": olt.group},
             group=olt.group,
+            tenant_id=olt.tenant_id,
         )
         await db.refresh(olt)
         await _evaluate_and_notify(db, olt, snapshot)
@@ -1620,15 +1622,22 @@ async def _evaluate_and_notify(
                     deregister[(p.slot, p.port, o.onu_id)] = o.deregister_reason
     delta = await evaluate_olt_tree(db, olt, thresholds, deregister)
     for alarm in delta.raised:
-        await broadcast_event(WS_ALARM, _alarm_payload(alarm), group=olt.group)
+        await broadcast_event(
+            WS_ALARM, _alarm_payload(alarm), group=olt.group,
+            tenant_id=olt.tenant_id,
+        )
         await notify_alarm(db, alarm, olt.name)
     for alarm in delta.updated:
-        await broadcast_event(WS_ALARM, _alarm_payload(alarm), group=olt.group)
+        await broadcast_event(
+            WS_ALARM, _alarm_payload(alarm), group=olt.group,
+            tenant_id=olt.tenant_id,
+        )
     for alarm in delta.closed:
         await broadcast_event(
             WS_ALARM,
             {"alarm_id": str(alarm.id), "status": "closed", "message": alarm.message},
             group=olt.group,
+            tenant_id=olt.tenant_id,
         )
         await notify_recovery(db, alarm, olt.name)
 
