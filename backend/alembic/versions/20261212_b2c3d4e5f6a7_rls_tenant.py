@@ -76,7 +76,12 @@ APP_ROLE = "pantau_app"
 
 
 def upgrade() -> None:
-    # Role aplikasi non-superuser untuk sesi terautentikasi.
+    # Role aplikasi non-superuser untuk sesi terautentikasi, BEST-EFFORT:
+    # instalasi Docker (user superuser) berhasil membuatnya; instalasi
+    # dengan user aplikasi non-superuser tanpa CREATEROLE (mis. produksi
+    # Joglonet) melewatinya — di sana RLS tetap menegakkan lewat FORCE
+    # karena user aplikasinya memang bukan superuser/BYPASSRLS, dan
+    # SET LOCAL ROLE di aplikasi sudah diguard keberadaan role.
     op.execute(
         f"""
         DO $$
@@ -84,25 +89,19 @@ def upgrade() -> None:
             IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{APP_ROLE}') THEN
                 CREATE ROLE {APP_ROLE} NOLOGIN NOSUPERUSER NOBYPASSRLS;
             END IF;
+            EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE '
+                'ON ALL TABLES IN SCHEMA public TO {APP_ROLE}';
+            EXECUTE 'GRANT USAGE, SELECT, UPDATE '
+                'ON ALL SEQUENCES IN SCHEMA public TO {APP_ROLE}';
+            EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA public '
+                'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {APP_ROLE}';
+            EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA public '
+                'GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO {APP_ROLE}';
+        EXCEPTION WHEN insufficient_privilege THEN
+            RAISE NOTICE 'pantau_app dilewati: user migrasi tanpa CREATEROLE';
         END
         $$
         """
-    )
-    op.execute(
-        f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {APP_ROLE}"
-    )
-    op.execute(
-        f"GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO {APP_ROLE}"
-    )
-    # Tabel/sequence masa depan (migrasi berikutnya, tabel backup pruning)
-    # yang dibuat role migrasi/aplikasi ini otomatis ter-grant.
-    op.execute(
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
-        f"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {APP_ROLE}"
-    )
-    op.execute(
-        "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
-        f"GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO {APP_ROLE}"
     )
     for table in TENANT_TABLES:
         op.execute(f'ALTER TABLE "{table}" ENABLE ROW LEVEL SECURITY')
@@ -133,6 +132,8 @@ def downgrade() -> None:
                 EXECUTE 'REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM {APP_ROLE}';
                 EXECUTE 'DROP ROLE {APP_ROLE}';
             END IF;
+        EXCEPTION WHEN insufficient_privilege THEN
+            RAISE NOTICE 'pantau_app tidak di-drop: privilege kurang';
         END
         $$
         """
