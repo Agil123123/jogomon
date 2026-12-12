@@ -37,7 +37,6 @@ from app.schemas import (
     NameReconRunOut,
 )
 from app.services.auth import AdminUser
-from app.models import DEFAULT_TENANT_ID
 from app.services.tenant_scope import require_tenant_id, scoped_get
 from app.services.tenant_scope import scope as tenant_scope
 from app.services.onu_name_reconciliation import (
@@ -45,16 +44,6 @@ from app.services.onu_name_reconciliation import (
     ReconAlreadyRunning,
     run_name_recon_cycle,
 )
-
-def _require_default_tenant() -> None:
-    """Siklus pruning/recon belum tenant-aware (langkah 4): hanya tenant
-    bawaan yang boleh memicu, supaya admin tenant lain tidak bisa
-    menjalankan job atas data semua tenant."""
-    if require_tenant_id() != DEFAULT_TENANT_ID:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            "Fitur ini belum tersedia untuk tenant SaaS (menyusul).",
-        )
 
 
 router = APIRouter(prefix="/name-reconciliation", tags=["name-reconciliation"])
@@ -114,11 +103,11 @@ async def dry_run_name_recon(
     _: AdminUser,
     olt_ids: list[uuid.UUID] | None = Query(default=None),
 ) -> NameReconRunOut:
-    _require_default_tenant()
     """Satu siklus dry-run (fetch web + hitung kandidat, TANPA update)."""
     try:
         result = await run_name_recon_cycle(
-            dry_run=True, mode="api", olt_ids=olt_ids
+            dry_run=True, mode="api", olt_ids=olt_ids,
+            tenant_id=require_tenant_id(),
         )
     except ReconAlreadyRunning as exc:
         raise _conflict_response(exc) from exc
@@ -135,7 +124,6 @@ async def run_name_recon(
     _: AdminUser,
     body: NameReconRunIn,
 ) -> NameReconRunOut:
-    _require_default_tenant()
     """Trigger manual. dry_run=true (default) = tanpa update. dry_run=false =
     UPDATE sungguhan (backup + audit)."""
     try:
@@ -144,6 +132,7 @@ async def run_name_recon(
             mode="api",
             olt_ids=body.olt_ids,
             max_per_olt=body.max_per_olt or MAX_PER_OLT,
+            tenant_id=require_tenant_id(),
         )
     except ReconAlreadyRunning as exc:
         raise _conflict_response(exc) from exc

@@ -32,8 +32,9 @@ from app.collector.adapters.hsgq.parser import looks_like_cli_error
 from app.collector.adapters.vsol import build_collectors as build_vsol_collectors
 from app.collector.base import Collector, CollectorError, OLTSnapshot, ONUData, PONData, UplinkData
 from app.config import settings
-from app.database import async_session
+from app.database import async_session, tenant_context
 from app.models import (
+    DEFAULT_TENANT_ID,
     ONU,
     OLT,
     PON,
@@ -69,8 +70,16 @@ from app.services.auto_naming_config import (
 )
 from app.services.optical import Thresholds, get_thresholds, is_degraded
 from app.services.telegram import notify_alarm, notify_recovery
+from app.services.tenancy import list_job_tenant_ids
 
 logger = logging.getLogger(__name__)
+
+# Root backend (parent dari app/) untuk cwd subprocess job. Dulu hardcode
+# /opt/jogomon/backend — di instalasi Docker path itu tidak ada dan
+# subprocess pruning/recon/prediction gagal spawn (FileNotFoundError).
+_BACKEND_DIR = os.path.dirname(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+)
 
 # Jeda antar siklus saat tabel polling interval belum punya nilai.
 _DEFAULT_CYCLE_SECONDS = 60
@@ -92,6 +101,15 @@ _WORKER_TIMEOUT_SECONDS = 240.0
 _CYCLE_TIMEOUT_SECONDS = 900.0
 
 _stop = asyncio.Event()
+
+
+def _state_path(base_path: str, tenant_id: uuid.UUID) -> str:
+    """File state job per tenant; tenant bawaan memakai nama lama persis
+    (perilaku/state Joglonet tidak berubah), tenant lain suffix id."""
+    if tenant_id == DEFAULT_TENANT_ID:
+        return base_path
+    root, ext = os.path.splitext(base_path)
+    return f"{root}-{str(tenant_id)[:8]}{ext}"
 
 
 async def run_polling_loop() -> None:
@@ -145,45 +163,74 @@ _AUTO_NAMING_REPORT_DIR = os.environ.get(
 _auto_stop = asyncio.Event()
 
 
-async def run_auto_naming_loop() -> None:
-    """Loop penamaan otomatis ONU. Berjalan sampai `stop_auto_naming()`.
 
-    Membaca konfigurasi efektif dari DB setiap 60 detik (saklar di Settings
-    langsung berlaku, tanpa restart). Kalau nonaktif, loop idle. Kalau aktif
-    dan interval sudah lewat sejak last_run_at, jalankan satu siklus live
-    lewat subprocess. Kegagalan apa pun dicatat dan loop lanjut — tidak
-    pernah membunuh backend atau polling.
+
+
+async def run_auto_naming_loop() -> None:
+    """Loop penamaan otomatis per tenant aktif.
+
+    Konfigurasi (enabled/interval/max/last_run) dibaca per tenant dari
+    DB tiap 60 detik. Tenant bawaan: perilaku persis seperti sebelumnya
+    (snapshot PPPoE filesystem Joglonet). Tenant SaaS lain: belum ada
+    sumber snapshot PPPoE per tenant, jadi siklus di-skip aman dengan
+    log jelas — bukan error, bukan memakai snapshot Joglonet.
     """
     logger.info("Auto-naming loop dimulai (cek konfigurasi tiap 60 dtk)")
-    was_enabled: bool | None = None
+    was_enabled: dict[uuid.UUID, bool] = {}
     while not _auto_stop.is_set():
-        cfg: dict | None = None
         try:
-            async with async_session() as db:
-                cfg = await get_effective_config(db)
+            tenant_ids = await list_job_tenant_ids()
         except Exception:  # noqa: BLE001 — DB belum siap, coba lagi 60 dtk
-            logger.exception("Auto-naming: gagal membaca konfigurasi")
-        if cfg is not None:
+            logger.exception("Auto-naming: gagal daftar tenant")
+            tenant_ids = []
+        for tenant_id in tenant_ids:
+            cfg: dict | None = None
+            try:
+                with tenant_context(tenant_id):
+                    async with async_session() as db:
+                        cfg = await get_effective_config(db, tenant_id)
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "Auto-naming: gagal membaca konfigurasi tenant %s", tenant_id
+                )
+            if cfg is None:
+                continue
             if not cfg["enabled"]:
-                if was_enabled is not False:
+                if was_enabled.get(tenant_id) is not False:
                     logger.info(
-                        "Auto-naming NONAKTIF — loop idle (aktifkan lewat Settings)"
+                        "Auto-naming tenant %s NONAKTIF — loop idle", tenant_id
                     )
-                was_enabled = False
-            else:
-                if was_enabled is not True:
-                    logger.info(
-                        "Auto-naming AKTIF (interval %d mnt, maks %d/OLT)",
-                        cfg["interval_minutes"],
-                        cfg["max_per_olt"],
-                    )
-                was_enabled = True
-                if _auto_naming_due(cfg):
-                    await _run_auto_naming_subprocess(cfg)
-                else:
-                    logger.debug(
-                        "Auto-naming aktif; siklus berikutnya belum jatuh tempo"
-                    )
+                was_enabled[tenant_id] = False
+                continue
+            if was_enabled.get(tenant_id) is not True:
+                logger.info(
+                    "Auto-naming tenant %s AKTIF (interval %d mnt, maks %d/OLT)",
+                    tenant_id, cfg["interval_minutes"], cfg["max_per_olt"],
+                )
+            was_enabled[tenant_id] = True
+            if not _auto_naming_due(cfg):
+                continue
+            if tenant_id != DEFAULT_TENANT_ID:
+                logger.info(
+                    "Auto-naming tenant %s di-skip: belum ada snapshot "
+                    "PPPoE per tenant (sumber nama belum tersedia)",
+                    tenant_id,
+                )
+                # Tandai last_run supaya tidak log tiap 60 detik.
+                try:
+                    with tenant_context(tenant_id):
+                        async with async_session() as db:
+                            row = await get_or_create_config(db, tenant_id)
+                            row.last_run_at = datetime.now(timezone.utc)
+                            row.last_run_summary = {
+                                "skipped": "no-pppoe-snapshot",
+                                "tenant_id": str(tenant_id),
+                            }
+                            await db.commit()
+                except Exception:  # noqa: BLE001
+                    logger.exception("Auto-naming: gagal tandai skip tenant")
+                continue
+            await _run_auto_naming_subprocess(cfg, tenant_id)
         try:
             await asyncio.wait_for(
                 _auto_stop.wait(), timeout=_AUTO_NAMING_CHECK_SECONDS
@@ -191,7 +238,6 @@ async def run_auto_naming_loop() -> None:
         except asyncio.TimeoutError:
             pass
     logger.info("Auto-naming loop berhenti")
-
 
 async def stop_auto_naming() -> None:
     _auto_stop.set()
@@ -221,11 +267,13 @@ _PREDICTION_STATE_FILE = os.path.join(
 _prediction_stop = asyncio.Event()
 
 
-def _prediction_due() -> bool:
+
+
+def _prediction_due(state_file: str = _PREDICTION_STATE_FILE) -> bool:
     """Siklus jatuh tempo kalau belum pernah jalan, atau >= 6 jam sejak
     last_run_at di file state (tahan restart)."""
     try:
-        with open(_PREDICTION_STATE_FILE) as f:
+        with open(state_file) as f:
             state = json.load(f)
         last = state.get("last_run_at")
         if not last:
@@ -239,12 +287,12 @@ def _prediction_due() -> bool:
         return True
 
 
-def _prediction_mark_run(returncode: int | None, error: str | None) -> None:
+def _prediction_mark_run(returncode: int | None, error: str | None, state_file: str = _PREDICTION_STATE_FILE) -> None:
     """Tulis last_run_at ke file state — backoff satu interval penuh bahkan
     kalau siklus gagal, supaya tidak retry membabi buta."""
     try:
         os.makedirs(_AUTO_NAMING_REPORT_DIR, exist_ok=True)
-        with open(_PREDICTION_STATE_FILE, "w") as f:
+        with open(state_file, "w") as f:
             json.dump(
                 {
                     "last_run_at": datetime.now(timezone.utc).isoformat(),
@@ -257,17 +305,16 @@ def _prediction_mark_run(returncode: int | None, error: str | None) -> None:
         logger.exception("Sinyal Melemah: gagal menulis file state")
 
 
-async def run_prediction_loop() -> None:
-    """Loop watchlist Sinyal Melemah. Berjalan sampai `stop_prediction()`.
 
-    Kegagalan apa pun dicatat dan loop lanjut — tidak pernah membunuh
-    backend atau polling.
-    """
+async def run_prediction_loop() -> None:
+    """Loop watchlist Sinyal Melemah per tenant aktif (interval 6 jam)."""
     logger.info("Loop Sinyal Melemah dimulai (interval 6 jam, cek tiap 60 dtk)")
     while not _prediction_stop.is_set():
         try:
-            if _prediction_due():
-                await _run_prediction_subprocess()
+            for tenant_id in await list_job_tenant_ids():
+                state_file = _state_path(_PREDICTION_STATE_FILE, tenant_id)
+                if _prediction_due(state_file):
+                    await _run_prediction_subprocess(tenant_id)
         except Exception:  # noqa: BLE001 — loop tidak boleh mati
             logger.exception("Sinyal Melemah: error di loop")
         try:
@@ -278,18 +325,18 @@ async def run_prediction_loop() -> None:
             pass
     logger.info("Loop Sinyal Melemah berhenti")
 
-
 async def stop_prediction() -> None:
     _prediction_stop.set()
 
 
-async def _run_prediction_subprocess() -> dict:
+async def _run_prediction_subprocess(tenant_id: uuid.UUID = DEFAULT_TENANT_ID) -> dict:
     """Jalankan satu siklus live lewat subprocess. Tidak pernah raise."""
     cmd = [
         sys.executable,
         "-m",
         "app.services.rx_prediction",
         "--live",
+        "--tenant-id", str(tenant_id),
     ]
     started = datetime.now(timezone.utc)
     logger.info("Sinyal Melemah: siklus live dimulai (subprocess, timeout 600 dtk)")
@@ -301,7 +348,7 @@ async def _run_prediction_subprocess() -> dict:
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
-            cwd="/opt/jogomon/backend",
+            cwd=_BACKEND_DIR,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -329,7 +376,7 @@ async def _run_prediction_subprocess() -> dict:
         logger.exception("Sinyal Melemah: gagal menjalankan subprocess")
     summary["finished_at"] = datetime.now(timezone.utc).isoformat()
     summary["returncode"] = returncode
-    _prediction_mark_run(returncode, summary.get("error"))
+    _prediction_mark_run(returncode, summary.get("error"), _state_path(_PREDICTION_STATE_FILE, tenant_id))
     logger.info(
         "Sinyal Melemah: siklus selesai (error=%s)", summary.get("error")
     )
@@ -353,6 +400,8 @@ _PRUNING_STATE_FILE = os.path.join(
 _pruning_stop = asyncio.Event()
 
 
+
+
 def _pruning_interval_seconds() -> float:
     try:
         return float(os.environ.get(
@@ -363,11 +412,11 @@ def _pruning_interval_seconds() -> float:
         return 6 * 3600
 
 
-def _pruning_due() -> bool:
+def _pruning_due(state_file: str = _PRUNING_STATE_FILE) -> bool:
     """Siklus jatuh tempo kalau belum pernah jalan, atau >= interval sejak
     last_run_at di file state (tahan restart)."""
     try:
-        with open(_PRUNING_STATE_FILE) as f:
+        with open(state_file) as f:
             state = json.load(f)
         last = state.get("last_run_at")
         if not last:
@@ -381,12 +430,12 @@ def _pruning_due() -> bool:
         return True
 
 
-def _pruning_mark_run(returncode: int | None, error: str | None) -> None:
+def _pruning_mark_run(returncode: int | None, error: str | None, state_file: str = _PRUNING_STATE_FILE) -> None:
     """Tulis last_run_at ke file state — backoff satu interval penuh bahkan
     kalau siklus gagal, supaya tidak retry membabi buta."""
     try:
         os.makedirs(_AUTO_NAMING_REPORT_DIR, exist_ok=True)
-        with open(_PRUNING_STATE_FILE, "w") as f:
+        with open(state_file, "w") as f:
             json.dump(
                 {
                     "last_run_at": datetime.now(timezone.utc).isoformat(),
@@ -399,7 +448,7 @@ def _pruning_mark_run(returncode: int | None, error: str | None) -> None:
         logger.exception("Pruning ONU: gagal menulis file state")
 
 
-async def _auto_apply_enabled(key: str) -> bool:
+async def _auto_apply_enabled(key: str, tenant_id: uuid.UUID = DEFAULT_TENANT_ID) -> bool:
     """Baca satu toggle auto-apply dari DB (sumber kebenaran tunggal).
 
     Dipanggil tiap siklus sebelum subprocess dijalankan — jadi perubahan
@@ -408,8 +457,9 @@ async def _auto_apply_enabled(key: str) -> bool:
     kembalikan False (dry-run), jangan pernah apply.
     """
     try:
-        async with async_session() as db:
-            return await _get_db_auto_apply(db, key)
+        with tenant_context(tenant_id):
+            async with async_session() as db:
+                return await _get_db_auto_apply(db, key, tenant_id)
     except Exception:  # noqa: BLE001 — fail-closed ke dry-run
         logger.warning(
             "Auto-apply: gagal membaca toggle %r dari DB -> dry-run", key,
@@ -418,20 +468,19 @@ async def _auto_apply_enabled(key: str) -> bool:
         return False
 
 
-async def run_pruning_loop() -> None:
-    """Loop pruning ONU otomatis. Berjalan sampai `stop_pruning()`.
 
-    Kegagalan apa pun dicatat dan loop lanjut — tidak pernah membunuh
-    backend atau polling.
-    """
+async def run_pruning_loop() -> None:
+    """Loop pruning ONU per tenant aktif; auto-apply dibaca per tenant."""
     logger.info(
         "Loop pruning ONU dimulai (interval %.1f jam, cek tiap 60 dtk)",
         _pruning_interval_seconds() / 3600,
     )
     while not _pruning_stop.is_set():
         try:
-            if _pruning_due():
-                await _run_pruning_subprocess()
+            for tenant_id in await list_job_tenant_ids():
+                state_file = _state_path(_PRUNING_STATE_FILE, tenant_id)
+                if _pruning_due(state_file):
+                    await _run_pruning_subprocess(tenant_id)
         except Exception:  # noqa: BLE001 — loop tidak boleh mati
             logger.exception("Pruning ONU: error di loop")
         try:
@@ -442,18 +491,17 @@ async def run_pruning_loop() -> None:
             pass
     logger.info("Loop pruning ONU berhenti")
 
-
 async def stop_pruning() -> None:
     _pruning_stop.set()
 
 
-async def _run_pruning_subprocess() -> dict:
+async def _run_pruning_subprocess(tenant_id: uuid.UUID = DEFAULT_TENANT_ID) -> dict:
     """Jalankan satu siklus pruning lewat subprocess. Tidak pernah raise.
 
     Keputusan apply dibaca dari DB tiap siklus (Settings -> Otomatisasi),
     bukan env var — env var hanya seed awal saat baris DB pertama dibuat.
     """
-    auto_apply = await _auto_apply_enabled(_AUTO_APPLY_PRUNING)
+    auto_apply = await _auto_apply_enabled(_AUTO_APPLY_PRUNING, tenant_id)
     cmd = [
         sys.executable,
         "-m",
@@ -461,6 +509,7 @@ async def _run_pruning_subprocess() -> dict:
         "--live",
         "--mode",
         "scheduled",
+        "--tenant-id", str(tenant_id),
     ]
     if auto_apply:
         cmd.append("--apply")
@@ -474,7 +523,7 @@ async def _run_pruning_subprocess() -> dict:
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
-            cwd="/opt/jogomon/backend",
+            cwd=_BACKEND_DIR,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -502,7 +551,7 @@ async def _run_pruning_subprocess() -> dict:
         logger.exception("Pruning ONU: gagal menjalankan subprocess")
     summary["finished_at"] = datetime.now(timezone.utc).isoformat()
     summary["returncode"] = returncode
-    _pruning_mark_run(returncode, summary.get("error"))
+    _pruning_mark_run(returncode, summary.get("error"), _state_path(_PRUNING_STATE_FILE, tenant_id))
     logger.info("Pruning ONU: siklus selesai (error=%s)", summary.get("error"))
     return summary
 
@@ -539,6 +588,8 @@ _NAME_RECON_STATE_FILE = os.path.join(
 _name_recon_stop = asyncio.Event()
 
 
+
+
 def _name_recon_interval_seconds() -> float:
     try:
         return float(os.environ.get(
@@ -549,11 +600,11 @@ def _name_recon_interval_seconds() -> float:
         return 6 * 3600
 
 
-def _name_recon_due() -> bool:
+def _name_recon_due(state_file: str = _NAME_RECON_STATE_FILE) -> bool:
     """Siklus jatuh tempo kalau belum pernah jalan, atau >= interval sejak
     last_run_at di file state (tahan restart)."""
     try:
-        with open(_NAME_RECON_STATE_FILE) as f:
+        with open(state_file) as f:
             state = json.load(f)
         last = state.get("last_run_at")
         if not last:
@@ -567,12 +618,12 @@ def _name_recon_due() -> bool:
         return True
 
 
-def _name_recon_mark_run(returncode: int | None, error: str | None) -> None:
+def _name_recon_mark_run(returncode: int | None, error: str | None, state_file: str = _NAME_RECON_STATE_FILE) -> None:
     """Tulis last_run_at ke file state — backoff satu interval penuh bahkan
     kalau siklus gagal, supaya tidak retry membabi buta."""
     try:
         os.makedirs(_AUTO_NAMING_REPORT_DIR, exist_ok=True)
-        with open(_NAME_RECON_STATE_FILE, "w") as f:
+        with open(state_file, "w") as f:
             json.dump(
                 {
                     "last_run_at": datetime.now(timezone.utc).isoformat(),
@@ -585,21 +636,19 @@ def _name_recon_mark_run(returncode: int | None, error: str | None) -> None:
         logger.exception("Rekonsiliasi nama: gagal menulis file state")
 
 
-async def run_name_recon_loop() -> None:
-    """Loop rekonsiliasi nama ONU otomatis. Berjalan sampai
-    `stop_name_recon()`.
 
-    Kegagalan apa pun dicatat dan loop lanjut — tidak pernah membunuh
-    backend atau polling.
-    """
+async def run_name_recon_loop() -> None:
+    """Loop rekonsiliasi nama per tenant aktif; auto-apply per tenant."""
     logger.info(
         "Loop rekonsiliasi nama dimulai (interval %.1f jam, cek tiap 60 dtk)",
         _name_recon_interval_seconds() / 3600,
     )
     while not _name_recon_stop.is_set():
         try:
-            if _name_recon_due():
-                await _run_name_recon_subprocess()
+            for tenant_id in await list_job_tenant_ids():
+                state_file = _state_path(_NAME_RECON_STATE_FILE, tenant_id)
+                if _name_recon_due(state_file):
+                    await _run_name_recon_subprocess(tenant_id)
         except Exception:  # noqa: BLE001 — loop tidak boleh mati
             logger.exception("Rekonsiliasi nama: error di loop")
         try:
@@ -610,18 +659,17 @@ async def run_name_recon_loop() -> None:
             pass
     logger.info("Loop rekonsiliasi nama berhenti")
 
-
 async def stop_name_recon() -> None:
     _name_recon_stop.set()
 
 
-async def _run_name_recon_subprocess() -> dict:
+async def _run_name_recon_subprocess(tenant_id: uuid.UUID = DEFAULT_TENANT_ID) -> dict:
     """Jalankan satu siklus rekonsiliasi nama lewat subprocess. Tidak pernah raise.
 
     Keputusan apply dibaca dari DB tiap siklus (Settings -> Otomatisasi),
     bukan env var — env var hanya seed awal saat baris DB pertama dibuat.
     """
-    auto_apply = await _auto_apply_enabled(_AUTO_APPLY_NAME_RECON)
+    auto_apply = await _auto_apply_enabled(_AUTO_APPLY_NAME_RECON, tenant_id)
     cmd = [
         sys.executable,
         "-m",
@@ -629,6 +677,7 @@ async def _run_name_recon_subprocess() -> dict:
         "--live",
         "--mode",
         "scheduled",
+        "--tenant-id", str(tenant_id),
     ]
     if auto_apply:
         cmd.append("--apply")
@@ -642,7 +691,7 @@ async def _run_name_recon_subprocess() -> dict:
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
-            cwd="/opt/jogomon/backend",
+            cwd=_BACKEND_DIR,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -668,10 +717,10 @@ async def _run_name_recon_subprocess() -> dict:
     except Exception as exc:  # noqa: BLE001
         summary["error"] = f"{type(exc).__name__}: {exc}"
         logger.exception("Rekonsiliasi nama: gagal menjalankan subprocess")
-    _name_recon_mark_run(returncode, summary.get("error"))
+    _name_recon_mark_run(returncode, summary.get("error"), _state_path(_NAME_RECON_STATE_FILE, tenant_id))
     return summary
 
-async def _run_auto_naming_subprocess(cfg: dict) -> dict:
+async def _run_auto_naming_subprocess(cfg: dict, tenant_id: uuid.UUID = DEFAULT_TENANT_ID) -> dict:
     """Jalankan satu siklus live lewat subprocess. Tidak pernah raise —
     selalu mengembalikan ringkasan (atau error) dan menyimpannya ke DB."""
     # Defensif: pastikan dir report ada sebelum subprocess menulis ke sana.
@@ -688,6 +737,7 @@ async def _run_auto_naming_subprocess(cfg: dict) -> dict:
         "--live",
         "--report",
         report_path,
+        "--tenant-id", str(tenant_id),
     ]
     env = dict(os.environ)
     env["AUTO_NAMING_ENABLED"] = "true"
@@ -704,7 +754,7 @@ async def _run_auto_naming_subprocess(cfg: dict) -> dict:
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
-            cwd="/opt/jogomon/backend",
+            cwd=_BACKEND_DIR,
             env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -749,11 +799,12 @@ async def _run_auto_naming_subprocess(cfg: dict) -> dict:
     # Persist ke DB (last_run_at + summary) — backoff satu interval penuh
     # bahkan kalau siklus gagal, supaya tidak retry membabi buta.
     try:
-        async with async_session() as db:
-            row = await get_or_create_config(db)
-            row.last_run_at = datetime.now(timezone.utc)
-            row.last_run_summary = summary
-            await db.commit()
+        with tenant_context(tenant_id):
+            async with async_session() as db:
+                row = await get_or_create_config(db, tenant_id)
+                row.last_run_at = datetime.now(timezone.utc)
+                row.last_run_summary = summary
+                await db.commit()
     except Exception:  # noqa: BLE001
         logger.exception("Auto-naming: gagal menyimpan hasil siklus ke DB")
     renamed = 0
@@ -770,44 +821,96 @@ async def _run_auto_naming_subprocess(cfg: dict) -> dict:
     return summary
 
 
+
 async def _cycle_interval() -> int:
+    """Interval siklus global = terkecil dari polling_intervals tenant
+    aktif (satu tenant: persis nilai tenant itu, seperti sebelumnya)."""
     try:
-        async with async_session() as db:
-            row = (await db.execute(select(PollingInterval).limit(1))).scalar_one_or_none()
-            return int(row.olt_status) if row and row.olt_status else _DEFAULT_CYCLE_SECONDS
+        tenant_ids = await list_job_tenant_ids()
+        values: list[int] = []
+        for tenant_id in tenant_ids:
+            with tenant_context(tenant_id):
+                async with async_session() as db:
+                    row = (
+                        await db.execute(
+                            select(PollingInterval)
+                            .where(PollingInterval.tenant_id == tenant_id)
+                            .limit(1)
+                        )
+                    ).scalar_one_or_none()
+                    if row and row.olt_status:
+                        values.append(int(row.olt_status))
+        return min(values) if values else _DEFAULT_CYCLE_SECONDS
     except Exception:  # noqa: BLE001 — DB belum siap, pakai default
         return _DEFAULT_CYCLE_SECONDS
 
 
 async def _run_cycle() -> None:
-    async with async_session() as db:
-        olt_ids = [r for (r,) in (await db.execute(select(OLT.id))).all()]
-    if not olt_ids:
+    """Satu siklus polling semua tenant aktif, antrean adil antar tenant.
+
+    OLT dikelompokkan per tenant lalu di-interleave round-robin supaya
+    tenant besar tidak memonopoli slot concurrency global; batas per
+    tenant = concurrency global dibagi jumlah tenant (satu tenant =
+    batas lama persis). Context tenant dipasang di worker selama OLT
+    tenant itu diproses (RLS + default tenant_id + thresholds/telegram
+    per tenant). Error satu tenant/OLT tidak menghentikan yang lain.
+    """
+    tenant_ids = await list_job_tenant_ids()
+    if not tenant_ids:
+        return
+    per_tenant: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for tenant_id in tenant_ids:
+        with tenant_context(tenant_id):
+            async with async_session() as db:
+                ids = [
+                    r
+                    for (r,) in (
+                        await db.execute(
+                            select(OLT.id).where(OLT.tenant_id == tenant_id)
+                        )
+                    ).all()
+                ]
+        if ids:
+            per_tenant[tenant_id] = ids
+    if not per_tenant:
         return
 
-    semaphore = asyncio.Semaphore(max(1, settings.polling_concurrency))
+    # Round-robin antar tenant, urutan dalam tenant dipertahankan.
+    queue: list[tuple[uuid.UUID, uuid.UUID]] = []
+    buckets = {tid: list(ids) for tid, ids in per_tenant.items()}
+    while buckets:
+        for tid in list(buckets):
+            queue.append((tid, buckets[tid].pop(0)))
+            if not buckets[tid]:
+                del buckets[tid]
 
-    async def worker(olt_id: uuid.UUID) -> None:
-        async with semaphore:
-            try:
-                await asyncio.wait_for(poll_olt(olt_id), timeout=_WORKER_TIMEOUT_SECONDS)
-            except asyncio.TimeoutError:
-                # Worker nyangkut — batalkan OLT ini saja, siklus tetap
-                # jalan; OLT dicoba lagi siklus berikut. Sesi DB worker
-                # di-rollback oleh context manager async_session.
-                logger.error(
-                    "Poll OLT %s timeout setelah %ds — dilewati siklus ini",
-                    olt_id, _WORKER_TIMEOUT_SECONDS,
-                )
-            except Exception:  # noqa: BLE001 — isolasi error per OLT
-                logger.exception("Poll OLT %s gagal tak terduga", olt_id)
+    global_concurrency = max(1, settings.polling_concurrency)
+    semaphore = asyncio.Semaphore(global_concurrency)
+    per_tenant_cap = max(1, global_concurrency // len(per_tenant))
+    tenant_semaphores = {
+        tid: asyncio.Semaphore(per_tenant_cap) for tid in per_tenant
+    }
 
-    # Backstop: gather tanpa timeout pernah membuat 1 worker nyangkut
-    # membekukan seluruh loop selamanya (26 Nov 2026). Timeout di sini
-    # membatalkan worker yang tersisa; run_polling_loop mencatat dan lanjut.
+    async def worker(tenant_id: uuid.UUID, olt_id: uuid.UUID) -> None:
+        async with tenant_semaphores[tenant_id]:
+            async with semaphore:
+                with tenant_context(tenant_id):
+                    try:
+                        await asyncio.wait_for(
+                            poll_olt(olt_id, tenant_id),
+                            timeout=_WORKER_TIMEOUT_SECONDS,
+                        )
+                    except asyncio.TimeoutError:
+                        logger.error(
+                            "Poll OLT %s timeout setelah %ds — dilewati siklus ini",
+                            olt_id, _WORKER_TIMEOUT_SECONDS,
+                        )
+                    except Exception:  # noqa: BLE001 — isolasi error per OLT
+                        logger.exception("Poll OLT %s gagal tak terduga", olt_id)
+
     try:
         await asyncio.wait_for(
-            asyncio.gather(*(worker(i) for i in olt_ids)),
+            asyncio.gather(*(worker(tid, oid) for tid, oid in queue)),
             timeout=_CYCLE_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
@@ -815,7 +918,6 @@ async def _run_cycle() -> None:
             "Siklus polling timeout setelah %ds — worker tersisa dibatalkan",
             _CYCLE_TIMEOUT_SECONDS,
         )
-
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -933,12 +1035,20 @@ def onu_traffic_reconciles(snapshot: OLTSnapshot) -> tuple[bool, str]:
     return True, ""
 
 
-async def poll_olt(olt_id: uuid.UUID) -> None:
+async def poll_olt(olt_id: uuid.UUID, tenant_id: uuid.UUID | None = None) -> None:
     """Poll satu OLT: SSH -> Telnet -> Web -> SNMP, persist, evaluasi alarm, broadcast."""
+    if tenant_id is not None:
+        # Worker siklus sudah memasang context; pasang lagi defensif
+        # untuk pemanggil langsung (tes/CLI) supaya RLS + default
+        # tenant_id selalu tenant OLT ini.
+        from app.database import set_tenant_context
+
+        set_tenant_context(tenant_id)
     async with async_session() as db:
         olt = await db.get(OLT, olt_id)
         if olt is None:
             return
+        tenant_id = olt.tenant_id or DEFAULT_TENANT_ID
         collectors = _ordered_collectors(olt)
         if not collectors:
             logger.warning("OLT %s (%s) tidak punya protokol aktif", olt.name, olt.ip_address)
@@ -1067,7 +1177,7 @@ async def poll_olt(olt_id: uuid.UUID) -> None:
         # statement error, jadi jangan satukan dengan persist di atas).
         if traffic_rows:
             try:
-                await _accumulate_onu_traffic(db, traffic_rows)
+                await _accumulate_onu_traffic(db, traffic_rows, olt.tenant_id or DEFAULT_TENANT_ID)
                 await db.commit()
             except Exception:
                 logger.exception(
@@ -1141,11 +1251,12 @@ async def _persist_snapshot(
 
     # --- Uplink (SFP+/QSFP) ---
     for u in snap.uplinks:
-        await _upsert_uplink(db, olt.id, u, now)
+        await _upsert_uplink(db, olt.id, u, now, olt.tenant_id or DEFAULT_TENANT_ID)
 
     # --- Snapshot trafik per OLT (time-series) ---
     db.add(
         TrafficHistory(
+            tenant_id=olt.tenant_id or DEFAULT_TENANT_ID,
             olt_id=olt.id,
             traffic_in_mbps=snap.traffic_in_mbps,
             traffic_out_mbps=snap.traffic_out_mbps,
@@ -1160,10 +1271,10 @@ async def _persist_snapshot(
     thresholds = await get_thresholds(db)
     seen_pon_ids: set[uuid.UUID] = set()
     for p in snap.pons:
-        pon_id = await _upsert_pon(db, olt.id, p, thresholds, now)
+        pon_id = await _upsert_pon(db, olt.id, p, thresholds, now, olt.tenant_id or DEFAULT_TENANT_ID)
         seen_pon_ids.add(pon_id)
         for o in p.onus:
-            onu_id = await _upsert_onu(db, pon_id, o, now)
+            onu_id = await _upsert_onu(db, pon_id, o, now, olt.tenant_id or DEFAULT_TENANT_ID)
             if o.traffic_in_mbps is not None or o.traffic_out_mbps is not None:
                 traffic_rows.append((onu_id, o.traffic_in_mbps, o.traffic_out_mbps))
         # NOTE: dulu ada prune ONU-di-dalam-PON di sini, DICABUT 24 Nov 2026.
@@ -1188,7 +1299,9 @@ async def _persist_snapshot(
     missing_pon_ids = (
         await db.execute(
             select(PON.id).where(
-                PON.olt_id == olt.id, PON.id.notin_(seen_pon_ids)
+                PON.olt_id == olt.id,
+                PON.tenant_id == (olt.tenant_id or DEFAULT_TENANT_ID),
+                PON.id.notin_(seen_pon_ids),
             )
         )
     ).scalars().all()
@@ -1196,7 +1309,10 @@ async def _persist_snapshot(
         snap_onu_count = sum(len(p.onus) for p in snap.pons)
         known_pon_count = (
             await db.execute(
-                select(func.count()).select_from(PON).where(PON.olt_id == olt.id)
+                select(func.count()).select_from(PON).where(
+                    PON.olt_id == olt.id,
+                    PON.tenant_id == (olt.tenant_id or DEFAULT_TENANT_ID),
+                )
             )
         ).scalar_one()
         db_onu_total = (
@@ -1204,7 +1320,10 @@ async def _persist_snapshot(
                 select(func.count())
                 .select_from(ONU)
                 .join(PON, ONU.pon_id == PON.id)
-                .where(PON.olt_id == olt.id)
+                .where(
+                    PON.olt_id == olt.id,
+                    ONU.tenant_id == (olt.tenant_id or DEFAULT_TENANT_ID),
+                )
             )
         ).scalar_one()
         if _is_degenerate_snapshot(
@@ -1223,7 +1342,10 @@ async def _persist_snapshot(
         else:
             await db.execute(
                 update(PON)
-                .where(PON.id.in_(missing_pon_ids))
+                .where(
+                    PON.id.in_(missing_pon_ids),
+                    PON.tenant_id == (olt.tenant_id or DEFAULT_TENANT_ID),
+                )
                 .values(
                     status=PortStatus.OFFLINE.value,
                     total_onu=0,
@@ -1239,6 +1361,7 @@ async def _persist_snapshot(
 async def _accumulate_onu_traffic(
     db: AsyncSession,
     rows: list[tuple[uuid.UUID, float | None, float | None]],
+    tenant_id: uuid.UUID = DEFAULT_TENANT_ID,
 ) -> None:
     """Bulk upsert akumulasi GB harian per ONU (tabel onu_traffic_daily).
 
@@ -1257,6 +1380,7 @@ async def _accumulate_onu_traffic(
     stmt = pg_insert(OnuTrafficDaily).values(
         [
             {
+                "tenant_id": tenant_id,
                 "onu_id": onu_id,
                 "day": day,
                 "bytes_in": 0,
@@ -1301,7 +1425,7 @@ async def _accumulate_onu_traffic(
     await db.execute(stmt)
 
 
-async def _upsert_uplink(db: AsyncSession, olt_id: uuid.UUID, u: UplinkData, now: datetime) -> None:
+async def _upsert_uplink(db: AsyncSession, olt_id: uuid.UUID, u: UplinkData, now: datetime, tenant_id: uuid.UUID = DEFAULT_TENANT_ID) -> None:
     # Blocker 4 (pertahanan berlapis, 4 Des 2026): nama port mirip string
     # error CLI (mis. "vty% [VTY] vty[node:4],Unknown command: ...")
     # JANGAN PERNAH masuk DB — sumbernya sudah disaring di
@@ -1313,6 +1437,7 @@ async def _upsert_uplink(db: AsyncSession, olt_id: uuid.UUID, u: UplinkData, now
         )
         return
     stmt = pg_insert(UplinkPort).values(
+        tenant_id=tenant_id,
         olt_id=olt_id,
         name=u.name,
         type=u.type,
@@ -1388,6 +1513,7 @@ async def _upsert_pon(
     p: PONData,
     thresholds: Thresholds,
     now: datetime,
+    tenant_id: uuid.UUID = DEFAULT_TENANT_ID,
 ) -> uuid.UUID:
     # Status UNKNOWN = "tidak tahu": jangan jadikan hitungan 0/0. Untuk
     # ONU yang snapshot-nya UNKNOWN, ambil status DB yang dipertahankan
@@ -1433,6 +1559,7 @@ async def _upsert_pon(
         }
 
     stmt = pg_insert(PON).values(
+        tenant_id=tenant_id,
         olt_id=olt_id,
         slot=p.slot,
         port=p.port,
@@ -1545,9 +1672,10 @@ def _onu_conflict_set(o: ONUData, excluded) -> dict[str, object]:
     return set_
 
 
-async def _upsert_onu(db: AsyncSession, pon_id: uuid.UUID, o: ONUData, now: datetime) -> uuid.UUID:
+async def _upsert_onu(db: AsyncSession, pon_id: uuid.UUID, o: ONUData, now: datetime, tenant_id: uuid.UUID = DEFAULT_TENANT_ID) -> uuid.UUID:
     online = o.status is DeviceStatus.ONLINE
     stmt = pg_insert(ONU).values(
+        tenant_id=tenant_id,
         pon_id=pon_id,
         onu_id=o.onu_id,
         serial_number=o.serial_number,
@@ -1579,7 +1707,7 @@ async def _upsert_onu(db: AsyncSession, pon_id: uuid.UUID, o: ONUData, now: date
 
     # Riwayat optik hanya saat terukur (untuk grafik tren Rx/Tx).
     if o.rx_power is not None or o.tx_power is not None:
-        db.add(ONUOpticalHistory(onu_id=onu_id, rx_power=o.rx_power, tx_power=o.tx_power))
+        db.add(ONUOpticalHistory(tenant_id=tenant_id, onu_id=onu_id, rx_power=o.rx_power, tx_power=o.tx_power))
     return onu_id
 
 
@@ -1595,6 +1723,7 @@ async def _record_poll(
 ) -> None:
     db.add(
         PollingLog(
+            tenant_id=olt.tenant_id or DEFAULT_TENANT_ID,
             olt_id=olt.id,
             protocol=protocol,
             status=status,

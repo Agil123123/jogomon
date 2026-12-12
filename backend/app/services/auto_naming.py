@@ -157,8 +157,8 @@ from typing import Any
 import paramiko
 from sqlalchemy import select
 
-from app.database import async_session
-from app.models import OLT, ONU, PON, AutoNamingAudit
+from app.database import async_session, get_tenant_context, tenant_context
+from app.models import DEFAULT_TENANT_ID, OLT, ONU, PON, AutoNamingAudit
 from app.services.crypto import decrypt
 
 logger = logging.getLogger(__name__)
@@ -1948,6 +1948,7 @@ async def _log_audit_rows(rows: list[dict]) -> None:
             for r in rows:
                 db.add(
                     AutoNamingAudit(
+                        tenant_id=get_tenant_context() or DEFAULT_TENANT_ID,
                         cycle_started_at=r["cycle_started_at"],
                         olt_id=(
                             uuid.UUID(r["olt_id"])
@@ -1977,7 +1978,7 @@ async def _log_audit_rows(rows: list[dict]) -> None:
 async def _load_olts() -> list[dict]:
     """All OLT rows (id, name, vendor, firmware, ip, creds) — one query."""
     async with async_session() as db:
-        rows = (await db.execute(select(OLT))).scalars().all()
+        rows = (await db.execute(select(OLT).where(OLT.tenant_id == (get_tenant_context() or DEFAULT_TENANT_ID)))).scalars().all()
         out = []
         for o in rows:
             out.append(
@@ -2004,12 +2005,12 @@ async def _load_db_onus(olt_id: str) -> list[dict]:
     """DB ONU rows for one OLT: [{slot, port, onu_id, serial_number, name, status}]."""
     async with async_session() as db:
         pons = (
-            await db.execute(select(PON).where(PON.olt_id == olt_id))
+            await db.execute(select(PON).where(PON.olt_id == olt_id, PON.tenant_id == (get_tenant_context() or DEFAULT_TENANT_ID)))
         ).scalars().all()
         rows: list[dict] = []
         for p in pons:
             onus = (
-                await db.execute(select(ONU).where(ONU.pon_id == p.id))
+                await db.execute(select(ONU).where(ONU.pon_id == p.id, ONU.tenant_id == (get_tenant_context() or DEFAULT_TENANT_ID)))
             ).scalars().all()
             for n in onus:
                 rows.append(
@@ -2070,6 +2071,24 @@ async def run_auto_naming_cycle(
     only_hosts: list[str] | None = None,
     max_per_olt: int | None = None,
     settings: AutoNamingSettings | None = None,
+    tenant_id: uuid.UUID = DEFAULT_TENANT_ID,
+) -> dict:
+    with tenant_context(tenant_id):
+        return await _run_auto_naming_cycle_tenant(
+            dry_run=dry_run,
+            only_hosts=only_hosts,
+            max_per_olt=max_per_olt,
+            settings=settings,
+            tenant_id=tenant_id,
+        )
+
+
+async def _run_auto_naming_cycle_tenant(
+    dry_run: bool = True,
+    only_hosts: list[str] | None = None,
+    max_per_olt: int | None = None,
+    settings: AutoNamingSettings | None = None,
+    tenant_id: uuid.UUID = DEFAULT_TENANT_ID,
 ) -> dict:
     """Run one auto-naming cycle across all OLTs. Returns a summary dict.
 
@@ -2099,6 +2118,22 @@ async def run_auto_naming_cycle(
             "olts": [],
         }
 
+    if tenant_id != DEFAULT_TENANT_ID:
+        # Belum ada snapshot PPPoE per tenant: jangan pakai snapshot
+        # Joglonet, jangan sentuh device tenant ini. Skip aman.
+        logger.info(
+            "auto-naming tenant %s di-skip: belum ada snapshot PPPoE "
+            "per tenant", tenant_id,
+        )
+        return {
+            "started_at": started,
+            "dry_run": dry_run,
+            "enabled": cfg.enabled,
+            "skipped": "no-pppoe-snapshot",
+            "tenant_id": str(tenant_id),
+            "olts": [],
+            "totals": {},
+        }
     state = _load_state(cfg.state_path)
     save_broken: set[str] = set(state.get("save_broken_ips", []))
     cache: dict = {}
@@ -2136,7 +2171,7 @@ async def run_auto_naming_cycle(
             summary["olts"].append(entry)
             continue
         # SAFETY rule 5: Sraten excluded entirely.
-        if ip == SRATEN_IP or name == SRATEN_NAME:
+        if tenant_id == DEFAULT_TENANT_ID and (ip == SRATEN_IP or name == SRATEN_NAME):
             entry["action"] = "excluded-sraten"
             entry["reason"] = (
                 "save broken (code 1013 seg-fail), saved config EMPTY — "
@@ -2670,12 +2705,14 @@ async def main() -> int:
     ap.add_argument("--only", default="",
                     help="comma-separated OLT IPs to process")
     ap.add_argument("--max-per-olt", type=int, default=None)
+    ap.add_argument("--tenant-id", default=str(DEFAULT_TENANT_ID))
     ap.add_argument("--report", default="",
                     help="write the JSON summary to this path")
     args = ap.parse_args()
     only = [x.strip() for x in args.only.split(",") if x.strip()] or None
     summary = await run_auto_naming_cycle(
-        dry_run=not args.live, only_hosts=only, max_per_olt=args.max_per_olt
+        dry_run=not args.live, only_hosts=only, max_per_olt=args.max_per_olt,
+        tenant_id=uuid.UUID(args.tenant_id),
     )
     cfg = get_settings()
     report_path = args.report or os.path.join(

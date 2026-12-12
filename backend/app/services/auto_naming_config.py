@@ -60,9 +60,9 @@ async def get_or_create_config(db: AsyncSession, tenant_id=None) -> AutoNamingCo
     return row
 
 
-async def get_effective_config(db: AsyncSession) -> dict:
+async def get_effective_config(db: AsyncSession, tenant_id=None) -> dict:
     """Effective poller config (DB row, env defaults on first read)."""
-    row = await get_or_create_config(db)
+    row = await get_or_create_config(db, tenant_id)
     return {
         "enabled": bool(row.enabled),
         "interval_minutes": int(row.interval_minutes),

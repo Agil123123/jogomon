@@ -115,8 +115,9 @@ from sqlalchemy import bindparam, delete, func, select, text, update  # noqa: E4
 from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
 from app.config import settings  # noqa: E402
-from app.database import async_session  # noqa: E402
+from app.database import async_session, get_tenant_context, tenant_context  # noqa: E402
 from app.models import (  # noqa: E402
+    DEFAULT_TENANT_ID,
     OLT,
     ONU,
     PON,
@@ -184,7 +185,13 @@ class PruningAlreadyRunning(Exception):
         super().__init__(msg)
 
 
-async def try_acquire_prune_lock(db: AsyncSession) -> bool:
+def _lock_key(tenant_id: uuid.UUID) -> int:
+    if tenant_id == DEFAULT_TENANT_ID:
+        return PRUNE_ADVISORY_LOCK_KEY
+    return PRUNE_ADVISORY_LOCK_KEY + (tenant_id.int % 100000)
+
+
+async def try_acquire_prune_lock(db: AsyncSession, tenant_id: uuid.UUID = DEFAULT_TENANT_ID) -> bool:
     """Pegang advisory lock pruning pada koneksi session ini.
 
     Session-level (bukan transaction-level): bertahan melewati commit
@@ -194,12 +201,12 @@ async def try_acquire_prune_lock(db: AsyncSession) -> bool:
     untuk seluruh `run_cycle` yang memakai session yang sama.
     """
     result = await db.execute(
-        text("SELECT pg_try_advisory_lock(:key)"), {"key": PRUNE_ADVISORY_LOCK_KEY}
+        text("SELECT pg_try_advisory_lock(:key)"), {"key": _lock_key(tenant_id)}
     )
     return bool(result.scalar())
 
 
-async def release_prune_lock(db: AsyncSession) -> None:
+async def release_prune_lock(db: AsyncSession, tenant_id: uuid.UUID = DEFAULT_TENANT_ID) -> None:
     """Lepas advisory lock (best-effort; koneksi yang tertutup juga
     melepas lock saat dikembalikan ke pool).
 
@@ -208,7 +215,7 @@ async def release_prune_lock(db: AsyncSession) -> None:
     sebelum session ditutup, dan unlock tidak terjadi.
     """
     result = await db.execute(
-        text("SELECT pg_advisory_unlock(:key)"), {"key": PRUNE_ADVISORY_LOCK_KEY}
+        text("SELECT pg_advisory_unlock(:key)"), {"key": _lock_key(tenant_id)}
     )
     result.scalar()
 
@@ -218,7 +225,7 @@ async def _find_running_run_id(db: AsyncSession) -> uuid.UUID | None:
     row = (
         await db.execute(
             select(OnuPruningRun.id)
-            .where(OnuPruningRun.status == "running")
+            .where(OnuPruningRun.status == "running", OnuPruningRun.tenant_id == (get_tenant_context() or DEFAULT_TENANT_ID))
             .order_by(OnuPruningRun.started_at.desc())
             .limit(1)
         )
@@ -243,8 +250,12 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _backup_suffix(now: datetime | None = None) -> str:
-    return (_now() if now is None else now).strftime("%Y%m%d")
+def _backup_suffix(now: datetime | None = None, tenant_id: uuid.UUID | None = None) -> str:
+    base = (_now() if now is None else now).strftime("%Y%m%d")
+    tid = tenant_id or get_tenant_context() or DEFAULT_TENANT_ID
+    # Tenant bawaan: nama tabel backup lama persis. Tenant lain: suffix
+    # id supaya backup antar tenant tidak tercampur dalam satu tabel.
+    return base if tid == DEFAULT_TENANT_ID else f"{base}_{str(tid)[:8]}"
 
 
 # ---------------------------------------------------------------------------
@@ -415,7 +426,9 @@ def check_eligible(
 
     Murni (gampang di-test): tidak ada I/O.
     """
-    if is_sraten(olt):
+    # Eksklusi Sraten/Ngawen adalah kekhasan fleet Joglonet: hanya
+    # tenant bawaan. OLT tenant lain dengan IP/nama sama tidak ikut.
+    if (get_tenant_context() or DEFAULT_TENANT_ID) == DEFAULT_TENANT_ID and is_sraten(olt):
         return "sraten dikecualikan selamanya"
     if olt.status is not DeviceStatus.ONLINE:
         return f"status OLT {olt.status.value if olt.status else '?'} (bukan online)"
@@ -765,16 +778,16 @@ async def backup_and_delete(
     await db.execute(
         text(
             f"INSERT INTO {alarm_backup_table} "
-            f"SELECT * FROM alarms WHERE onu_id IN :ids"
+            f"SELECT * FROM alarms WHERE onu_id IN :ids AND tenant_id = :tid"
         ).bindparams(ids_param),
-        {"ids": ids},
+        {"ids": ids, "tid": get_tenant_context() or DEFAULT_TENANT_ID},
     )
     await db.execute(
         text(
             f"INSERT INTO {onu_backup_table} "
-            f"SELECT * FROM onus WHERE id IN :ids"
+            f"SELECT * FROM onus WHERE id IN :ids AND tenant_id = :tid"
         ).bindparams(bindparam("ids", expanding=True)),
-        {"ids": ids},
+        {"ids": ids, "tid": get_tenant_context() or DEFAULT_TENANT_ID},
     )
     # DELETE dipecah per chunk 5 ONU — tiap statement punya budget 600 dtk
     # sendiri (lihat CATATAN 2 di docstring). Satu statement 20 ONU terbukti
@@ -791,7 +804,7 @@ async def backup_and_delete(
     for i in range(0, len(ids), DELETE_ONU_CHUNK):
         chunk = ids[i : i + DELETE_ONU_CHUNK]
         result = await db.execute(
-            delete(ONU).where(ONU.id.in_(chunk)).returning(ONU.id)
+            delete(ONU).where(ONU.id.in_(chunk), ONU.tenant_id == (get_tenant_context() or DEFAULT_TENANT_ID)).returning(ONU.id)
         )
         deleted_ids.extend(result.scalars().all())
     deleted_set = set(deleted_ids)
@@ -801,6 +814,7 @@ async def backup_and_delete(
             continue  # Sudah tidak ada saat DELETE — jangan klaim di audit.
         db.add(
             OnuPruningAudit(
+                tenant_id=get_tenant_context() or DEFAULT_TENANT_ID,
                 run_id=run_id,
                 olt_id=olt_id,
                 onu_id=None,  # Baris ONU sudah dihapus — FK SET NULL.
@@ -856,20 +870,20 @@ async def backup_and_delete_pons(
     await db.execute(
         text(
             f"INSERT INTO {alarm_backup_table} "
-            f"SELECT * FROM alarms WHERE pon_id IN :ids"
+            f"SELECT * FROM alarms WHERE pon_id IN :ids AND tenant_id = :tid"
         ).bindparams(bindparam("ids", expanding=True)),
-        {"ids": ids},
+        {"ids": ids, "tid": get_tenant_context() or DEFAULT_TENANT_ID},
     )
     await db.execute(
         text(
             f"INSERT INTO {pon_backup_table} "
-            f"SELECT * FROM pons WHERE id IN :ids"
+            f"SELECT * FROM pons WHERE id IN :ids AND tenant_id = :tid"
         ).bindparams(bindparam("ids", expanding=True)),
-        {"ids": ids},
+        {"ids": ids, "tid": get_tenant_context() or DEFAULT_TENANT_ID},
     )
     deleted_ids: list[uuid.UUID] = []
     result = await db.execute(
-        delete(PON).where(PON.id.in_(ids)).returning(PON.id)
+        delete(PON).where(PON.id.in_(ids), PON.tenant_id == (get_tenant_context() or DEFAULT_TENANT_ID)).returning(PON.id)
     )
     deleted_ids.extend(result.scalars().all())
     deleted_set = set(deleted_ids)
@@ -879,6 +893,7 @@ async def backup_and_delete_pons(
             continue  # Sudah tidak ada saat DELETE — jangan klaim di audit.
         db.add(
             OnuPruningAudit(
+                tenant_id=get_tenant_context() or DEFAULT_TENANT_ID,
                 run_id=run_id,
                 olt_id=olt_id,
                 onu_id=None,
@@ -914,7 +929,7 @@ async def _load_db_onu_rows(
                 ONU.created_at,
             )
             .join(PON, ONU.pon_id == PON.id)
-            .where(PON.olt_id == olt_id)
+            .where(PON.olt_id == olt_id, ONU.tenant_id == (get_tenant_context() or DEFAULT_TENANT_ID), PON.tenant_id == (get_tenant_context() or DEFAULT_TENANT_ID))
         )
     ).all()
     return [
@@ -987,6 +1002,7 @@ async def run_cycle(
     threshold_hours: float = LAST_SEEN_THRESHOLD_HOURS,
     snapshot_fresh_hours: float = SNAPSHOT_FRESH_HOURS,
     max_per_olt: int = MAX_PER_OLT,
+    tenant_id: uuid.UUID = DEFAULT_TENANT_ID,
 ) -> PruneRunSummary:
     """Satu siklus pruning fleet (entry point yang memegang advisory lock).
 
@@ -998,7 +1014,7 @@ async def run_cycle(
     `finally`, setelah run record akhir ditulis, supaya tidak ada run baru
     yang mulai sebelum run ini benar-benar selesai dicatat.
     """
-    if not await try_acquire_prune_lock(db):
+    if not await try_acquire_prune_lock(db, tenant_id):
         running_id = await _find_running_run_id(db)
         raise PruningAlreadyRunning(running_id)
     try:
@@ -1010,10 +1026,11 @@ async def run_cycle(
             threshold_hours=threshold_hours,
             snapshot_fresh_hours=snapshot_fresh_hours,
             max_per_olt=max_per_olt,
+            tenant_id=tenant_id,
         )
     finally:
         try:
-            await release_prune_lock(db)
+            await release_prune_lock(db, tenant_id)
         except Exception:  # noqa: BLE001 — lepas lock best-effort saja
             logger.exception("Pruning: gagal melepas advisory lock")
 
@@ -1027,6 +1044,7 @@ async def _run_cycle_locked(
     threshold_hours: float = LAST_SEEN_THRESHOLD_HOURS,
     snapshot_fresh_hours: float = SNAPSHOT_FRESH_HOURS,
     max_per_olt: int = MAX_PER_OLT,
+    tenant_id: uuid.UUID = DEFAULT_TENANT_ID,
 ) -> PruneRunSummary:
     """Isi siklus pruning (dipanggil `run_cycle` SETELAH lock dipegang).
 
@@ -1038,6 +1056,7 @@ async def _run_cycle_locked(
     """
     started = _now()
     run = OnuPruningRun(
+        tenant_id=tenant_id,
         started_at=started,
         dry_run=dry_run,
         mode=mode,
@@ -1049,7 +1068,7 @@ async def _run_cycle_locked(
     summary = PruneRunSummary(
         run_id=run_id, started_at=started, dry_run=dry_run, mode=mode
     )
-    suffix = _backup_suffix(started)
+    suffix = _backup_suffix(started, tenant_id)
     onu_backup_table = alarm_backup_table = pon_backup_table = ""
     try:
         if not dry_run:
@@ -1058,7 +1077,7 @@ async def _run_cycle_locked(
             )
             await db.flush()
 
-        stmt = select(OLT).order_by(OLT.name)
+        stmt = select(OLT).where(OLT.tenant_id == tenant_id).order_by(OLT.name)
         if olt_ids:
             stmt = stmt.where(OLT.id.in_(olt_ids))
         olts = (await db.execute(stmt)).scalars().all()
@@ -1188,7 +1207,7 @@ async def _run_cycle_locked(
         try:
             await db.execute(
                 update(OnuPruningRun)
-                .where(OnuPruningRun.id == run_id)
+                .where(OnuPruningRun.id == run_id, OnuPruningRun.tenant_id == tenant_id)
                 .values(
                     finished_at=summary.finished_at,
                     total_olts_checked=summary.total_checked,
@@ -1218,6 +1237,7 @@ async def run_pruning_cycle(
     threshold_hours: float = LAST_SEEN_THRESHOLD_HOURS,
     snapshot_fresh_hours: float = SNAPSHOT_FRESH_HOURS,
     max_per_olt: int = MAX_PER_OLT,
+    tenant_id: uuid.UUID = DEFAULT_TENANT_ID,
 ) -> dict[str, Any]:
     """Entry point (dipakai API + CLI + loop). Buka session sendiri.
 
@@ -1236,17 +1256,19 @@ async def run_pruning_cycle(
     """
     from app.database import engine
 
-    async with engine.connect() as conn:
-        async with async_session(bind=conn) as db:
-            summary = await run_cycle(
-                db,
-                dry_run=dry_run,
-                mode=mode,
-                olt_ids=olt_ids,
-                threshold_hours=threshold_hours,
-                snapshot_fresh_hours=snapshot_fresh_hours,
-                max_per_olt=max_per_olt,
-            )
+    with tenant_context(tenant_id):
+        async with engine.connect() as conn:
+            async with async_session(bind=conn) as db:
+                summary = await run_cycle(
+                    db,
+                    dry_run=dry_run,
+                    mode=mode,
+                    olt_ids=olt_ids,
+                    threshold_hours=threshold_hours,
+                    snapshot_fresh_hours=snapshot_fresh_hours,
+                    max_per_olt=max_per_olt,
+                    tenant_id=tenant_id,
+                )
     return summary.to_dict()
 
 
@@ -1266,6 +1288,8 @@ async def main() -> int:
                     help="batasi ke OLT ini (UUID, bisa diulang).")
     ap.add_argument("--max-per-olt", type=int, default=MAX_PER_OLT)
     ap.add_argument("--threshold-hours", type=float, default=LAST_SEEN_THRESHOLD_HOURS)
+    ap.add_argument("--tenant-id", default=str(DEFAULT_TENANT_ID),
+                    help="tenant yang dijalankan (default tenant bawaan).")
     ap.add_argument("--mode", default="manual",
                     help="mode run record (manual/scheduled/api).")
     args = ap.parse_args()
@@ -1292,6 +1316,7 @@ async def main() -> int:
     olt_ids = [uuid.UUID(v) for v in args.olt_id] if args.olt_id else None
     try:
         result = await run_pruning_cycle(
+            tenant_id=uuid.UUID(args.tenant_id),
             dry_run=dry_run,
             mode=args.mode,
             olt_ids=olt_ids,

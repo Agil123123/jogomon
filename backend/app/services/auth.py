@@ -16,7 +16,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.database import apply_tenant_context, get_db, set_tenant_context
+from app.database import (
+    apply_tenant_context,
+    bypass_rls_context,
+    get_db,
+    set_tenant_context,
+)
 from app.models import DEFAULT_TENANT_ID, User, UserRole
 from app.services.tenancy import seed_tenancy
 
@@ -94,11 +99,15 @@ async def authenticate_user(db: AsyncSession, username: str, password: str) -> U
     # Login SaaS pakai email (unik global); username tetap diterima untuk
     # self-hosted. Username sama di >1 tenant ambigu -> tolak fail-closed.
     ident = username.strip()
-    if "@" in ident:
-        result = await db.execute(select(User).where(User.email == ident))
-    else:
-        result = await db.execute(select(User).where(User.username == ident))
-    users = list(result.scalars().all())
+    # Lookup sebelum tenant diketahui: bypass internal eksplisit
+    # (policy RLS ketat langkah 4; tanpa ini login tidak melihat user).
+    with bypass_rls_context():
+        await apply_tenant_context(db)
+        if "@" in ident:
+            result = await db.execute(select(User).where(User.email == ident))
+        else:
+            result = await db.execute(select(User).where(User.username == ident))
+        users = list(result.scalars().all())
     user = users[0] if len(users) == 1 else None
     if user is None or not user.is_active:
         # Tetap jalankan verify pada dummy hash supaya waktu respons untuk
@@ -107,6 +116,10 @@ async def authenticate_user(db: AsyncSession, username: str, password: str) -> U
         return None
     if not verify_password(password, user.password_hash):
         return None
+    # Sesudah identitas terbukti: context tenant user untuk tulis
+    # last_login (dan request berikutnya memasang context-nya sendiri).
+    set_tenant_context(user.tenant_id or DEFAULT_TENANT_ID)
+    await apply_tenant_context(db)
     user.last_login = datetime.now(timezone.utc)
     await db.commit()
     return user
@@ -123,8 +136,10 @@ async def get_user_by_token(db: AsyncSession, token: str) -> User:
     except ValueError as exc:
         raise CREDENTIALS_ERROR from exc
 
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
+    with bypass_rls_context():
+        await apply_tenant_context(db)
+        result = await db.execute(select(User).where(User.id == user_id))
+        user = result.scalar_one_or_none()
     if user is None or not user.is_active:
         raise CREDENTIALS_ERROR
     return user
@@ -185,9 +200,10 @@ async def seed_admin(db: AsyncSession) -> None:
     """
     # Plans + tenant bawaan harus ada sebelum user pertama dibuat
     # (FK users.tenant_id). Idempoten, jalan juga di DB lama.
-    await seed_tenancy(db)
-
-    existing = await db.execute(select(User.id).limit(1))
+    with bypass_rls_context():
+        await apply_tenant_context(db)
+        await seed_tenancy(db)
+        existing = await db.execute(select(User.id).limit(1))
     if existing.first() is not None:
         return
 
@@ -203,8 +219,12 @@ async def seed_admin(db: AsyncSession) -> None:
         password_hash=hash_password(password),
         role=UserRole.ADMIN,
     )
-    db.add(admin)
-    await db.commit()
+    # Insert admin awal di bawah bypass internal (belum ada user
+    # terautentikasi yang bisa memberi context tenant).
+    with bypass_rls_context():
+        await apply_tenant_context(db)
+        db.add(admin)
+        await db.commit()
 
     if generated:
         logger.warning(

@@ -20,6 +20,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import async_session, bypass_rls_context
 from app.models import DEFAULT_TENANT_ID, Plan, Tenant, TenantStatus
 
 # UUID tetap plans (selaras migrasi 20261212_a1b2c3d4e5f6).
@@ -65,3 +66,32 @@ async def seed_tenancy(db: AsyncSession) -> None:
             )
         )
     await db.commit()
+
+
+# Status tenant yang OLT-nya tetap dipolling/job. read_only = polling
+# berhenti (desain §5), suspended/cancelled = mati. Enforcement billing
+# penuh langkah 7; di sini job hanya menghormati status yang ada.
+JOB_ACTIVE_STATUSES = (
+    TenantStatus.TRIAL,
+    TenantStatus.ACTIVE,
+    TenantStatus.PAST_DUE,
+)
+
+
+async def list_job_tenant_ids() -> list[uuid.UUID]:
+    """ID tenant yang job background-nya jalan, urut dibuat.
+
+    Jalur internal tepercaya (scheduler): membaca tabel tenants (tidak
+    di-RLS) — bypass dipasang eksplisit supaya jelas ini lintas tenant
+    yang disengaja, bukan kebocoran context.
+    """
+    with bypass_rls_context():
+        async with async_session() as db:
+            rows = (
+                await db.execute(
+                    select(Tenant.id)
+                    .where(Tenant.status.in_(JOB_ACTIVE_STATUSES))
+                    .order_by(Tenant.created_at, Tenant.slug)
+                )
+            ).scalars().all()
+    return list(rows)

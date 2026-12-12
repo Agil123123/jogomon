@@ -97,9 +97,9 @@ async def get_or_create_config(db: AsyncSession, tenant_id=None) -> AutoApplyCon
     return row
 
 
-async def get_effective_config(db: AsyncSession) -> dict:
+async def get_effective_config(db: AsyncSession, tenant_id=None) -> dict:
     """Nilai efektif kedua toggle (baris DB; seed dari env saat pertama dibaca)."""
-    row = await get_or_create_config(db)
+    row = await get_or_create_config(db, tenant_id)
     return {
         KEY_NAME_RECON: bool(row.name_recon_auto_apply),
         KEY_PRUNING: bool(row.pruning_auto_apply),
@@ -107,7 +107,7 @@ async def get_effective_config(db: AsyncSession) -> dict:
     }
 
 
-async def get_effective_auto_apply(db: AsyncSession, key: str) -> bool:
+async def get_effective_auto_apply(db: AsyncSession, key: str, tenant_id=None) -> bool:
     """Satu toggle saja. Fail-closed: bila DB tidak bisa dibaca -> False.
 
     Dipakai scheduler tiap siklus. Key yang tidak dikenal -> False
@@ -117,7 +117,7 @@ async def get_effective_auto_apply(db: AsyncSession, key: str) -> bool:
         logger.warning("Auto-apply: kunci tidak dikenal %r -> False", key)
         return False
     try:
-        row = await get_or_create_config(db)
+        row = await get_or_create_config(db, tenant_id)
         return bool(getattr(row, _COLUMN_BY_KEY[key]))
     except Exception:  # noqa: BLE001 — DB belum siap / tabel belum ada
         logger.warning(
@@ -128,7 +128,7 @@ async def get_effective_auto_apply(db: AsyncSession, key: str) -> bool:
         return False
 
 
-async def resolve_auto_apply(key: str, fallback: bool = False) -> bool:
+async def resolve_auto_apply(key: str, fallback: bool = False, tenant_id=None) -> bool:
     """Baca satu toggle dengan session sendiri (untuk CLI `main()`).
 
     Fail-closed ke `fallback` (default False) bila DB tidak bisa dibaca.
@@ -137,7 +137,7 @@ async def resolve_auto_apply(key: str, fallback: bool = False) -> bool:
         return False
     try:
         async with async_session() as db:
-            return await get_effective_auto_apply(db, key)
+            return await get_effective_auto_apply(db, key, tenant_id)
     except Exception:  # noqa: BLE001 — fail-closed
         logger.warning(
             "Auto-apply: gagal membuka session DB untuk %r -> fallback %s",

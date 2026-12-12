@@ -35,7 +35,6 @@ from app.schemas import (
     PruningRunOut,
 )
 from app.services.auth import AdminUser
-from app.models import DEFAULT_TENANT_ID
 from app.services.tenant_scope import require_tenant_id, scoped_get
 from app.services.tenant_scope import scope as tenant_scope
 from app.services.onu_pruning import (
@@ -44,16 +43,6 @@ from app.services.onu_pruning import (
     PruningAlreadyRunning,
     run_pruning_cycle,
 )
-
-def _require_default_tenant() -> None:
-    """Siklus pruning/recon belum tenant-aware (langkah 4): hanya tenant
-    bawaan yang boleh memicu, supaya admin tenant lain tidak bisa
-    menjalankan job atas data semua tenant."""
-    if require_tenant_id() != DEFAULT_TENANT_ID:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            "Fitur ini belum tersedia untuk tenant SaaS (menyusul).",
-        )
 
 
 router = APIRouter(prefix="/pruning", tags=["pruning"])
@@ -120,11 +109,11 @@ async def dry_run_pruning(
     _: AdminUser,
     olt_ids: list[uuid.UUID] | None = Query(default=None),
 ) -> PruningRunOut:
-    _require_default_tenant()
     """Satu siklus dry-run (baca DB via last_seen_live, TANPA hapus)."""
     try:
         result = await run_pruning_cycle(
-            dry_run=True, mode="api", olt_ids=olt_ids
+            dry_run=True, mode="api", olt_ids=olt_ids,
+            tenant_id=require_tenant_id(),
         )
     except PruningAlreadyRunning as exc:
         raise _conflict_response(exc) from exc
@@ -141,7 +130,6 @@ async def run_pruning(
     _: AdminUser,
     body: PruningRunIn,
 ) -> PruningRunOut:
-    _require_default_tenant()
     """Trigger manual. dry_run=true (default) = tanpa hapus. dry_run=false =
     DELETE sungguhan (backup + audit)."""
     try:
@@ -151,6 +139,7 @@ async def run_pruning(
             olt_ids=body.olt_ids,
             threshold_hours=body.threshold_hours or LAST_SEEN_THRESHOLD_HOURS,
             max_per_olt=body.max_per_olt or MAX_PER_OLT,
+            tenant_id=require_tenant_id(),
         )
     except PruningAlreadyRunning as exc:
         raise _conflict_response(exc) from exc

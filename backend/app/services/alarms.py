@@ -20,7 +20,9 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.database import get_tenant_context
 from app.models import (
+    DEFAULT_TENANT_ID,
     ONU,
     OLT,
     PON,
@@ -99,6 +101,7 @@ async def raise_alarm(
     fp = make_fingerprint(alarm_type, olt_id=olt_id, pon_id=pon_id, onu_id=onu_id)
 
     values: dict[str, object] = {
+        "tenant_id": get_tenant_context() or DEFAULT_TENANT_ID,
         "olt_id": olt_id,
         "pon_id": pon_id,
         "onu_id": onu_id,
@@ -147,7 +150,11 @@ async def close_alarm_by_fingerprint(db: AsyncSession, fp: str) -> Alarm | None:
     """Tutup insiden terbuka dengan fingerprint tsb. None kalau tidak ada."""
     stmt = (
         update(Alarm)
-        .where(Alarm.fingerprint == fp, Alarm.status != AlarmStatus.CLOSED)
+        .where(
+            Alarm.fingerprint == fp,
+            Alarm.status != AlarmStatus.CLOSED,
+            Alarm.tenant_id == (get_tenant_context() or DEFAULT_TENANT_ID),
+        )
         .values(status=AlarmStatus.CLOSED.value, closed_at=datetime.now(timezone.utc))
         .returning(Alarm.id)
     )
@@ -319,12 +326,24 @@ async def evaluate_olt_tree(
     # Keep the identifier as a scalar before alarm commits can expire ORM state.
     olt_id = olt.id
     delta = await evaluate_olt(db, olt)
-    olt_status = await db.scalar(select(OLT.status).where(OLT.id == olt_id))
+    olt_status = await db.scalar(
+        select(OLT.status).where(
+            OLT.id == olt_id,
+            OLT.tenant_id == (olt.tenant_id or DEFAULT_TENANT_ID),
+        )
+    )
     if olt_status is not DeviceStatus.ONLINE:
         return delta
 
     pons = (
-        (await db.execute(select(PON).where(PON.olt_id == olt_id).order_by(PON.slot, PON.port)))
+        (await db.execute(
+            select(PON)
+            .where(
+                PON.olt_id == olt_id,
+                PON.tenant_id == (olt.tenant_id or DEFAULT_TENANT_ID),
+            )
+            .order_by(PON.slot, PON.port)
+        ))
         .scalars()
         .all()
     )
@@ -333,7 +352,12 @@ async def evaluate_olt_tree(
         delta.merge(pon_delta)
 
         onus = (
-            (await db.execute(select(ONU).where(ONU.pon_id == pon.id)))
+            (await db.execute(
+                select(ONU).where(
+                    ONU.pon_id == pon.id,
+                    ONU.tenant_id == (olt.tenant_id or DEFAULT_TENANT_ID),
+                )
+            ))
             .scalars()
             .all()
         )

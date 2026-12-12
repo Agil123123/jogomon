@@ -95,8 +95,9 @@ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 
 from app.collector.adapters.hsgq.parser import decode_onu_name  # noqa: E402
 from app.config import settings  # noqa: E402
-from app.database import async_session  # noqa: E402
+from app.database import async_session, get_tenant_context, tenant_context  # noqa: E402
 from app.models import (  # noqa: E402
+    DEFAULT_TENANT_ID,
     OLT,
     ONU,
     PON,
@@ -187,18 +188,24 @@ class ReconAlreadyRunning(Exception):
         super().__init__(msg)
 
 
-async def try_acquire_recon_lock(db: AsyncSession) -> bool:
+def _lock_key(tenant_id: uuid.UUID) -> int:
+    if tenant_id == DEFAULT_TENANT_ID:
+        return RECON_ADVISORY_LOCK_KEY
+    return RECON_ADVISORY_LOCK_KEY + (tenant_id.int % 100000)
+
+
+async def try_acquire_recon_lock(db: AsyncSession, tenant_id: uuid.UUID = DEFAULT_TENANT_ID) -> bool:
     """Pegang advisory lock rekonsiliasi pada koneksi session ini."""
     result = await db.execute(
-        text("SELECT pg_try_advisory_lock(:key)"), {"key": RECON_ADVISORY_LOCK_KEY}
+        text("SELECT pg_try_advisory_lock(:key)"), {"key": _lock_key(tenant_id)}
     )
     return bool(result.scalar())
 
 
-async def release_recon_lock(db: AsyncSession) -> None:
+async def release_recon_lock(db: AsyncSession, tenant_id: uuid.UUID = DEFAULT_TENANT_ID) -> None:
     """Lepas advisory lock (best-effort; hasil SELECT HARUS dibaca)."""
     result = await db.execute(
-        text("SELECT pg_advisory_unlock(:key)"), {"key": RECON_ADVISORY_LOCK_KEY}
+        text("SELECT pg_advisory_unlock(:key)"), {"key": _lock_key(tenant_id)}
     )
     result.scalar()
 
@@ -208,7 +215,7 @@ async def _find_running_run_id(db: AsyncSession) -> uuid.UUID | None:
     row = (
         await db.execute(
             select(OnuNameReconRun.id)
-            .where(OnuNameReconRun.status == "running")
+            .where(OnuNameReconRun.status == "running", OnuNameReconRun.tenant_id == (get_tenant_context() or DEFAULT_TENANT_ID))
             .order_by(OnuNameReconRun.started_at.desc())
             .limit(1)
         )
@@ -220,8 +227,12 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _backup_suffix(now: datetime | None = None) -> str:
-    return (_now() if now is None else now).strftime("%Y%m%d")
+def _backup_suffix(now: datetime | None = None, tenant_id: uuid.UUID | None = None) -> str:
+    base = (_now() if now is None else now).strftime("%Y%m%d")
+    tid = tenant_id or get_tenant_context() or DEFAULT_TENANT_ID
+    # Tenant bawaan: nama tabel backup lama persis. Tenant lain: suffix
+    # id supaya backup antar tenant tidak tercampur dalam satu tabel.
+    return base if tid == DEFAULT_TENANT_ID else f"{base}_{str(tid)[:8]}"
 
 
 # ---------------------------------------------------------------------------
@@ -343,9 +354,11 @@ def check_eligible(
     punya endpoint web `/onumgmt` yang sama (VSOL/HIOSO/C-Data/G02ID
     adalah follow-up terpisah).
     """
-    if is_sraten(olt):
+    # Eksklusi Sraten/Ngawen adalah kekhasan fleet Joglonet: hanya
+    # tenant bawaan. OLT tenant lain dengan IP/nama sama tidak ikut.
+    if (get_tenant_context() or DEFAULT_TENANT_ID) == DEFAULT_TENANT_ID and is_sraten(olt):
         return "sraten dikecualikan selamanya"
-    if is_ngawen(olt):
+    if (get_tenant_context() or DEFAULT_TENANT_ID) == DEFAULT_TENANT_ID and is_ngawen(olt):
         return "ngawen dikecualikan (web beku sejak 14 Nov 2026)"
     if (olt.vendor or "") != "HSGQ-E04MID":
         return f"vendor {olt.vendor} bukan HSGQ-E04MID (di luar cakupan)"
@@ -575,7 +588,7 @@ async def backup_and_update(
     await db.execute(
         text(f"INSERT INTO {backup_table} SELECT * FROM onus WHERE id IN :ids")
         .bindparams(ids_param),
-        {"ids": ids},
+        {"ids": ids, "tid": get_tenant_context() or DEFAULT_TENANT_ID},
     )
     updated_ids: list[uuid.UUID] = []
     now = _now()
@@ -583,7 +596,7 @@ async def backup_and_update(
     for c in to_update:
         result = await db.execute(
             update(ONU)
-            .where(ONU.id == c.onu_uuid, ONU.name == c.old_name)
+            .where(ONU.id == c.onu_uuid, ONU.name == c.old_name, ONU.tenant_id == (get_tenant_context() or DEFAULT_TENANT_ID))
             .values(name=c.new_name)
             .returning(ONU.id)
         )
@@ -593,6 +606,7 @@ async def backup_and_update(
         updated_ids.append(row_id)
         db.add(
             OnuNameReconAudit(
+                tenant_id=get_tenant_context() or DEFAULT_TENANT_ID,
                 run_id=run_id,
                 olt_id=olt_id,
                 onu_id=c.onu_uuid,
@@ -625,7 +639,7 @@ async def _load_db_onu_rows(
                 ONU.status,
             )
             .join(PON, ONU.pon_id == PON.id)
-            .where(PON.olt_id == olt_id)
+            .where(PON.olt_id == olt_id, ONU.tenant_id == (get_tenant_context() or DEFAULT_TENANT_ID), PON.tenant_id == (get_tenant_context() or DEFAULT_TENANT_ID))
         )
     ).all()
     return [
@@ -669,6 +683,7 @@ async def run_cycle(
     olt_ids: list[uuid.UUID] | None = None,
     max_per_olt: int = MAX_PER_OLT,
     snapshot_fresh_hours: float = SNAPSHOT_FRESH_HOURS,
+    tenant_id: uuid.UUID = DEFAULT_TENANT_ID,
 ) -> ReconRunSummary:
     """Satu siklus rekonsiliasi fleet (entry point yang memegang lock).
 
@@ -676,7 +691,7 @@ async def run_cycle(
     dipegang run lain, lempar `ReconAlreadyRunning` TANPA membuat run
     record. Lock dilepas di `finally`.
     """
-    if not await try_acquire_recon_lock(db):
+    if not await try_acquire_recon_lock(db, tenant_id):
         running_id = await _find_running_run_id(db)
         raise ReconAlreadyRunning(running_id)
     try:
@@ -687,10 +702,11 @@ async def run_cycle(
             olt_ids=olt_ids,
             max_per_olt=max_per_olt,
             snapshot_fresh_hours=snapshot_fresh_hours,
+            tenant_id=tenant_id,
         )
     finally:
         try:
-            await release_recon_lock(db)
+            await release_recon_lock(db, tenant_id)
         except Exception:  # noqa: BLE001 — lepas lock best-effort saja
             logger.exception("NameRecon: gagal melepas advisory lock")
 
@@ -703,6 +719,7 @@ async def _run_cycle_locked(
     olt_ids: list[uuid.UUID] | None = None,
     max_per_olt: int = MAX_PER_OLT,
     snapshot_fresh_hours: float = SNAPSHOT_FRESH_HOURS,
+    tenant_id: uuid.UUID = DEFAULT_TENANT_ID,
 ) -> ReconRunSummary:
     """Isi siklus rekonsiliasi (dipanggil `run_cycle` SETELAH lock dipegang).
 
@@ -714,6 +731,7 @@ async def _run_cycle_locked(
     """
     started = _now()
     run = OnuNameReconRun(
+        tenant_id=tenant_id,
         started_at=started,
         dry_run=dry_run,
         mode=mode,
@@ -725,14 +743,14 @@ async def _run_cycle_locked(
     summary = ReconRunSummary(
         run_id=run_id, started_at=started, dry_run=dry_run, mode=mode
     )
-    suffix = _backup_suffix(started)
+    suffix = _backup_suffix(started, tenant_id)
     backup_table = ""
     try:
         if not dry_run:
             backup_table = await ensure_backup_table(db, suffix)
             await db.flush()
 
-        stmt = select(OLT).order_by(OLT.name)
+        stmt = select(OLT).where(OLT.tenant_id == tenant_id).order_by(OLT.name)
         if olt_ids:
             stmt = stmt.where(OLT.id.in_(olt_ids))
         olts = (await db.execute(stmt)).scalars().all()
@@ -830,7 +848,7 @@ async def _run_cycle_locked(
         try:
             await db.execute(
                 update(OnuNameReconRun)
-                .where(OnuNameReconRun.id == run_id)
+                .where(OnuNameReconRun.id == run_id, OnuNameReconRun.tenant_id == tenant_id)
                 .values(
                     finished_at=summary.finished_at,
                     total_olts_checked=summary.total_checked,
@@ -859,6 +877,7 @@ async def run_name_recon_cycle(
     olt_ids: list[uuid.UUID] | None = None,
     max_per_olt: int = MAX_PER_OLT,
     snapshot_fresh_hours: float = SNAPSHOT_FRESH_HOURS,
+    tenant_id: uuid.UUID = DEFAULT_TENANT_ID,
 ) -> dict[str, Any]:
     """Entry point (dipakai API + CLI + loop). Buka session sendiri.
 
@@ -871,16 +890,18 @@ async def run_name_recon_cycle(
     """
     from app.database import engine
 
-    async with engine.connect() as conn:
-        async with async_session(bind=conn) as db:
-            summary = await run_cycle(
-                db,
-                dry_run=dry_run,
-                mode=mode,
-                olt_ids=olt_ids,
-                max_per_olt=max_per_olt,
-                snapshot_fresh_hours=snapshot_fresh_hours,
-            )
+    with tenant_context(tenant_id):
+        async with engine.connect() as conn:
+            async with async_session(bind=conn) as db:
+                summary = await run_cycle(
+                    db,
+                    dry_run=dry_run,
+                    mode=mode,
+                    olt_ids=olt_ids,
+                    max_per_olt=max_per_olt,
+                    snapshot_fresh_hours=snapshot_fresh_hours,
+                    tenant_id=tenant_id,
+                )
     return summary.to_dict()
 
 
@@ -901,6 +922,8 @@ async def main() -> int:
     ap.add_argument("--olt-id", action="append", default=[],
                     help="batasi ke OLT ini (UUID, bisa diulang).")
     ap.add_argument("--max-per-olt", type=int, default=MAX_PER_OLT)
+    ap.add_argument("--tenant-id", default=str(DEFAULT_TENANT_ID),
+                    help="tenant yang dijalankan (default tenant bawaan).")
     ap.add_argument("--mode", default="manual",
                     help="mode run record (manual/scheduled/api).")
     args = ap.parse_args()
@@ -926,6 +949,7 @@ async def main() -> int:
     olt_ids = [uuid.UUID(v) for v in args.olt_id] if args.olt_id else None
     try:
         result = await run_name_recon_cycle(
+            tenant_id=uuid.UUID(args.tenant_id),
             dry_run=dry_run,
             mode=args.mode,
             olt_ids=olt_ids,

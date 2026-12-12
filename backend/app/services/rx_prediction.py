@@ -34,17 +34,22 @@ import argparse
 import asyncio
 import logging
 import math
+import uuid
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.database import async_session
-from app.models import OLT, ONU, PON, OnuRxDaily, OnuRxPrediction
+from app.database import async_session, get_tenant_context, tenant_context
+from app.models import DEFAULT_TENANT_ID, OLT, ONU, PON, OnuRxDaily, OnuRxPrediction
 from app.services.telegram import notify_prediction, notify_prediction_summary
 
 logger = logging.getLogger(__name__)
+
+
+def _tid() -> uuid.UUID:
+    return get_tenant_context() or DEFAULT_TENANT_ID
 
 # Ambang Rx dari baris Threshold aktif di DB (BUKAN default kode):
 # normal_min=-27, warning_min=-29, critical_min=-30, very_critical=-35 dBm.
@@ -142,8 +147,8 @@ async def rollup(db: AsyncSession, today: date, dry_run: bool) -> dict[str, Any]
     (onu_id, timestamp), ~7,5 dtk/hari). Tidak pernah full-scan.
     """
     result: dict[str, Any] = {"backfilled": 0, "rolled_days": [], "rolled_rows": 0}
-    existing = (await db.execute(select(OnuRxDaily.id).limit(1))).scalar_one_or_none()
-    if existing is None and await _table_exists(db, "tmp_rx_daily"):
+    existing = (await db.execute(select(OnuRxDaily.id).where(OnuRxDaily.tenant_id == _tid()).limit(1))).scalar_one_or_none()
+    if existing is None and _tid() == DEFAULT_TENANT_ID and await _table_exists(db, "tmp_rx_daily"):
         if dry_run:
             n = (
                 await db.execute(text("SELECT count(*) FROM tmp_rx_daily"))
@@ -154,11 +159,12 @@ async def rollup(db: AsyncSession, today: date, dry_run: bool) -> dict[str, Any]
             res = await db.execute(
                 text(
                     "INSERT INTO onu_rx_daily "
-                    "(onu_id, day, rx_med, rx_min, rx_max, n_samples) "
-                    "SELECT onu_id, day, rx_med, rx_min, rx_max, n "
+                    "(tenant_id, onu_id, day, rx_med, rx_min, rx_max, n_samples) "
+                    "SELECT :tid, onu_id, day, rx_med, rx_min, rx_max, n "
                     "FROM tmp_rx_daily "
                     "ON CONFLICT (onu_id, day) DO NOTHING"
-                )
+                ),
+                {"tid": _tid()},
             )
             result["backfilled"] = res.rowcount
             logger.info("Backfill onu_rx_daily dari tmp_rx_daily: %d baris",
@@ -168,7 +174,7 @@ async def rollup(db: AsyncSession, today: date, dry_run: bool) -> dict[str, Any]
     have_days = set(
         (
             await db.execute(
-                select(OnuRxDaily.day).where(OnuRxDaily.day >= window_start)
+                select(OnuRxDaily.day).where(OnuRxDaily.day >= window_start, OnuRxDaily.tenant_id == _tid())
             )
         )
         .scalars()
@@ -189,17 +195,18 @@ async def rollup(db: AsyncSession, today: date, dry_run: bool) -> dict[str, Any]
         res = await db.execute(
             text(
                 "INSERT INTO onu_rx_daily "
-                "(onu_id, day, rx_med, rx_min, rx_max, n_samples) "
-                "SELECT onu_id, date_trunc('day', timestamp)::date AS day, "
+                "(tenant_id, onu_id, day, rx_med, rx_min, rx_max, n_samples) "
+                "SELECT :tid, onu_id, date_trunc('day', timestamp)::date AS day, "
                 "percentile_cont(0.5) WITHIN GROUP (ORDER BY rx_power) AS rx_med, "
                 "min(rx_power) AS rx_min, max(rx_power) AS rx_max, count(*) AS n "
                 "FROM onu_optical_history "
                 "WHERE timestamp >= :start AND timestamp < :end "
+                "AND tenant_id = :tid "
                 "AND rx_power IS NOT NULL "
                 "GROUP BY onu_id, date_trunc('day', timestamp)::date "
                 "ON CONFLICT (onu_id, day) DO NOTHING"
             ),
-            {"start": start, "end": end},
+            {"start": start, "end": end, "tid": _tid()},
         )
         result["rolled_days"].append(str(day))
         result["rolled_rows"] += res.rowcount
@@ -221,7 +228,7 @@ async def trend(db: AsyncSession, today: date) -> tuple[list[dict[str, Any]], di
     rows = (
         await db.execute(
             select(OnuRxDaily.onu_id, OnuRxDaily.day, OnuRxDaily.rx_med)
-            .where(OnuRxDaily.day >= window_start)
+            .where(OnuRxDaily.day >= window_start, OnuRxDaily.tenant_id == _tid())
             .order_by(OnuRxDaily.onu_id, OnuRxDaily.day)
         )
     ).all()
@@ -239,6 +246,7 @@ async def trend(db: AsyncSession, today: date) -> tuple[list[dict[str, Any]], di
             )
             .join(PON, ONU.pon_id == PON.id)
             .join(OLT, PON.olt_id == OLT.id)
+            .where(ONU.tenant_id == _tid(), PON.tenant_id == _tid(), OLT.tenant_id == _tid())
         )
     ).all()
     info: dict[Any, dict[str, Any]] = {
@@ -275,7 +283,14 @@ async def trend(db: AsyncSession, today: date) -> tuple[list[dict[str, Any]], di
     return watchlist, info
 
 
-async def run_cycle(dry_run: bool) -> dict[str, Any]:
+async def run_cycle(
+    dry_run: bool, tenant_id: uuid.UUID = DEFAULT_TENANT_ID
+) -> dict[str, Any]:
+    with tenant_context(tenant_id):
+        return await _run_cycle_tenant(dry_run)
+
+
+async def _run_cycle_tenant(dry_run: bool) -> dict[str, Any]:
     """Satu siklus penuh: rollup -> trend -> upsert -> Telegram."""
     today = datetime.now(timezone.utc).date()
     now = datetime.now(timezone.utc)
@@ -312,7 +327,7 @@ async def run_cycle(dry_run: bool) -> dict[str, Any]:
             logger.info("DRY-RUN: tidak ada tulis DB / Telegram")
             return summary
         # --- Upsert: bandingkan dengan isi tabel sebelumnya ---
-        prev_rows = (await db.execute(select(OnuRxPrediction))).scalars().all()
+        prev_rows = (await db.execute(select(OnuRxPrediction).where(OnuRxPrediction.tenant_id == _tid()))).scalars().all()
         prev = {r.onu_id: r for r in prev_rows}
         first_run = len(prev) == 0
         summary["first_run"] = first_run
@@ -322,7 +337,7 @@ async def run_cycle(dry_run: bool) -> dict[str, Any]:
             new_ids.add(r["onu_id"])
             row = prev.get(r["onu_id"])
             if row is None:
-                row = OnuRxPrediction(onu_id=r["onu_id"])
+                row = OnuRxPrediction(tenant_id=_tid(), onu_id=r["onu_id"])
                 db.add(row)
                 is_new = True
                 prev_risk = None
@@ -342,12 +357,13 @@ async def run_cycle(dry_run: bool) -> dict[str, Any]:
         if new_ids:
             res = await db.execute(
                 delete(OnuRxPrediction).where(
-                    OnuRxPrediction.onu_id.not_in(new_ids)
+                    OnuRxPrediction.onu_id.not_in(new_ids),
+                    OnuRxPrediction.tenant_id == _tid(),
                 )
             )
             removed = res.rowcount or 0
         else:
-            res = await db.execute(delete(OnuRxPrediction))
+            res = await db.execute(delete(OnuRxPrediction).where(OnuRxPrediction.tenant_id == _tid()))
             removed = res.rowcount or 0
         await db.commit()
         summary["removed"] = removed
@@ -360,9 +376,9 @@ async def run_cycle(dry_run: bool) -> dict[str, Any]:
                 await db.execute(
                     text(
                         "UPDATE onu_rx_prediction SET notified_at = :now, "
-                        "last_notified_risk = risk_level"
+                        "last_notified_risk = risk_level WHERE tenant_id = :tid"
                     ),
-                    {"now": now},
+                    {"now": now, "tid": _tid()},
                 )
                 await db.commit()
             ok = await notify_prediction_summary(
@@ -391,7 +407,7 @@ async def run_cycle(dry_run: bool) -> dict[str, Any]:
                             "last_notified_risk = :risk WHERE onu_id = :onu_id"
                         ),
                         {"now": now, "risk": r["risk_level"],
-                         "onu_id": r["onu_id"]},
+                         "onu_id": r["onu_id"], "tid": _tid()},
                     )
                     await db.commit()
                 else:
@@ -416,9 +432,10 @@ async def main() -> int:
                     help="tulis DB + kirim Telegram (default: dry-run)")
     ap.add_argument("--dry-run", action="store_true",
                     help="hitung saja, tanpa tulis DB / Telegram")
+    ap.add_argument("--tenant-id", default=str(DEFAULT_TENANT_ID))
     args = ap.parse_args()
     dry_run = not args.live
-    summary = await run_cycle(dry_run=dry_run)
+    summary = await run_cycle(dry_run=dry_run, tenant_id=uuid.UUID(args.tenant_id))
     print("=" * 70)
     print("SINYAL MELEMAH %s  %s" % (
         "LIVE" if args.live else "DRY-RUN", summary.get("date", "")))
