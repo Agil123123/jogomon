@@ -222,6 +222,19 @@ class TestEffective(unittest.TestCase):
 
 
 class TestApiHandlers(unittest.TestCase):
+    def setUp(self):
+        # Handler settings sekarang tenant-scoped (langkah 3): pasang
+        # context tenant bawaan seperti get_current_user di request asli.
+        from app.database import set_tenant_context
+        from app.models import DEFAULT_TENANT_ID
+
+        self._ctx = set_tenant_context(DEFAULT_TENANT_ID)
+
+    def tearDown(self):
+        from app.database import reset_tenant_context
+
+        reset_tenant_context(self._ctx)
+
     def test_read_returns_effective_plus_last_runs_none(self):
         from app.api import settings as settings_api
 

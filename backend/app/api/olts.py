@@ -46,6 +46,8 @@ from app.schemas import (
 from app.services.auth import AdminUser, CurrentUser
 from app.services.crypto import encrypt
 from app.services.olt_probe import run_probe
+from app.services.tenant_scope import scope as tenant_scope
+from app.services.tenant_scope import scoped_get, stamp
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +57,7 @@ DB = Annotated[AsyncSession, Depends(get_db)]
 
 
 async def _get_olt(db: AsyncSession, olt_id: uuid.UUID) -> OLT:
-    olt = await db.get(OLT, olt_id)
+    olt = await scoped_get(db, OLT, olt_id)
     if olt is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "OLT tidak ditemukan")
     return olt
@@ -70,7 +72,7 @@ async def _summary_for(db: AsyncSession, olts: list[OLT]) -> list[OLTSummaryOut]
     pon_stats: dict[uuid.UUID, tuple] = {}
     for row in (
         await db.execute(
-            select(
+            tenant_scope(select(
                 PON.olt_id,
                 func.count(),
                 func.coalesce(func.sum(PON.total_onu), 0),
@@ -79,7 +81,7 @@ async def _summary_for(db: AsyncSession, olts: list[OLT]) -> list[OLTSummaryOut]
                 func.coalesce(func.sum(PON.low_rx_onu), 0),
             )
             .where(PON.olt_id.in_(ids))
-            .group_by(PON.olt_id)
+            .group_by(PON.olt_id), PON)
         )
     ).all():
         pon_stats[row[0]] = row
@@ -88,12 +90,12 @@ async def _summary_for(db: AsyncSession, olts: list[OLT]) -> list[OLTSummaryOut]
         row[0]: row[1]
         for row in (
             await db.execute(
-                select(Alarm.olt_id, func.count())
+                tenant_scope(select(Alarm.olt_id, func.count())
                 .where(
                     Alarm.olt_id.in_(ids),
                     Alarm.status != AlarmStatus.CLOSED,
                 )
-                .group_by(Alarm.olt_id)
+                .group_by(Alarm.olt_id), Alarm)
             )
         ).all()
     }
@@ -151,7 +153,7 @@ async def list_olts(
     group: str | None = Query(default=None, description="Filter site cluster"),
     _: CurrentUser = None,
 ) -> list[OLTSummaryOut]:
-    stmt = select(OLT).order_by(OLT.name)
+    stmt = tenant_scope(select(OLT).order_by(OLT.name), OLT)
     if group:
         stmt = stmt.where(OLT.group == group)
     olts = list((await db.execute(stmt)).scalars().all())
@@ -162,20 +164,20 @@ async def list_olts(
 async def create_olt(payload: OLTCreate, db: DB, _: AdminUser) -> OLTSummaryOut:
     dup = (
         await db.execute(
-            select(OLT.id).where(
+            tenant_scope(select(OLT.id).where(
                 (OLT.name == payload.name) | (OLT.ip_address == payload.ip_address)
-            )
+            ), OLT)
         )
     ).first()
     if dup is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Nama atau IP OLT sudah terdaftar")
 
-    olt = OLT(
+    olt = stamp(OLT(
         **payload.model_dump(exclude={"ssh_password", "snmp_community", "web_password"}),
         ssh_password=encrypt(payload.ssh_password),
         snmp_community=encrypt(payload.snmp_community),
         web_password=encrypt(payload.web_password),
-    )
+    ))
     db.add(olt)
     await db.commit()
     await db.refresh(olt)
@@ -210,7 +212,7 @@ async def get_olt(olt_id: uuid.UUID, db: DB, _: CurrentUser) -> OLTDetailOut:
     pons = (
         (
             await db.execute(
-                select(PON).where(PON.olt_id == olt_id).order_by(PON.slot, PON.port)
+                tenant_scope(select(PON).where(PON.olt_id == olt_id).order_by(PON.slot, PON.port), PON)
             )
         )
         .scalars()
@@ -224,13 +226,13 @@ async def get_olt(olt_id: uuid.UUID, db: DB, _: CurrentUser) -> OLTDetailOut:
         traffic_pon_ids = set(
             (
                 await db.execute(
-                    select(ONU.pon_id)
+                    tenant_scope(select(ONU.pon_id)
                     .where(
                         ONU.pon_id.in_([p.id for p in pons]),
                         (ONU.traffic_in_mbps.isnot(None))
                         | (ONU.traffic_out_mbps.isnot(None)),
                     )
-                    .distinct()
+                    .distinct(), ONU)
                 )
             )
             .scalars()
@@ -239,9 +241,9 @@ async def get_olt(olt_id: uuid.UUID, db: DB, _: CurrentUser) -> OLTDetailOut:
     uplinks = (
         (
             await db.execute(
-                select(UplinkPort)
+                tenant_scope(select(UplinkPort)
                 .where(UplinkPort.olt_id == olt_id)
-                .order_by(UplinkPort.name)
+                .order_by(UplinkPort.name), UplinkPort)
             )
         )
         .scalars()
@@ -285,7 +287,7 @@ async def get_olt(olt_id: uuid.UUID, db: DB, _: CurrentUser) -> OLTDetailOut:
             )
             for row in (
                 await db.execute(
-                    select(TrafficHistory)
+                    tenant_scope(select(TrafficHistory)
                     .where(
                         TrafficHistory.olt_id == olt_id,
                         # Guard yang sama seperti dashboard: buang baris
@@ -298,7 +300,7 @@ async def get_olt(olt_id: uuid.UUID, db: DB, _: CurrentUser) -> OLTDetailOut:
                         TrafficHistory.traffic_out_mbps < 10000,
                     )
                     .order_by(TrafficHistory.timestamp.desc())
-                    .limit(60)
+                    .limit(60), TrafficHistory)
                 )
             )
             .scalars()
@@ -315,6 +317,7 @@ async def update_olt(
     """Merge partial — field yang tidak dikirim tidak diubah."""
     olt = await _get_olt(db, olt_id)
     data = payload.model_dump(exclude_unset=True)
+    data.pop("tenant_id", None)  # tenant tidak pernah dari client
     for field in ("ssh_password", "snmp_community", "web_password"):
         if field in data:
             value = data.pop(field)
@@ -342,11 +345,11 @@ async def list_pon_onus(
     olt_id: uuid.UUID, pon_id: uuid.UUID, db: DB, _: CurrentUser
 ) -> list[ONUDetailOut]:
     await _get_olt(db, olt_id)
-    pon = await db.get(PON, pon_id)
+    pon = await scoped_get(db, PON, pon_id)
     if pon is None or pon.olt_id != olt_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "PON tidak ditemukan")
     onus = (
-        (await db.execute(select(ONU).where(ONU.pon_id == pon_id).order_by(ONU.onu_id)))
+        (await db.execute(tenant_scope(select(ONU).where(ONU.pon_id == pon_id).order_by(ONU.onu_id), ONU)))
         .scalars()
         .all()
     )
@@ -357,12 +360,12 @@ async def list_pon_onus(
     if onus:
         rows = (
             await db.execute(
-                select(Alarm.onu_id, Alarm.disconnect_reason).where(
+                tenant_scope(select(Alarm.onu_id, Alarm.disconnect_reason).where(
                     Alarm.pon_id == pon_id,
                     Alarm.type == AlarmType.LOS,
                     Alarm.status != AlarmStatus.CLOSED,
                     Alarm.disconnect_reason.is_not(None),
-                )
+                ), Alarm)
             )
         ).all()
         reasons = {onu_id: reason for onu_id, reason in rows if onu_id is not None}
@@ -480,20 +483,20 @@ async def onu_history(
 ) -> list[ONUHistoryOut]:
     """Time-series Rx/Tx satu ONU, urut waktu naik (untuk grafik tren)."""
     await _get_olt(db, olt_id)
-    pon = await db.get(PON, pon_id)
+    pon = await scoped_get(db, PON, pon_id)
     if pon is None or pon.olt_id != olt_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "PON tidak ditemukan")
-    onu = await db.get(ONU, onu_id)
+    onu = await scoped_get(db, ONU, onu_id)
     if onu is None or onu.pon_id != pon_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "ONU tidak ditemukan")
 
     rows = (
         (
             await db.execute(
-                select(ONUOpticalHistory)
+                tenant_scope(select(ONUOpticalHistory)
                 .where(ONUOpticalHistory.onu_id == onu_id)
                 .order_by(ONUOpticalHistory.timestamp.desc())
-                .limit(limit)
+                .limit(limit), ONUOpticalHistory)
             )
         )
         .scalars()

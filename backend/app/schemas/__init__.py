@@ -41,7 +41,7 @@ class ORMModel(BaseModel):
 
 
 class LoginRequest(BaseModel):
-    username: str = Field(min_length=1, max_length=64)
+    username: str = Field(min_length=1, max_length=255)  # username ATAU email
     password: str = Field(min_length=1, max_length=200)
 
 
@@ -53,6 +53,7 @@ class ChangePasswordRequest(BaseModel):
 class UserOut(ORMModel):
     id: uuid.UUID
     username: str
+    email: str | None = None
     role: RoleStr
 
 
@@ -60,6 +61,7 @@ class UserCreate(BaseModel):
     """Buat pengguna baru (admin only)."""
 
     username: str = Field(min_length=1, max_length=64)
+    email: str | None = Field(default=None, max_length=255)
     password: str = Field(min_length=8, max_length=200)
     role: RoleStr = "viewer"
 

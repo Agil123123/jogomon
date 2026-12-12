@@ -91,8 +91,15 @@ def decode_token(token: str) -> dict[str, Any]:
 
 
 async def authenticate_user(db: AsyncSession, username: str, password: str) -> User | None:
-    result = await db.execute(select(User).where(User.username == username))
-    user = result.scalar_one_or_none()
+    # Login SaaS pakai email (unik global); username tetap diterima untuk
+    # self-hosted. Username sama di >1 tenant ambigu -> tolak fail-closed.
+    ident = username.strip()
+    if "@" in ident:
+        result = await db.execute(select(User).where(User.email == ident))
+    else:
+        result = await db.execute(select(User).where(User.username == ident))
+    users = list(result.scalars().all())
+    user = users[0] if len(users) == 1 else None
     if user is None or not user.is_active:
         # Tetap jalankan verify pada dummy hash supaya waktu respons untuk
         # username yang tidak ada mirip dengan yang ada (mitigasi user enumeration).

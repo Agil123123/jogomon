@@ -40,6 +40,8 @@ from app.services.auto_naming_config import (
 from app.services.crypto import encrypt, mask
 from app.services.optical import get_threshold_row, invalidate_threshold_cache
 from app.services.telegram import get_config, send_test
+from app.services.tenant_scope import scope as tenant_scope
+from app.services.tenant_scope import stamp
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +64,7 @@ async def read_thresholds(db: DB, _: CurrentUser) -> ThresholdOut:
 async def update_thresholds(db: DB, _: AdminUser, payload: ThresholdUpdate) -> ThresholdOut:
     row = await get_threshold_row(db)
     data = payload.model_dump(exclude_unset=True)
+    data.pop("tenant_id", None)
     for field, value in data.items():
         setattr(row, field, value)
     await db.commit()
@@ -79,9 +82,9 @@ async def update_thresholds(db: DB, _: AdminUser, payload: ThresholdUpdate) -> T
 
 
 async def _get_polling_row(db: AsyncSession) -> PollingInterval:
-    row = (await db.execute(select(PollingInterval).limit(1))).scalar_one_or_none()
+    row = (await db.execute(tenant_scope(select(PollingInterval).limit(1), PollingInterval))).scalar_one_or_none()
     if row is None:
-        row = PollingInterval()
+        row = stamp(PollingInterval())
         db.add(row)
         await db.commit()
         await db.refresh(row)
@@ -98,6 +101,7 @@ async def read_polling(db: DB, _: CurrentUser) -> PollingIntervalOut:
 async def update_polling(db: DB, _: AdminUser, payload: PollingIntervalUpdate) -> PollingIntervalOut:
     row = await _get_polling_row(db)
     data = payload.model_dump(exclude_unset=True)
+    data.pop("tenant_id", None)
     for field, value in data.items():
         setattr(row, field, value)
     await db.commit()
@@ -133,6 +137,7 @@ async def read_telegram(db: DB, _: CurrentUser) -> TelegramConfigOut:
 async def update_telegram(db: DB, _: AdminUser, payload: TelegramConfigUpdate) -> TelegramConfigOut:
     cfg = await get_config(db)
     data = payload.model_dump(exclude_unset=True)
+    data.pop("tenant_id", None)
 
     # Token di-mask dikirim balik oleh form sebagai "•••1234" — validator schema
     # sudah mengubahnya menjadi None supaya tidak menimpa token tersimpan.
@@ -199,6 +204,7 @@ async def update_auto_naming(
 ) -> AutoNamingConfigOut:
     row = await get_or_create_config(db)
     data = payload.model_dump(exclude_unset=True)
+    data.pop("tenant_id", None)
     for field, value in data.items():
         setattr(row, field, value)
     await db.commit()
@@ -234,12 +240,12 @@ async def _auto_apply_out(db: AsyncSession) -> AutoApplyConfigOut:
     row = await get_auto_apply_config(db)
     last_recon = (
         await db.execute(
-            select(OnuNameReconRun).order_by(OnuNameReconRun.started_at.desc()).limit(1)
+            tenant_scope(select(OnuNameReconRun).order_by(OnuNameReconRun.started_at.desc()).limit(1), OnuNameReconRun)
         )
     ).scalar_one_or_none()
     last_pruning = (
         await db.execute(
-            select(OnuPruningRun).order_by(OnuPruningRun.started_at.desc()).limit(1)
+            tenant_scope(select(OnuPruningRun).order_by(OnuPruningRun.started_at.desc()).limit(1), OnuPruningRun)
         )
     ).scalar_one_or_none()
     return AutoApplyConfigOut(
@@ -263,6 +269,7 @@ async def update_auto_apply(
 ) -> AutoApplyConfigOut:
     row = await get_auto_apply_config(db)
     data = payload.model_dump(exclude_unset=True)
+    data.pop("tenant_id", None)
     for field, value in data.items():
         setattr(row, field, value)
     await db.commit()

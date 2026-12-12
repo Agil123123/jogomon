@@ -18,6 +18,7 @@ from app.database import get_db
 from app.models import OLT, ONU, PON, OnuRxPrediction
 from app.schemas import RxPredictionOut
 from app.services.auth import CurrentUser
+from app.services.tenant_scope import scope as tenant_scope
 
 router = APIRouter(prefix="/predictions", tags=["predictions"])
 DB = Annotated[AsyncSession, Depends(get_db)]
@@ -32,7 +33,7 @@ async def list_predictions(
 ) -> list[RxPredictionOut]:
     """Watchlist sinyal melemah: risiko tinggi dulu, lalu proyeksi
     tembus -27 dBm paling dekat. Filter opsional ?risk_level=high|medium."""
-    stmt = (
+    stmt = tenant_scope(
         select(
             OnuRxPrediction,
             ONU.name,
@@ -51,7 +52,7 @@ async def list_predictions(
             ),
             OnuRxPrediction.days_to_threshold.asc().nulls_last(),
         )
-        .limit(limit)
+        .limit(limit), OnuRxPrediction, ONU, PON, OLT
     )
     if risk_level:
         stmt = stmt.where(OnuRxPrediction.risk_level == risk_level)

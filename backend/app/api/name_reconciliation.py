@@ -37,11 +37,25 @@ from app.schemas import (
     NameReconRunOut,
 )
 from app.services.auth import AdminUser
+from app.models import DEFAULT_TENANT_ID
+from app.services.tenant_scope import require_tenant_id, scoped_get
+from app.services.tenant_scope import scope as tenant_scope
 from app.services.onu_name_reconciliation import (
     MAX_PER_OLT,
     ReconAlreadyRunning,
     run_name_recon_cycle,
 )
+
+def _require_default_tenant() -> None:
+    """Siklus pruning/recon belum tenant-aware (langkah 4): hanya tenant
+    bawaan yang boleh memicu, supaya admin tenant lain tidak bisa
+    menjalankan job atas data semua tenant."""
+    if require_tenant_id() != DEFAULT_TENANT_ID:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Fitur ini belum tersedia untuk tenant SaaS (menyusul).",
+        )
+
 
 router = APIRouter(prefix="/name-reconciliation", tags=["name-reconciliation"])
 
@@ -100,6 +114,7 @@ async def dry_run_name_recon(
     _: AdminUser,
     olt_ids: list[uuid.UUID] | None = Query(default=None),
 ) -> NameReconRunOut:
+    _require_default_tenant()
     """Satu siklus dry-run (fetch web + hitung kandidat, TANPA update)."""
     try:
         result = await run_name_recon_cycle(
@@ -120,6 +135,7 @@ async def run_name_recon(
     _: AdminUser,
     body: NameReconRunIn,
 ) -> NameReconRunOut:
+    _require_default_tenant()
     """Trigger manual. dry_run=true (default) = tanpa update. dry_run=false =
     UPDATE sungguhan (backup + audit)."""
     try:
@@ -148,7 +164,7 @@ async def list_runs(
 ) -> list[NameReconRunListOut]:
     rows = (
         await db.execute(
-            select(OnuNameReconRun)
+            tenant_scope(select(OnuNameReconRun), OnuNameReconRun)
             .order_by(desc(OnuNameReconRun.started_at))
             .limit(limit)
             .offset(offset)
@@ -163,13 +179,13 @@ async def get_run_detail(
     run_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    run = await db.get(OnuNameReconRun, run_id)
+    run = await scoped_get(db, OnuNameReconRun, run_id)
     if run is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "run tidak ditemukan")
     audits = (
         await db.execute(
-            select(OnuNameReconAudit, OLT.name)
-            .outerjoin(OLT, OnuNameReconAudit.olt_id == OLT.id)
+            tenant_scope(select(OnuNameReconAudit, OLT.name)
+            .outerjoin(OLT, (OnuNameReconAudit.olt_id == OLT.id) & (OLT.tenant_id == OnuNameReconAudit.tenant_id)), OnuNameReconAudit)
             .where(OnuNameReconAudit.run_id == run_id)
             .order_by(OnuNameReconAudit.updated_at)
         )

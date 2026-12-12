@@ -22,17 +22,28 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AutoNamingConfig
+from app.database import get_tenant_context
+from app.models import DEFAULT_TENANT_ID
 
 logger = logging.getLogger(__name__)
 
 
-async def get_or_create_config(db: AsyncSession) -> AutoNamingConfig:
+
+def _tenant_id(tenant_id=None):
+    """Request: context user; background: tenant bawaan (langkah 4)."""
+    return tenant_id or get_tenant_context() or DEFAULT_TENANT_ID
+
+async def get_or_create_config(db: AsyncSession, tenant_id=None) -> AutoNamingConfig:
     """Singleton row; created with env-var defaults on first read."""
+    tid = _tenant_id(tenant_id)
     row = (
-        await db.execute(select(AutoNamingConfig).limit(1))
+        await db.execute(
+            select(AutoNamingConfig).where(AutoNamingConfig.tenant_id == tid).limit(1)
+        )
     ).scalar_one_or_none()
     if row is None:
         row = AutoNamingConfig(
+            tenant_id=tid,
             enabled=os.environ.get("AUTO_NAMING_ENABLED", "false")
             .strip()
             .lower()
@@ -62,6 +73,8 @@ async def get_effective_config(db: AsyncSession) -> dict:
 
 
 def snapshot_status() -> list[dict]:
+    if get_tenant_context() not in (None, DEFAULT_TENANT_ID):
+        return []  # snapshot PPPoE filesystem milik instalasi bawaan
     """Per-region PPPoE snapshot freshness (same rules as the poller)."""
     from app.services.auto_naming import (
         REGION_BY_PREFIX,
@@ -115,6 +128,8 @@ def snapshot_status() -> list[dict]:
 
 
 def save_broken_ips() -> list[str]:
+    if get_tenant_context() not in (None, DEFAULT_TENANT_ID):
+        return []
     """OLT IPs the poller auto-disabled after a failed save (state file)."""
     from app.services.auto_naming import get_settings
 

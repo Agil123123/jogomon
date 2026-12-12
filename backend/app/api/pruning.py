@@ -35,12 +35,26 @@ from app.schemas import (
     PruningRunOut,
 )
 from app.services.auth import AdminUser
+from app.models import DEFAULT_TENANT_ID
+from app.services.tenant_scope import require_tenant_id, scoped_get
+from app.services.tenant_scope import scope as tenant_scope
 from app.services.onu_pruning import (
     LAST_SEEN_THRESHOLD_HOURS,
     MAX_PER_OLT,
     PruningAlreadyRunning,
     run_pruning_cycle,
 )
+
+def _require_default_tenant() -> None:
+    """Siklus pruning/recon belum tenant-aware (langkah 4): hanya tenant
+    bawaan yang boleh memicu, supaya admin tenant lain tidak bisa
+    menjalankan job atas data semua tenant."""
+    if require_tenant_id() != DEFAULT_TENANT_ID:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Fitur ini belum tersedia untuk tenant SaaS (menyusul).",
+        )
+
 
 router = APIRouter(prefix="/pruning", tags=["pruning"])
 
@@ -106,6 +120,7 @@ async def dry_run_pruning(
     _: AdminUser,
     olt_ids: list[uuid.UUID] | None = Query(default=None),
 ) -> PruningRunOut:
+    _require_default_tenant()
     """Satu siklus dry-run (baca DB via last_seen_live, TANPA hapus)."""
     try:
         result = await run_pruning_cycle(
@@ -126,6 +141,7 @@ async def run_pruning(
     _: AdminUser,
     body: PruningRunIn,
 ) -> PruningRunOut:
+    _require_default_tenant()
     """Trigger manual. dry_run=true (default) = tanpa hapus. dry_run=false =
     DELETE sungguhan (backup + audit)."""
     try:
@@ -155,7 +171,7 @@ async def list_runs(
 ) -> list[PruningRunListOut]:
     rows = (
         await db.execute(
-            select(OnuPruningRun)
+            tenant_scope(select(OnuPruningRun), OnuPruningRun)
             .order_by(desc(OnuPruningRun.started_at))
             .limit(limit)
             .offset(offset)
@@ -170,13 +186,13 @@ async def get_run_detail(
     run_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    run = await db.get(OnuPruningRun, run_id)
+    run = await scoped_get(db, OnuPruningRun, run_id)
     if run is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "run tidak ditemukan")
     audits = (
         await db.execute(
-            select(OnuPruningAudit, OLT.name)
-            .outerjoin(OLT, OnuPruningAudit.olt_id == OLT.id)
+            tenant_scope(select(OnuPruningAudit, OLT.name)
+            .outerjoin(OLT, (OnuPruningAudit.olt_id == OLT.id) & (OLT.tenant_id == OnuPruningAudit.tenant_id)), OnuPruningAudit)
             .where(OnuPruningAudit.run_id == run_id)
             .order_by(OnuPruningAudit.deleted_at)
         )

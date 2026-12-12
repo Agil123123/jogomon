@@ -13,6 +13,7 @@ from app.database import get_db
 from app.models import OLT, AutoNamingAudit, PollingLog
 from app.schemas import AutoNamingAuditOut, PollingLogOut
 from app.services.auth import CurrentUser
+from app.services.tenant_scope import scope as tenant_scope
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 DB = Annotated[AsyncSession, Depends(get_db)]
@@ -27,11 +28,12 @@ async def polling_audit(
     status: str | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=1000),
 ) -> list[PollingLogOut]:
-    stmt = (
+    stmt = tenant_scope(
         select(PollingLog, OLT.name, OLT.ip_address)
         .join(OLT, PollingLog.olt_id == OLT.id)
         .order_by(PollingLog.created_at.desc())
-        .limit(limit)
+        .limit(limit),
+        PollingLog, OLT,
     )
     if olt_id:
         stmt = stmt.where(PollingLog.olt_id == olt_id)
@@ -72,10 +74,11 @@ async def auto_naming_audit(
     OLT name/IP are denormalized on the row so it stays readable even if
     the OLT is later deleted.
     """
-    stmt = (
+    stmt = tenant_scope(
         select(AutoNamingAudit)
         .order_by(AutoNamingAudit.created_at.desc())
-        .limit(limit)
+        .limit(limit),
+        AutoNamingAudit,
     )
     if olt_id:
         stmt = stmt.where(AutoNamingAudit.olt_id == olt_id)

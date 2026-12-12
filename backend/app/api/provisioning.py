@@ -40,6 +40,8 @@ from app.schemas import (
     RenameOut,
 )
 from app.services.auth import AdminUser
+from app.services.tenant_scope import scope as tenant_scope
+from app.services.tenant_scope import scoped_get, stamp
 from app.services.provisioning import (
     MAX_BATCH,
     ProvisioningError,
@@ -79,14 +81,14 @@ def _preset_out(preset: OnuProvisioningPreset, olt_name: str | None) -> PresetOu
 
 
 async def _get_preset(db: AsyncSession, preset_id: uuid.UUID) -> OnuProvisioningPreset:
-    preset = await db.get(OnuProvisioningPreset, preset_id)
+    preset = await scoped_get(db, OnuProvisioningPreset, preset_id)
     if preset is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Preset tidak ditemukan")
     return preset
 
 
 async def _get_olt(db: AsyncSession, olt_id: uuid.UUID) -> OLT:
-    olt = await db.get(OLT, olt_id)
+    olt = await scoped_get(db, OLT, olt_id)
     if olt is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "OLT tidak ditemukan")
     return olt
@@ -138,9 +140,9 @@ async def _clear_other_defaults(
     db: AsyncSession, olt_id: uuid.UUID | None, exclude_id: uuid.UUID | None
 ) -> None:
     """Satu preset default per OLT (atau satu default global)."""
-    stmt = select(OnuProvisioningPreset).where(
+    stmt = tenant_scope(select(OnuProvisioningPreset).where(
         OnuProvisioningPreset.is_default.is_(True)
-    )
+    ), OnuProvisioningPreset)
     if olt_id is None:
         stmt = stmt.where(OnuProvisioningPreset.olt_id.is_(None))
     else:
@@ -155,7 +157,7 @@ async def _olt_names(db: AsyncSession, olt_ids: set[uuid.UUID]) -> dict[uuid.UUI
     if not olt_ids:
         return {}
     rows = (
-        await db.execute(select(OLT.id, OLT.name).where(OLT.id.in_(olt_ids)))
+        await db.execute(tenant_scope(select(OLT.id, OLT.name).where(OLT.id.in_(olt_ids)), OLT))
     ).all()
     return {i: n for i, n in rows}
 
@@ -171,10 +173,10 @@ async def _match_targets(
     """
     rows = (
         await db.execute(
-            select(ONU, PON.port, PON.slot)
+            tenant_scope(select(ONU, PON.port, PON.slot)
             .join(PON, ONU.pon_id == PON.id)
             .where(PON.olt_id == olt.id)
-            .order_by(PON.port, ONU.onu_id)
+            .order_by(PON.port, ONU.onu_id), ONU, PON)
         )
     ).all()
     conditions = preset.conditions or {}
@@ -230,7 +232,7 @@ async def _resolve_match_olt(
 
 async def _insert_audit_rows(db: AsyncSession, rows: list[dict]) -> None:
     for r in rows:
-        db.add(
+        db.add(stamp(
             OnuProvisioningAudit(
                 preset_id=r.get("preset_id"),
                 olt_id=r.get("olt_id"),
@@ -244,7 +246,7 @@ async def _insert_audit_rows(db: AsyncSession, rows: list[dict]) -> None:
                 error=r.get("error"),
                 performed_by=r.get("performed_by"),
             )
-        )
+        ))
     await db.flush()
 
 
@@ -270,9 +272,9 @@ async def list_presets(
     _: AdminUser,
     olt_id: uuid.UUID | None = Query(default=None),
 ) -> list[PresetOut]:
-    stmt = select(OnuProvisioningPreset).order_by(
+    stmt = tenant_scope(select(OnuProvisioningPreset).order_by(
         OnuProvisioningPreset.created_at.desc()
-    )
+    ), OnuProvisioningPreset)
     if olt_id is not None:
         stmt = stmt.where(
             (OnuProvisioningPreset.olt_id == olt_id)
@@ -301,7 +303,7 @@ async def create_preset(
     if body.olt_id is not None:
         olt = await _get_olt(db, body.olt_id)
         _reject_sraten(olt)
-    preset = OnuProvisioningPreset(
+    preset = stamp(OnuProvisioningPreset(
         name=body.name.strip(),
         description=(body.description or "").strip() or None,
         olt_id=body.olt_id,
@@ -309,7 +311,7 @@ async def create_preset(
         template=body.template.model_dump(),
         is_default=body.is_default,
         created_by=user.username,
-    )
+    ))
     if body.is_default:
         await _clear_other_defaults(db, body.olt_id, None)
     db.add(preset)
@@ -400,9 +402,9 @@ async def delete_preset(
 ) -> dict[str, str]:
     preset = await _get_preset(db, preset_id)
     await db.execute(
-        delete(OnuProvisioningPreset).where(
+        tenant_scope(delete(OnuProvisioningPreset).where(
             OnuProvisioningPreset.id == preset.id
-        )
+        ), OnuProvisioningPreset)
     )
     await db.commit()
     return {"message": f"Preset {preset.name} dihapus"}
@@ -692,9 +694,9 @@ async def _resolve_apply_olt(
     """
     rows = (
         await db.execute(
-            select(ONU.id, PON.olt_id)
+            tenant_scope(select(ONU.id, PON.olt_id)
             .join(PON, ONU.pon_id == PON.id)
-            .where(ONU.id.in_(onu_ids))
+            .where(ONU.id.in_(onu_ids)), ONU, PON)
         )
     ).all()
     found = {onu_id: olt_id for onu_id, olt_id in rows}
@@ -728,9 +730,9 @@ async def _load_targets(
     """Muat baris target ONU (urut sesuai onu_ids) untuk preview/apply."""
     rows = (
         await db.execute(
-            select(ONU, PON.port, PON.slot)
+            tenant_scope(select(ONU, PON.port, PON.slot)
             .join(PON, ONU.pon_id == PON.id)
-            .where(ONU.id.in_(onu_ids), PON.olt_id == olt.id)
+            .where(ONU.id.in_(onu_ids), PON.olt_id == olt.id), ONU, PON)
         )
     ).all()
     by_id = {
@@ -761,10 +763,10 @@ async def reboot_onu(
 ) -> RebootOut:
     row = (
         await db.execute(
-            select(ONU, PON.port, PON.slot, OLT)
+            tenant_scope(select(ONU, PON.port, PON.slot, OLT)
             .join(PON, ONU.pon_id == PON.id)
             .join(OLT, PON.olt_id == OLT.id)
-            .where(ONU.id == onu_id)
+            .where(ONU.id == onu_id), ONU, PON, OLT)
         )
     ).first()
     if row is None:
@@ -850,10 +852,10 @@ async def rename_onu(
     """
     row = (
         await db.execute(
-            select(ONU, PON.port, PON.slot, OLT)
+            tenant_scope(select(ONU, PON.port, PON.slot, OLT)
             .join(PON, ONU.pon_id == PON.id)
             .join(OLT, PON.olt_id == OLT.id)
-            .where(ONU.id == onu_id)
+            .where(ONU.id == onu_id), ONU, PON, OLT)
         )
     ).first()
     if row is None:
@@ -969,10 +971,10 @@ async def delete_onu(
     """
     row = (
         await db.execute(
-            select(ONU, PON.port, PON.slot, OLT)
+            tenant_scope(select(ONU, PON.port, PON.slot, OLT)
             .join(PON, ONU.pon_id == PON.id)
             .join(OLT, PON.olt_id == OLT.id)
-            .where(ONU.id == onu_id)
+            .where(ONU.id == onu_id), ONU, PON, OLT)
         )
     ).first()
     if row is None:
@@ -1047,10 +1049,11 @@ async def provisioning_audit(
     result: str | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=1000),
 ) -> list[ProvisioningAuditOut]:
-    stmt = (
+    stmt = tenant_scope(
         select(OnuProvisioningAudit)
         .order_by(OnuProvisioningAudit.created_at.desc())
-        .limit(limit)
+        .limit(limit),
+        OnuProvisioningAudit,
     )
     if preset_id:
         stmt = stmt.where(OnuProvisioningAudit.preset_id == preset_id)
@@ -1069,9 +1072,9 @@ async def provisioning_audit(
         preset_names = dict(
             (
                 await db.execute(
-                    select(OnuProvisioningPreset.id, OnuProvisioningPreset.name).where(
+                    tenant_scope(select(OnuProvisioningPreset.id, OnuProvisioningPreset.name).where(
                         OnuProvisioningPreset.id.in_(pids)
-                    )
+                    ), OnuProvisioningPreset)
                 )
             ).all()
         )

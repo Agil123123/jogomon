@@ -9,7 +9,15 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Threshold
+from app.database import get_tenant_context
+from app.models import DEFAULT_TENANT_ID, Threshold
+from app.services.tenant_scope import scope as tenant_scope
+
+
+def _tenant_id():
+    # Request: context user. Background (collector): tenant bawaan
+    # sampai langkah 4 membuat job per tenant.
+    return get_tenant_context() or DEFAULT_TENANT_ID
 
 logger = logging.getLogger(__name__)
 
@@ -50,23 +58,25 @@ class Thresholds:
 
 DEFAULT_THRESHOLDS = Thresholds()
 
-# Cache proses. Diinvalidasi saat threshold di-update via API.
-_cache: Thresholds | None = None
+# Cache proses per tenant. Diinvalidasi saat threshold di-update via API.
+_cache: dict = {}
 
 
 def invalidate_threshold_cache() -> None:
-    global _cache
-    _cache = None
+    _cache.clear()
 
 
 async def get_threshold_row(db: AsyncSession) -> Threshold:
     """Ambil baris threshold aktif; bikin dari default kalau belum ada."""
+    tenant_id = _tenant_id()
     result = await db.execute(
-        select(Threshold).where(Threshold.is_active.is_(True)).limit(1)
+        select(Threshold).where(
+            Threshold.is_active.is_(True), Threshold.tenant_id == tenant_id
+        ).limit(1)
     )
     row = result.scalar_one_or_none()
     if row is None:
-        row = Threshold()
+        row = Threshold(tenant_id=tenant_id)
         db.add(row)
         await db.commit()
         await db.refresh(row)
@@ -75,10 +85,10 @@ async def get_threshold_row(db: AsyncSession) -> Threshold:
 
 
 async def get_thresholds(db: AsyncSession) -> Thresholds:
-    global _cache
-    if _cache is None:
-        _cache = Thresholds.from_row(await get_threshold_row(db))
-    return _cache
+    tenant_id = _tenant_id()
+    if tenant_id not in _cache:
+        _cache[tenant_id] = Thresholds.from_row(await get_threshold_row(db))
+    return _cache[tenant_id]
 
 
 def classify_rx_power(rx: float | None, t: Thresholds = DEFAULT_THRESHOLDS) -> OpticalClass:

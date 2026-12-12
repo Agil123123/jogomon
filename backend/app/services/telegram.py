@@ -16,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models import Alarm, AlarmSeverity, TelegramConfig
+from app.database import get_tenant_context
+from app.models import DEFAULT_TENANT_ID
 from app.services.crypto import decrypt
 
 logger = logging.getLogger(__name__)
@@ -30,12 +32,20 @@ _SEVERITY_ICON = {
 }
 
 
-async def get_config(db: AsyncSession) -> TelegramConfig:
+
+def _tenant_id(tenant_id=None):
+    """Request: context user; background: tenant bawaan (langkah 4)."""
+    return tenant_id or get_tenant_context() or DEFAULT_TENANT_ID
+
+async def get_config(db: AsyncSession, tenant_id=None) -> TelegramConfig:
     """Ambil config singleton; bikin baris default kalau belum ada."""
-    result = await db.execute(select(TelegramConfig).limit(1))
+    tid = _tenant_id(tenant_id)
+    result = await db.execute(
+        select(TelegramConfig).where(TelegramConfig.tenant_id == tid).limit(1)
+    )
     cfg = result.scalar_one_or_none()
     if cfg is None:
-        cfg = TelegramConfig()
+        cfg = TelegramConfig(tenant_id=tid)
         db.add(cfg)
         await db.commit()
         await db.refresh(cfg)

@@ -29,6 +29,8 @@ from app.models import (
 from app.schemas import ActionResult, AlarmOut, AlarmSummaryOut
 from app.services.auth import AdminUser, CurrentUser
 from app.services.telegram import notify_alarm
+from app.services.tenant_scope import scope as tenant_scope
+from app.services.tenant_scope import scoped_get
 
 router = APIRouter(prefix="/alarms", tags=["alarms"])
 
@@ -41,9 +43,9 @@ def _base_query() -> Select:
     return (
         select(Alarm, OLT.name, PON.slot, PON.port, ONU.serial_number, ONU.onu_id, ONU.name)
         .select_from(Alarm)
-        .outerjoin(OLT, Alarm.olt_id == OLT.id)
-        .outerjoin(PON, Alarm.pon_id == PON.id)
-        .outerjoin(ONU, Alarm.onu_id == ONU.id)
+        .outerjoin(OLT, (Alarm.olt_id == OLT.id) & (OLT.tenant_id == Alarm.tenant_id))
+        .outerjoin(PON, (Alarm.pon_id == PON.id) & (PON.tenant_id == Alarm.tenant_id))
+        .outerjoin(ONU, (Alarm.onu_id == ONU.id) & (ONU.tenant_id == Alarm.tenant_id))
     )
 
 
@@ -74,14 +76,14 @@ def _to_out(row: Row) -> AlarmOut:
 
 
 async def _fetch_out(db: AsyncSession, alarm_id: uuid.UUID) -> AlarmOut:
-    row = (await db.execute(_base_query().where(Alarm.id == alarm_id))).first()
+    row = (await db.execute(tenant_scope(_base_query().where(Alarm.id == alarm_id), Alarm))).first()
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Alarm tidak ditemukan")
     return _to_out(row)
 
 
 async def _get_alarm_or_404(db: AsyncSession, alarm_id: uuid.UUID) -> Alarm:
-    alarm = await db.get(Alarm, alarm_id)
+    alarm = await scoped_get(db, Alarm, alarm_id)
     if alarm is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Alarm tidak ditemukan")
     return alarm
@@ -100,7 +102,7 @@ async def list_alarms(
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[AlarmOut]:
-    stmt = _base_query()
+    stmt = tenant_scope(_base_query(), Alarm)
     if alarm_status is not None:
         stmt = stmt.where(Alarm.status == alarm_status)
     elif active_only:
@@ -134,7 +136,7 @@ async def alarm_summary(
     dengan label yang sama. `olt_names` = OLT yang punya alarm (status
     apa pun), untuk dropdown filter halaman Alarm.
     """
-    base = select(Alarm).select_from(Alarm)
+    base = tenant_scope(select(Alarm).select_from(Alarm), Alarm)
     if group:
         base = base.join(OLT, Alarm.olt_id == OLT.id).where(OLT.group == group)
 
@@ -149,11 +151,11 @@ async def alarm_summary(
     )
     unacked = await _run(Alarm.status == AlarmStatus.ACTIVE)
     closed = await _run(Alarm.status == AlarmStatus.CLOSED)
-    olt_names_q = (
+    olt_names_q = tenant_scope(
         select(OLT.name)
         .select_from(Alarm)
         .join(OLT, Alarm.olt_id == OLT.id)
-        .where(OLT.name.isnot(None))
+        .where(OLT.name.isnot(None)), Alarm, OLT
     )
     if group:
         olt_names_q = olt_names_q.where(OLT.group == group)
@@ -205,7 +207,7 @@ async def resend_alarm_to_telegram(alarm_id: AlarmId, db: DB, _: AdminUser) -> A
 
     olt_name = "—"
     if alarm.olt_id is not None:
-        olt = await db.get(OLT, alarm.olt_id)
+        olt = await scoped_get(db, OLT, alarm.olt_id)
         olt_name = olt.name if olt is not None else "—"
 
     # Reset supaya `notify_alarm` benar-benar mengirim lagi, bukan skip karena

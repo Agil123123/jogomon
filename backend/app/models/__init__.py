@@ -220,13 +220,13 @@ class OLT(TimestampMixin, TenantMixin, Base):
     __tablename__ = "olts"
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
     vendor: Mapped[str] = mapped_column(String(50), nullable=False, default="HSGQ-E04MID")
     # Site cluster untuk scoping dashboard NOC, mis. "Klaten" / "Kebumen".
     group: Mapped[str] = mapped_column(
         String(80), nullable=False, default=UNGROUPED, server_default=UNGROUPED, index=True
     )
-    ip_address: Mapped[str] = mapped_column(String(45), unique=True, nullable=False)
+    ip_address: Mapped[str] = mapped_column(String(45), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
 
     # --- Akses SSH ---
@@ -285,6 +285,8 @@ class OLT(TimestampMixin, TenantMixin, Base):
         ),
         CheckConstraint("web_port > 0 AND web_port <= 65535", name="ck_olt_web_port"),
         Index("ix_olts_group_status", "group", "status"),
+        UniqueConstraint("tenant_id", "name", name="uq_olts_tenant_name"),
+        UniqueConstraint("tenant_id", "ip_address", name="uq_olts_tenant_ip"),
     )
 
     def __repr__(self) -> str:
@@ -748,7 +750,7 @@ class OnuProvisioningPreset(TimestampMixin, TenantMixin, Base):
     created_by: Mapped[str | None] = mapped_column(String(64))
 
     __table_args__ = (
-        UniqueConstraint("name", name="uq_provisioning_preset_name"),
+        UniqueConstraint("tenant_id", "name", name="uq_provisioning_preset_tenant_name"),
         Index("ix_provisioning_preset_olt_created", "olt_id", "created_at"),
     )
 
@@ -882,11 +884,14 @@ class AutoNamingConfig(TimestampMixin, TenantMixin, Base):
 
 class User(TimestampMixin, TenantMixin, Base):
     __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "username", name="uq_users_tenant_username"),
+    )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    username: Mapped[str] = mapped_column(String(64), nullable=False)
     # Login SaaS pakai email unik global (keputusan 12 Des 2026). Nullable
-    # dulu; belum dipakai jalur login di langkah ini.
+    # Login email aktif sejak langkah 3; username unik per tenant.
     email: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[UserRole] = mapped_column(

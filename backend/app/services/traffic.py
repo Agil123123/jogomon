@@ -22,6 +22,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import OLT, ONU, PON, OnuTrafficDaily
+from app.services.tenant_scope import tenant_conditions
 from app.services.sla import WIB
 
 GB = 1_000_000_000
@@ -34,7 +35,8 @@ def _gb(b: int | None) -> float:
 
 
 def _scope(group: str | None, olt_id: str | None) -> list:
-    conds = []
+    # Tenant wajib (langkah 3): semua model yang ikut join laporan.
+    conds = tenant_conditions(ONU, PON, OLT)
     if group:
         conds.append(OLT.group == group)
     if olt_id:
@@ -132,6 +134,7 @@ async def compute_traffic(
     day_cond = [
         OnuTrafficDaily.day >= start_day,
         OnuTrafficDaily.day <= end_day,
+        *tenant_conditions(OnuTrafficDaily),
     ]
 
     # --- Fleet: total GB + cakupan ---
@@ -397,6 +400,7 @@ async def compute_traffic_csv_rows(
             .where(
                 OnuTrafficDaily.day >= start_day,
                 OnuTrafficDaily.day <= end_day,
+                *tenant_conditions(OnuTrafficDaily),
                 *scope,
             )
             .group_by(

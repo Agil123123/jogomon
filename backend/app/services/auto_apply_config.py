@@ -32,6 +32,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import async_session
 from app.models import AutoApplyConfig
+from app.database import get_tenant_context
+from app.models import DEFAULT_TENANT_ID
 
 logger = logging.getLogger(__name__)
 
@@ -62,13 +64,22 @@ def env_flag(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
-async def get_or_create_config(db: AsyncSession) -> AutoApplyConfig:
+
+def _tenant_id(tenant_id=None):
+    """Request: context user; background: tenant bawaan (langkah 4)."""
+    return tenant_id or get_tenant_context() or DEFAULT_TENANT_ID
+
+async def get_or_create_config(db: AsyncSession, tenant_id=None) -> AutoApplyConfig:
     """Singleton row; dibuat dengan nilai awal dari env var (seed sekali)."""
+    tid = _tenant_id(tenant_id)
     row = (
-        await db.execute(select(AutoApplyConfig).limit(1))
+        await db.execute(
+            select(AutoApplyConfig).where(AutoApplyConfig.tenant_id == tid).limit(1)
+        )
     ).scalar_one_or_none()
     if row is None:
         row = AutoApplyConfig(
+            tenant_id=tid,
             name_recon_auto_apply=env_flag(
                 _ENV_BY_KEY[KEY_NAME_RECON], False
             ),

@@ -41,6 +41,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import OLT, ONU, PON, Alarm
+from app.services.tenant_scope import scope as tenant_scope
 
 WIB = ZoneInfo("Asia/Jakarta")
 
@@ -221,7 +222,7 @@ async def compute_sla(
     # --- 1. Peta ONU -> PON -> OLT (fleet saat ini) ----------------------
     onu_rows = (
         await db.execute(
-            select(
+            tenant_scope(select(
                 ONU.id,
                 ONU.onu_id,
                 ONU.name,
@@ -236,7 +237,7 @@ async def compute_sla(
                 OLT.group,
             )
             .join(PON, ONU.pon_id == PON.id)
-            .join(OLT, PON.olt_id == OLT.id)
+            .join(OLT, PON.olt_id == OLT.id), ONU, PON, OLT)
         )
     ).all()
     # Saring cakupan (group / olt_id) di sini supaya agregasi konsisten.
@@ -321,7 +322,7 @@ async def compute_sla(
     # tutup setelah awal periode).
     alarm_rows = (
         await db.execute(
-            select(
+            tenant_scope(select(
                 Alarm.id,
                 Alarm.type,
                 Alarm.status,
@@ -335,7 +336,7 @@ async def compute_sla(
                 Alarm.type.in_(["los", "olt_unreachable", "high_attenuation"]),
                 Alarm.created_at < end,
                 or_(Alarm.closed_at.is_(None), Alarm.closed_at > start),
-            )
+            ), Alarm)
         )
     ).all()
 
@@ -754,7 +755,7 @@ async def compute_sla_csv_rows(
     # MTTR per ONU (mean atas LOS tutup miliknya dalam periode).
     mttr_rows = (
         await db.execute(
-            select(
+            tenant_scope(select(
                 Alarm.onu_id,
                 Alarm.created_at,
                 Alarm.closed_at,
@@ -765,7 +766,7 @@ async def compute_sla_csv_rows(
                 Alarm.closed_at >= start,
                 Alarm.closed_at < end,
                 Alarm.onu_id.is_not(None),
-            )
+            ), Alarm)
         )
     ).all()
     per_onu_durs: dict[str, list[float]] = defaultdict(list)

@@ -39,6 +39,7 @@ from app.schemas import (
     WorstONUOut,
 )
 from app.services.auth import CurrentUser
+from app.services.tenant_scope import scope as tenant_scope
 from app.services.optical import (
     RX_BUCKETS,
     Thresholds,
@@ -58,8 +59,10 @@ GroupScope = Annotated[str | None, Query(description="Filter site cluster; koson
 # grup eksplisit "Ungrouped" di kolom OLT.group.
 
 
-def _scope(stmt: Select, group: str | None) -> Select:
-    """Terapkan filter grup ke query yang sudah punya OLT di FROM/JOIN-nya."""
+def _scope(stmt: Select, group: str | None, *models) -> Select:
+    """Filter tenant (wajib) + grup opsional. Sebut semua model tenant
+    yang ikut FROM/JOIN supaya join tidak menarik baris tenant lain."""
+    stmt = tenant_scope(stmt, *models)
     return stmt.where(OLT.group == group) if group else stmt
 
 
@@ -87,7 +90,7 @@ async def _optical_counts(db: AsyncSession, group: str | None) -> dict[str, int]
         .group_by(cls)
     )
     counts = {"normal": 0, "warning": 0, "critical": 0, "very_critical": 0}
-    for cls_name, n in (await db.execute(_scope(stmt, group))).all():
+    for cls_name, n in (await db.execute(_scope(stmt, group, ONU, PON, OLT))).all():
         counts[cls_name] = n
     return counts
 
@@ -110,7 +113,7 @@ async def _pon_counts(db: AsyncSession, group: str | None) -> tuple[int, int, in
         .select_from(PON)
         .join(OLT, PON.olt_id == OLT.id)
     )
-    total, online, offline = (await db.execute(_scope(stmt, group))).one()
+    total, online, offline = (await db.execute(_scope(stmt, group, PON, OLT))).one()
     return int(total), int(online), int(offline)
 
 
@@ -118,7 +121,7 @@ async def build_olt_summaries(
     db: AsyncSession, group: str | None = None
 ) -> list[OLTSummaryOut]:
     """Rangkum tiap OLT + statistik ONU/PON/alarm-nya (dipakai olt-list & /olts)."""
-    olt_stmt = _scope(select(OLT), group).order_by(OLT.name)
+    olt_stmt = _scope(select(OLT), group, OLT).order_by(OLT.name)
     olts = (await db.execute(olt_stmt)).scalars().all()
     if not olts:
         return []
@@ -136,14 +139,14 @@ async def build_olt_summaries(
         .where(PON.olt_id.in_(ids))
         .group_by(PON.olt_id)
     )
-    pon_stats = {row[0]: row for row in (await db.execute(pon_stmt)).all()}
+    pon_stats = {row[0]: row for row in (await db.execute(tenant_scope(pon_stmt, PON))).all()}
 
     alarm_stmt = (
         select(Alarm.olt_id, func.count())
         .where(Alarm.olt_id.in_(ids), Alarm.status != AlarmStatus.CLOSED)
         .group_by(Alarm.olt_id)
     )
-    alarm_stats = {row[0]: row[1] for row in (await db.execute(alarm_stmt)).all()}
+    alarm_stats = {row[0]: row[1] for row in (await db.execute(tenant_scope(alarm_stmt, Alarm))).all()}
 
     summaries: list[OLTSummaryOut] = []
     for o in olts:
@@ -178,7 +181,7 @@ async def build_olt_summaries(
 @router.get("/kpi", response_model=KPIOut)
 async def kpi(db: DB, _: CurrentUser, group: GroupScope = None) -> KPIOut:
     # --- OLT status ---
-    olt_stmt = _scope(select(OLT.status, func.count()).group_by(OLT.status), group)
+    olt_stmt = _scope(select(OLT.status, func.count()).group_by(OLT.status), group, OLT)
     olt_counts = {s: n for s, n in (await db.execute(olt_stmt)).all()}
     total_olt = sum(olt_counts.values())
 
@@ -196,7 +199,7 @@ async def kpi(db: DB, _: CurrentUser, group: GroupScope = None) -> KPIOut:
         .where(Alarm.status != AlarmStatus.CLOSED)
         .group_by(Alarm.severity)
     )
-    alarm_counts = {s: n for s, n in (await db.execute(_scope(alarm_stmt, group))).all()}
+    alarm_counts = {s: n for s, n in (await db.execute(_scope(alarm_stmt, group, Alarm, OLT))).all()}
     active_alarms = sum(alarm_counts.values())
     critical_alarms = alarm_counts.get(AlarmSeverity.CRITICAL, 0)
 
@@ -207,6 +210,7 @@ async def kpi(db: DB, _: CurrentUser, group: GroupScope = None) -> KPIOut:
             func.coalesce(func.sum(OLT.traffic_out_mbps), 0.0),
         ),
         group,
+        OLT,
     )
     traffic_in, traffic_out = (await db.execute(traffic_stmt)).one()
 
@@ -256,7 +260,7 @@ async def rx_distribution(db: DB, _: CurrentUser, group: GroupScope = None) -> l
         .where(ONU.rx_power.isnot(None))
         .group_by(bucket)
     )
-    raw = {b: n for b, n in (await db.execute(_scope(stmt, group))).all() if b}
+    raw = {b: n for b, n in (await db.execute(_scope(stmt, group, ONU, PON, OLT))).all() if b}
 
     # Kembalikan dalam urutan bucket tetap; kelasifikasi lewat titik tengah bucket.
     out: list[RxDistributionOut] = []
@@ -288,7 +292,7 @@ async def worst_onu(
         .order_by(ONU.rx_power.asc())
         .limit(limit)
     )
-    rows = (await db.execute(_scope(stmt, group))).all()
+    rows = (await db.execute(_scope(stmt, group, ONU, PON, OLT))).all()
     return [
         WorstONUOut(
             id=onu.id,
@@ -355,7 +359,7 @@ async def traffic_history(db: DB, _: CurrentUser, group: GroupScope = None) -> l
         .group_by(bucket)
         .order_by(bucket.asc())
     )
-    rows = (await db.execute(_scope(stmt, group))).all()
+    rows = (await db.execute(_scope(stmt, group, TrafficHistory, OLT))).all()
     hours: dict[datetime, list[tuple[float, float]]] = {}
     for ts, tin, tout in rows:
         if ts.tzinfo is None:
@@ -380,7 +384,7 @@ async def traffic_history(db: DB, _: CurrentUser, group: GroupScope = None) -> l
 
 @router.get("/groups", response_model=list[str])
 async def groups(db: DB, _: CurrentUser) -> list[str]:
-    stmt = select(OLT.group).distinct().order_by(OLT.group)
+    stmt = tenant_scope(select(OLT.group).distinct().order_by(OLT.group), OLT)
     return [g for (g,) in (await db.execute(stmt)).all()]
 
 
@@ -399,7 +403,7 @@ async def group_summary(db: DB, _: CurrentUser) -> list[OLTGroupSummaryOut]:
         .group_by(OLT.group)
         .order_by(OLT.group)
     )
-    olt_rows = (await db.execute(olt_stmt)).all()
+    olt_rows = (await db.execute(tenant_scope(olt_stmt, OLT))).all()
 
     # ONU counts per grup.
     onu_stmt = (
@@ -414,7 +418,7 @@ async def group_summary(db: DB, _: CurrentUser) -> list[OLTGroupSummaryOut]:
         .join(OLT, PON.olt_id == OLT.id)
         .group_by(OLT.group)
     )
-    onu_stats = {row[0]: row for row in (await db.execute(onu_stmt)).all()}
+    onu_stats = {row[0]: row for row in (await db.execute(tenant_scope(onu_stmt, PON, OLT))).all()}
 
     # Alarm aktif per grup.
     alarm_stmt = (
@@ -424,7 +428,7 @@ async def group_summary(db: DB, _: CurrentUser) -> list[OLTGroupSummaryOut]:
         .where(Alarm.status != AlarmStatus.CLOSED)
         .group_by(OLT.group)
     )
-    alarm_stats = {g: n for g, n in (await db.execute(alarm_stmt)).all()}
+    alarm_stats = {g: n for g, n in (await db.execute(tenant_scope(alarm_stmt, Alarm, OLT))).all()}
 
     out: list[OLTGroupSummaryOut] = []
     for grp, total_olt, online_olt, offline_olt, tin, tout in olt_rows:
